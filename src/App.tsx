@@ -219,18 +219,6 @@ export function App() {
               type="button"
               onClick={() => {
                 setSelectedId(null);
-                setActiveView('emi');
-              }}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${
-                activeView === 'emi' ? 'text-[#7042C1] font-semibold' : ''
-              }`}
-            >
-              EMI Calculator
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedId(null);
                 setActiveView('backup');
               }}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${
@@ -284,16 +272,6 @@ export function App() {
             className={`whitespace-nowrap ${activeView === 'dashboard' ? 'text-[#7042C1]' : ''}`}
           >
             Customers
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedId(null);
-              setActiveView('emi');
-            }}
-            className={`whitespace-nowrap ${activeView === 'emi' ? 'text-[#7042C1]' : ''}`}
-          >
-            EMI Calculator
           </button>
           <button
             type="button"
