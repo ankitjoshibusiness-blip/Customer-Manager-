@@ -364,21 +364,27 @@ jobs:
           if "import android.webkit.PermissionRequest" not in source:
               source = source.replace(marker, marker + "import android.webkit.PermissionRequest\n", 1)
           launcher_marker = '    @SuppressLint("SetJavaScriptEnabled")'
-          if "private val microphonePermissionLauncher" not in source:
+          if "private val mediaPermissionLauncher" not in source:
               props = '''
-              private var pendingMicrophoneRequest: PermissionRequest? = null
-              private val microphonePermissionLauncher =
-                  registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                      val request = pendingMicrophoneRequest
-                      pendingMicrophoneRequest = null
-                      if (granted && request != null) {
-                          val allowed = request.resources.filter {
-                              it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                                  it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                          }.toTypedArray()
-                          if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
-                      } else {
-                          request?.deny()
+              private var pendingMediaRequest: PermissionRequest? = null
+              private val mediaPermissionLauncher =
+                  registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+                      val request = pendingMediaRequest
+                      pendingMediaRequest = null
+                      if (request != null) {
+                          val cameraOk = !request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) ||
+                              results[android.Manifest.permission.CAMERA] == true ||
+                              checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                          val micOk = !request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) ||
+                              results[android.Manifest.permission.RECORD_AUDIO] == true ||
+                              checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                          if (cameraOk && micOk) {
+                              val allowed = request.resources.filter {
+                                  (it == PermissionRequest.RESOURCE_VIDEO_CAPTURE && cameraOk) ||
+                                      (it == PermissionRequest.RESOURCE_AUDIO_CAPTURE && micOk)
+                              }.toTypedArray()
+                              if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
+                          } else request.deny()
                       }
                   }
           '''
@@ -387,28 +393,31 @@ jobs:
               source = source.replace(launcher_marker, props + "\n" + launcher_marker, 1)
           chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient\(\)\s*\{)', source)
           if not chrome:
-              raise SystemExit("Could not locate WebChromeClient for microphone permission")
+              raise SystemExit("Could not locate WebChromeClient for media permission")
           if "override fun onPermissionRequest(request: PermissionRequest)" not in source:
               override = '''
                       override fun onPermissionRequest(request: PermissionRequest) {
                           runOnUiThread {
-                              val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                              if (!wantsAudio) {
-                                  val videoOnly = request.resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toTypedArray()
-                                  if (videoOnly.isNotEmpty()) request.grant(videoOnly) else request.deny()
-                                  return@runOnUiThread
+                              val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                              val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                              val missing = mutableListOf<String>()
+                              if (needsCamera && checkSelfPermission(android.Manifest.permission.CAMERA) !=
+                                  android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                  missing.add(android.Manifest.permission.CAMERA)
                               }
-                              val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-                                  android.content.pm.PackageManager.PERMISSION_GRANTED
-                              if (hasMic) {
+                              if (needsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                                  android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                  missing.add(android.Manifest.permission.RECORD_AUDIO)
+                              }
+                              if (missing.isEmpty()) {
                                   val allowed = request.resources.filter {
-                                      it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                                          it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                      it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                                          it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
                                   }.toTypedArray()
                                   if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
                               } else {
-                                  pendingMicrophoneRequest = request
-                                  microphonePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                  pendingMediaRequest = request
+                                  mediaPermissionLauncher.launch(missing.toTypedArray())
                               }
                           }
                       }
@@ -417,9 +426,13 @@ jobs:
           main.write_text(source)
           manifest = app / "src/main/AndroidManifest.xml"
           m = manifest.read_text()
-          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
-          if "android.permission.RECORD_AUDIO" not in m:
-              m = m.replace("<application", permission + "<application", 1)
+          for permission in [
+              '    <uses-permission android:name="android.permission.CAMERA" />\n',
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n',
+          ]:
+              name = permission.split('"')[1]
+              if name not in m:
+                  m = m.replace("<application", permission + "<application", 1)
           manifest.write_text(m)
           PY
       - name: Add native Android Downloads bridge
