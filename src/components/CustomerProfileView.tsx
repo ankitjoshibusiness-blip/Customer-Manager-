@@ -124,8 +124,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Capture the device Back event before the app-level fallback handler.
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      // A customer form is layered above this profile and must receive Back first.
+      // Nested forms and the Documents checklist consume Back before this profile.
       if (document.querySelector('[data-customer-form-modal="true"]')) return;
+      if (profileTab === 3) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (docViewerState) setDocViewerState(null);
