@@ -66,72 +66,57 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  // Acquire GPS & reverse geocode
-  useEffect(() => {
+  // Request GPS first so Android's location dialog cannot race camera/microphone dialogs.
+  const requestGpsLocation = async (): Promise<void> => {
     if (!('geolocation' in navigator)) {
       setCityTitle('Location unavailable');
       setAddress('Geolocation is not supported in this browser');
       setCoordinates('Latitude / Longitude unavailable');
       return;
     }
-
-    let cancelled = false;
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        if (cancelled) return;
-        const { latitude, longitude } = pos.coords;
-        setCoordinates(`Lat ${latitude.toFixed(6)}°  Long ${longitude.toFixed(6)}°`);
-        const tileUrl = getEsriTileUrl(latitude, longitude);
-        setMapTileUrl(tileUrl);
-
-        // Preload tile image with crossOrigin anonymous for canvas stamping
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          mapImgRef.current = img;
-        };
-        img.onerror = () => {
-          mapImgRef.current = null;
-        };
-        img.src = tileUrl;
-
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`
-          );
-          if (res.ok && !cancelled) {
-            const data = await res.json();
-            const addr = data.address || {};
-            const city = [
-              addr.city || addr.town || addr.village || addr.suburb,
-              addr.state,
-              addr.country,
-            ]
-              .filter(Boolean)
-              .join(', ');
-            setCityTitle(city || 'GPS Location');
-            setAddress(data.display_name || city || 'Address acquired');
-          }
-        } catch {
-          if (!cancelled) {
+    await new Promise<void>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          setCoordinates(`Lat ${latitude.toFixed(6)}°  Long ${longitude.toFixed(6)}°`);
+          const tileUrl = getEsriTileUrl(latitude, longitude);
+          setMapTileUrl(tileUrl);
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => { mapImgRef.current = img; };
+          img.onerror = () => { mapImgRef.current = null; };
+          img.src = tileUrl;
+          try {
+            const res = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`
+            );
+            if (res.ok) {
+              const data = await res.json();
+              const addr = data.address || {};
+              const city = [addr.city || addr.town || addr.village || addr.suburb, addr.state, addr.country]
+                .filter(Boolean).join(', ');
+              setCityTitle(city || 'GPS Location');
+              setAddress(data.display_name || city || 'Address acquired');
+            } else {
+              setCityTitle('GPS Location');
+              setAddress('GPS acquired; address unavailable');
+            }
+          } catch {
             setCityTitle('GPS Location');
             setAddress('Address unavailable - GPS acquired');
           }
-        }
-      },
-      () => {
-        if (cancelled) return;
-        setCityTitle('Location unavailable');
-        setAddress('Turn on location permission in your browser');
-        setCoordinates('Latitude / Longitude unavailable');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+          resolve();
+        },
+        () => {
+          setCityTitle('Location unavailable');
+          setAddress('Allow location permission to add GPS details');
+          setCoordinates('Latitude / Longitude unavailable');
+          resolve();
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    });
+  };
 
   // Start the camera independently from the microphone. A microphone failure
   // must never prevent the live camera preview or silent video recording.
@@ -147,6 +132,8 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
     setCameraError('');
     let cameraStream: MediaStream | null = null;
     try {
+      // Permission prompts are intentionally sequential: Location -> Camera -> Microphone (video mode).
+      await requestGpsLocation();
       cameraStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facingMode },
@@ -162,25 +149,15 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
       }
 
       if (videoMode) {
-        try {
-          const microphoneStream = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          });
-          const audioTrack = microphoneStream.getAudioTracks()[0];
-          if (audioTrack && streamRef.current === cameraStream) {
-            cameraStream.addTrack(audioTrack);
-          } else {
-            microphoneStream.getTracks().forEach((track) => track.stop());
-          }
-        } catch (audioError) {
-          // Keep camera live; audio is optional for video recording.
-          console.warn('Microphone unavailable; continuing without audio.', audioError);
-          setCameraError('Microphone unavailable. Video camera is active; recording will be without audio.');
+        const microphoneStream = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const audioTrack = microphoneStream.getAudioTracks()[0];
+        if (audioTrack && streamRef.current === cameraStream) {
+          cameraStream.addTrack(audioTrack);
+        } else {
+          microphoneStream.getTracks().forEach((track) => track.stop());
         }
       }
     } catch (err) {
@@ -189,14 +166,14 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
       const name = err instanceof DOMException ? err.name : '';
       const message =
         name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Camera permission denied. Allow Camera access in Android App Settings.'
+          ? 'Permission denied. Allow Location, Camera and (for video) Microphone in Android App Settings.'
           : name === 'NotFoundError'
-            ? 'No camera was found on this device.'
+            ? 'No camera or microphone was found on this device.'
             : name === 'NotReadableError' || name === 'TrackStartError'
-              ? 'Camera is busy or unavailable. Close other camera apps and try again.'
+              ? 'Camera or microphone is busy. Close other camera apps and try again.'
               : err instanceof Error
                 ? err.message
-                : 'Unable to start camera. Check Android camera permission.';
+                : 'Unable to start GPS camera. Check Android permissions.';
       setCameraError(message);
     }
   };
