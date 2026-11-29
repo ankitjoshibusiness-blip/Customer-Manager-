@@ -66,15 +66,15 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       const details: ApplicationDetails = (() => { try { return JSON.parse(customer.applicationDetails || '{}'); } catch { return {}; } })();
       const root = details.documentChecklist || {};
       const bucket: ChecklistBucket = { ...((root.otherDocuments || root.otherDocuments_0 || {}) as ChecklistBucket) };
-      const nextFiles = [...((bucket.files_Extra_Documents || []) as UploadedDocFile[])];
+      const nextFiles = [...((bucket['files_custom_Extra Documents'] || []) as UploadedDocFile[])];
       const nextMeta = [...((bucket.customDocuments || []) as string[])];
       const transferred = [];
       for (const file of chosen) {
         const uri = transferMode === 'copy' ? await duplicateMedia(file.uri, file.name) : file.uri;
         transferred.push({ uri, name: file.name, source: 'Extra Docs' });
       }
-      bucket.files_Extra_Documents = [...nextFiles, ...transferred];
-      bucket.Extra_Documents = true;
+      bucket['files_custom_Extra Documents'] = [...nextFiles, ...transferred];
+      bucket['custom_Extra Documents'] = true;
       bucket.customDocuments = nextMeta.includes('Extra Documents') ? nextMeta : [...nextMeta, 'Extra Documents'];
       await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: { ...root, otherDocuments: bucket } }) });
       if (transferMode === 'move') commit({ ...data, files: data.files.filter(f => !selected.includes(f.id)) });
@@ -90,6 +90,13 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const moveIntoFolder = (target: string | null) => {
     const ids = new Set(selected);
     commit({ ...data, files: data.files.map(f => ids.has(f.id) ? { ...f, folderId: target } : f) });
+  };
+  const copySelected = async () => {
+    const copies: ExtraDocItem[] = [];
+    for (const file of data.files.filter(f => selected.includes(f.id))) {
+      copies.push({ ...file, id: makeExtraDocId(), uri: await duplicateMedia(file.uri, file.name), createdAt: Date.now() });
+    }
+    commit({ ...data, files: [...data.files, ...copies] });
   };
   const deleteFolder = (id: string) => {
     const childFolderIds = new Set([id]);
@@ -128,7 +135,8 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     </div>
     {selected.length > 0 && <div className="sticky bottom-3 bg-white border border-[#E3D9F4] shadow-lg rounded-2xl p-3 flex flex-wrap gap-2 items-center">
       <span className="text-xs font-bold mr-auto">{selected.length} selected</span>
-      <button type="button" onClick={() => moveIntoFolder(null)} className="px-3 py-2 rounded-lg border text-xs flex items-center gap-1"><FolderInput className="w-4 h-4"/>Root</button>
+      <select aria-label="Move selected documents to folder" defaultValue="" onChange={e => { if (e.target.value === '__root__') moveIntoFolder(null); else if (e.target.value) moveIntoFolder(e.target.value); e.target.value=''; }} className="px-2 py-2 rounded-lg border text-xs max-w-[145px]"><option value="">Move to folder…</option><option value="__root__">All Documents</option>{data.folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+      <button type="button" onClick={() => void copySelected()} disabled={busy} className="px-3 py-2 rounded-lg border text-xs flex items-center gap-1"><Copy className="w-4 h-4"/>Copy</button>
       <button type="button" onClick={() => setShowTransfer(true)} className="px-3 py-2 rounded-lg bg-[#7042C1] text-white text-xs flex items-center gap-1"><Move className="w-4 h-4"/>Copy / Move to Customer</button>
       <button type="button" onClick={() => void deleteSelected()} className="p-2 text-[#B3261E]"><Trash2 className="w-4 h-4"/></button>
     </div>}
