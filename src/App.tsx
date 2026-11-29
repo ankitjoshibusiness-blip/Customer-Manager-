@@ -25,9 +25,10 @@ import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
 import { LauncherLogoModal } from './components/LauncherLogoModal';
+import { ExtraDocsManager } from './components/ExtraDocsManager';
 import launcherLogoImg from './assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 
-type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security';
+type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
 export function App() {
   const [securityPassed, setSecurityPassed] = useState(false);
@@ -254,7 +255,14 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setShowLogoModal(true)}
+              onClick={() => { setSelectedId(null); setActiveView('extraDocs'); }}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${activeView === 'extraDocs' ? 'text-[#7042C1] font-semibold' : ''}`}
+            >
+              Extra Docs
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLogoModal(true)
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#211936]"
             >
               Launcher Logo
@@ -318,6 +326,13 @@ export function App() {
           </button>
           <button
             type="button"
+            onClick={() => { setSelectedId(null); setActiveView('extraDocs'); }}
+            className={`whitespace-nowrap ${activeView === 'extraDocs' ? 'text-[#7042C1]' : ''}`}
+          >
+            Extra Docs
+          </button>
+          <button
+            type="button"
             onClick={() => setShowLogoModal(true)}
             className="whitespace-nowrap"
           >
@@ -340,6 +355,8 @@ export function App() {
           />
         ) : activeView === 'emi' ? (
           <EmiCalculator onBack={() => setActiveView('dashboard')} />
+        ) : activeView === 'extraDocs' ? (
+          <ExtraDocsManager customers={customers} onCustomerUpdate={handleUpdateCustomer} />
         ) : selectedCustomer ? (
           <CustomerProfileView
             customer={selectedCustomer}
@@ -524,28 +541,13 @@ export function App() {
                         </div>
 
                         <div className="flex-1 min-w-0 leading-tight">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-semibold text-[13px] text-[#211936] truncate">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold text-[13px] text-[#211936] truncate flex-1">
                               {c.name}
                             </p>
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-1 shrink-0"
-                            >
-                              <select
-                                value={c.status}
-                                onChange={(e) =>
-                                  handleStatusChange(c, e.target.value as CustomerStatus)
-                                }
-                                aria-label={`Status for ${c.name}`}
-                                className={`px-1.5 py-0.5 rounded-md border text-[11px] font-semibold focus:outline-none cursor-pointer ${statusStyle}`}
-                              >
-                                <option value="Pending">Pending</option>
-                                <option value="Approved">Approved</option>
-                                <option value="Reject">Reject</option>
-                              </select>
-                              <ChevronRight className="w-3.5 h-3.5 text-[#77718A]" />
-                            </div>
+                            <p className="text-[12px] font-bold font-mono-nums text-[#7042C1] whitespace-nowrap shrink-0">
+                              {c.loanAmount ? `₹${c.loanAmount}` : 'Amount not set'}
+                            </p>
                           </div>
 
                           {c.status === 'Approved' && (
@@ -572,10 +574,6 @@ export function App() {
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono-nums">{c.mobile}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-nums">
-                              {c.loanAmount || 'Amount not set'}
-                            </span>
                             {city && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -585,6 +583,19 @@ export function App() {
                                 </span>
                               </>
                             )}
+                          </div>
+                          <div className="flex justify-end items-center gap-1.5 mt-1.5" onClick={(e) => e.stopPropagation()}>
+                            <select
+                              value={c.status}
+                              onChange={(e) => handleStatusChange(c, e.target.value as CustomerStatus)}
+                              aria-label={`Status for ${c.name}`}
+                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold focus:outline-none cursor-pointer ${statusStyle}`}
+                            >
+                              <option value="Pending">Pending</option>
+                              <option value="Approved">Approved</option>
+                              <option value="Reject">Reject</option>
+                            </select>
+                            <ChevronRight className="w-3.5 h-3.5 text-[#77718A]" />
                           </div>
                         </div>
                       </div>
