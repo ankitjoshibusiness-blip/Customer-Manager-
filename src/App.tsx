@@ -31,6 +31,8 @@ import { ExtraDocsManager } from './components/ExtraDocsManager';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
+declare global { interface Window { AndroidApp?: { exitApp: () => void } } }
+
 export function App() {
   const [securityPassed, setSecurityPassed] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -43,6 +45,8 @@ export function App() {
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
   const [exportingZip, setExportingZip] = useState(false);
   const [openCustomerMenuId, setOpenCustomerMenuId] = useState<number | null>(null);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const lastHomeBackRef = useRef(0);
 
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -127,6 +131,41 @@ export function App() {
       window.clearInterval(interval);
     };
   }, [securityPassed]);
+
+  // Device Back navigation: nested screens close first; Home requires two presses and confirmation.
+  useEffect(() => {
+    const handleAppBack = (event: Event) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+        lastHomeBackRef.current = 0;
+        return;
+      }
+      if (showForm) {
+        setShowForm(false);
+        setEditingCustomer(null);
+        return;
+      }
+      if (selectedId !== null) {
+        setSelectedId(null);
+        return;
+      }
+      if (activeView !== 'dashboard') {
+        setActiveView('dashboard');
+        return;
+      }
+      const now = Date.now();
+      if (now - lastHomeBackRef.current <= 2500) {
+        setShowExitConfirm(true);
+        lastHomeBackRef.current = 0;
+      } else {
+        lastHomeBackRef.current = now;
+      }
+    };
+    window.addEventListener('androidback', handleAppBack);
+    return () => window.removeEventListener('androidback', handleAppBack);
+  }, [showExitConfirm, showForm, selectedId, activeView]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedId) ?? null,
@@ -490,6 +529,19 @@ export function App() {
           }}
           onSave={handleSaveCustomer}
         />
+      )}
+
+      {showExitConfirm && (
+        <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5">
+          <div className="w-full max-w-xs rounded-2xl border border-[#E3D9F4] bg-white p-5 shadow-2xl">
+            <h3 className="text-base font-bold text-[#211936]">Exit Customer Manager?</h3>
+            <p className="mt-2 text-sm text-[#77718A]">Are you sure you want to close the app?</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setShowExitConfirm(false)} className="rounded-xl border border-[#E3D9F4] px-4 py-2 text-xs font-semibold text-[#625A78]">Cancel</button>
+              <button type="button" onClick={() => window.AndroidApp?.exitApp()} className="rounded-xl bg-[#7042C1] px-4 py-2 text-xs font-bold text-white">OK</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
