@@ -424,11 +424,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={cat.title}
                       type="button"
                       onClick={() => setCategoryIndex(idx)}
-                      className="text-left bg-gradient-to-br from-white via-[#F7F2FD] to-[#EEE6FA] rounded-2xl border border-[#E7E0F1] p-3 shadow-[0_5px_14px_rgba(80,52,130,0.10)] hover:border-[#7042C1]/50 hover:shadow-[0_8px_18px_rgba(80,52,130,0.14)] transition-all flex flex-col gap-2.5"
+                      className="text-left bg-gradient-to-br from-white via-[#FAF8FE] to-[#F0EAFB] rounded-xl border border-[#E7E0F1] p-2.5 shadow-[0_6px_16px_rgba(80,52,130,0.12)] hover:border-[#7042C1]/50 hover:shadow-[0_9px_20px_rgba(80,52,130,0.16)] transition-all flex flex-col gap-2"
                     >
                       <div className="flex items-center justify-between">
-                        <div className="w-10 h-10 rounded-xl bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center">
-                          <Icon className="w-5 h-5" />
+                        <div className="w-9 h-9 rounded-lg bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center">
+                          <Icon className="w-[18px] h-[18px]" />
                         </div>
                         <ChevronRight className="w-4 h-4 text-[#77718A]" />
                       </div>
