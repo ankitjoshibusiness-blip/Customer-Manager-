@@ -276,7 +276,7 @@ export function App() {
             onRestored={loadCustomers}
           />
         ) : activeView === 'emi' ? (
-          <EmiCalculator onBack={() => setActiveView('dashboard')} />
+          <EmiCalculator />
         ) : activeView === 'extraDocs' ? (
           <ExtraDocsManager customers={customers} onCustomerUpdate={handleUpdateCustomer} />
         ) : selectedCustomer ? (
