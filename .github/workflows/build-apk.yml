@@ -346,6 +346,82 @@ jobs:
           main.write_text(source)
           PY
 
+      - name: Fix WebView microphone permission for video recording
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          APP_DIR="$PROJECT_DIR/app"
+          python3 - "$APP_DIR" <<'PY'
+          from pathlib import Path
+          import re, sys
+          app = Path(sys.argv[1])
+          main = app / "src/main/java/com/customermanager/app/MainActivity.kt"
+          source = main.read_text()
+          marker = "import androidx.activity.result.contract.ActivityResultContracts\n"
+          if marker not in source:
+              raise SystemExit("Could not find ActivityResultContracts import")
+          if "import android.webkit.PermissionRequest" not in source:
+              source = source.replace(marker, marker + "import android.webkit.PermissionRequest\n", 1)
+          launcher_marker = '    @SuppressLint("SetJavaScriptEnabled")'
+          if "private val microphonePermissionLauncher" not in source:
+              props = '''
+              private var pendingMicrophoneRequest: PermissionRequest? = null
+              private val microphonePermissionLauncher =
+                  registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                      val request = pendingMicrophoneRequest
+                      pendingMicrophoneRequest = null
+                      if (granted && request != null) {
+                          val allowed = request.resources.filter {
+                              it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                                  it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                          }.toTypedArray()
+                          if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
+                      } else {
+                          request?.deny()
+                      }
+                  }
+          '''
+              if launcher_marker not in source:
+                  raise SystemExit("Could not find MainActivity property insertion point")
+              source = source.replace(launcher_marker, props + "\n" + launcher_marker, 1)
+          chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient\(\)\s*\{)', source)
+          if not chrome:
+              raise SystemExit("Could not locate WebChromeClient for microphone permission")
+          if "override fun onPermissionRequest(request: PermissionRequest)" not in source:
+              override = '''
+                      override fun onPermissionRequest(request: PermissionRequest) {
+                          runOnUiThread {
+                              val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                              if (!wantsAudio) {
+                                  val videoOnly = request.resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toTypedArray()
+                                  if (videoOnly.isNotEmpty()) request.grant(videoOnly) else request.deny()
+                                  return@runOnUiThread
+                              }
+                              val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                                  android.content.pm.PackageManager.PERMISSION_GRANTED
+                              if (hasMic) {
+                                  val allowed = request.resources.filter {
+                                      it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                                          it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                  }.toTypedArray()
+                                  if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
+                              } else {
+                                  pendingMicrophoneRequest = request
+                                  microphonePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                              }
+                          }
+                      }
+          '''
+              source = source[:chrome.end()] + "\n" + override + source[chrome.end():]
+          main.write_text(source)
+          manifest = app / "src/main/AndroidManifest.xml"
+          m = manifest.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in m:
+              m = m.replace("<application", permission + "<application", 1)
+          manifest.write_text(m)
+          PY
       - name: Add native Android Downloads bridge
         run: |
           set -e
