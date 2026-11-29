@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CloudUpload, Download, Folder, FolderArchive, Lock, RotateCcw } from 'lucide-react';
+import { CloudUpload, Download, Folder, FolderArchive, Lock, RotateCcw } from 'lucide-react';
 import type { StoredBackupInfo } from '../types/customer';
 import { getLatestBackup } from '../services/db';
 import {
@@ -174,14 +174,6 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
   return (
     <div className="max-w-3xl mx-auto space-y-4">
       <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="p-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] hover:bg-[#F0EAFB]"
-          aria-label="Back"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
         <div>
           <h2 className="text-xl font-bold text-[#211936]">Backup & Restore</h2>
           <p className="text-xs text-[#77718A]">Folder-wise ZIP export & encrypted local backup</p>
