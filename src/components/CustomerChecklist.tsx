@@ -424,7 +424,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={cat.title}
                       type="button"
                       onClick={() => setCategoryIndex(idx)}
-                      className="text-left bg-white rounded-2xl border border-[#E7E0F1] p-4 hover:border-[#7042C1]/50 transition-colors flex flex-col gap-3"
+                      className="text-left bg-gradient-to-br from-white via-[#F7F2FD] to-[#EEE6FA] rounded-2xl border border-[#E7E0F1] p-3 shadow-[0_5px_14px_rgba(80,52,130,0.10)] hover:border-[#7042C1]/50 hover:shadow-[0_8px_18px_rgba(80,52,130,0.14)] transition-all flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between">
                         <div className="w-10 h-10 rounded-xl bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center">
