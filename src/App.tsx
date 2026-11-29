@@ -4,8 +4,11 @@ import {
   ChevronRight,
   FolderArchive,
   MapPin,
+  MoreVertical,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   User,
   Users,
 } from 'lucide-react';
@@ -39,6 +42,7 @@ export function App() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
   const [exportingZip, setExportingZip] = useState(false);
+  const [openCustomerMenuId, setOpenCustomerMenuId] = useState<number | null>(null);
 
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -412,69 +416,46 @@ export function App() {
                         className="bg-white rounded-xl border border-[#E3D9F4] hover:border-[#7042C1]/50 px-3 py-2 flex items-center gap-2.5 cursor-pointer transition-colors"
                       >
                         <div className="w-9 h-9 rounded-lg bg-[#E9ECF2] text-[#7042C1] overflow-hidden flex items-center justify-center shrink-0">
-                          {avatar ? (
-                            <img src={avatar} alt={c.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <User className="w-4 h-4" />
-                          )}
+                          {avatar ? <img src={avatar} alt={c.name} className="w-full h-full object-cover" /> : <User className="w-4 h-4" />}
                         </div>
-
                         <div className="flex-1 min-w-0 leading-tight">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="font-semibold text-[13px] text-[#211936] truncate flex-1">
-                              {c.name}
-                            </p>
-                            <p className="text-[12px] font-bold font-mono-nums text-[#7042C1] whitespace-nowrap shrink-0">
-                              {c.loanAmount ? `₹${c.loanAmount}` : 'Amount not set'}
-                            </p>
-                          </div>
-
+                          <p className="font-semibold text-[13px] text-[#211936] truncate">{c.name}</p>
                           {c.status === 'Approved' && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0 text-[10.5px] font-medium text-[#16845F] mt-0.5">
-                              <span>
-                                Customer ID:{' '}
-                                <span className="font-mono-nums font-semibold">
-                                  {customerId || '—'}
-                                </span>
-                              </span>
+                            <div className="flex flex-wrap items-center gap-x-2.5 text-[10px] font-medium text-[#16845F] mt-0.5">
+                              <span>Customer ID: <span className="font-mono-nums font-semibold">{customerId || '—'}</span></span>
                               <span aria-hidden="true">·</span>
-                              <span>
-                                Loan ID:{' '}
-                                <span className="font-mono-nums font-semibold">
-                                  {loanId || '—'}
-                                </span>
-                              </span>
+                              <span>Loan ID: <span className="font-mono-nums font-semibold">{loanId || '—'}</span></span>
                             </div>
                           )}
-
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[11px] text-[#77718A] mt-0.5 truncate">
-                            <span className="font-semibold text-[#8B5CF6]">
-                              {c.loanType || 'Loan type not set'}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-nums">{c.mobile}</span>
-                            {city && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="inline-flex items-center gap-0.5 truncate">
-                                  <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                  {city}
-                                </span>
-                              </>
-                            )}
+                          <div className="flex items-center gap-2 mt-1 text-[11px] min-w-0">
+                            <span className="font-bold font-mono-nums text-[#7042C1] whitespace-nowrap">{c.loanAmount ? `₹${c.loanAmount}` : 'Amount not set'}</span>
+                            <span className="text-[#C4B9DB]">|</span>
+                            <span className="font-semibold text-[#8B5CF6] truncate">{c.loanType || 'Loan type not set'}</span>
+                            <div className="ml-auto relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button type="button" aria-label={`Actions for ${c.name}`} onClick={() => setOpenCustomerMenuId((id) => id === c.id ? null : c.id)} className="p-1 rounded-lg text-[#625A78] hover:bg-[#F0EAFB]">
+                                <MoreVertical className="w-4 h-4" />
+                              </button>
+                              {openCustomerMenuId === c.id && (
+                                <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-[#E3D9F4] bg-white p-1.5 shadow-xl">
+                                  <button type="button" onClick={() => { setEditingCustomer(c); setShowForm(true); setOpenCustomerMenuId(null); }} className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#211936] hover:bg-[#F5F1FC]">
+                                    <Pencil className="w-3.5 h-3.5" /> Edit
+                                  </button>
+                                  <button type="button" onClick={async () => { setOpenCustomerMenuId(null); if (window.confirm(`Delete ${c.name} and its saved records?`)) await handleDeleteCustomer(c.id); }} className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2]">
+                                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex justify-end items-center gap-1.5 mt-1.5" onClick={(e) => e.stopPropagation()}>
-                            <select
-                              value={c.status}
-                              onChange={(e) => handleStatusChange(c, e.target.value as CustomerStatus)}
-                              aria-label={`Status for ${c.name}`}
-                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold focus:outline-none cursor-pointer ${statusStyle}`}
-                            >
+                          <div className="flex items-center justify-between gap-2 mt-1">
+                            <span className="inline-flex items-center gap-0.5 min-w-0 text-[10.5px] text-[#77718A] truncate">
+                              <MapPin className="w-2.5 h-2.5 shrink-0" />{city || 'Village not set'}
+                            </span>
+                            <select value={c.status} onChange={(e) => handleStatusChange(c, e.target.value as CustomerStatus)} onClick={(e) => e.stopPropagation()} aria-label={`Status for ${c.name}`} className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold focus:outline-none cursor-pointer shrink-0 ${statusStyle}`}>
                               <option value="Pending">Pending</option>
                               <option value="Approved">Approved</option>
                               <option value="Reject">Reject</option>
                             </select>
-                            <ChevronRight className="w-3.5 h-3.5 text-[#77718A]" />
                           </div>
                         </div>
                       </div>
