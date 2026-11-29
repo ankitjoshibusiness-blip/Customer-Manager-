@@ -331,7 +331,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <h2 className="text-xl font-bold text-[#211936]">Customer Profile</h2>
+            <h2 className="text-xl font-bold text-[#211936]">{customer.name}</h2>
             <p className="text-xs text-[#77718A]">Customer details & records</p>
           </div>
         </div>
