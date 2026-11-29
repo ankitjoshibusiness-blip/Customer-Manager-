@@ -25,7 +25,7 @@ import type {
 } from '../types/customer';
 import { deleteMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
-import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
+import { duplicateMedia } from '../services/extraDocs';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -217,7 +217,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         if (Array.isArray(custom)) (custom as string[]).forEach((doc) => targets.push({ bucketName, key: `custom_${categoryIndex}_${doc}`, label: `${person} · ${categoryName} · ${doc}` }));
       });
     });
-    const propertyBucket = (checklistRoot.propertyDocuments || checklistRoot.propertyDocuments_0 || {}) as ChecklistBucket;
     PROPERTY_DOCS.forEach((doc) => targets.push({ bucketName: 'propertyDocuments', key: `property_${doc}`, label: `Property · ${doc}` }));
     const otherBucket = (checklistRoot.otherDocuments || checklistRoot.otherDocuments_0 || {}) as ChecklistBucket;
     const otherNames = Array.isArray(otherBucket.customDocuments) ? otherBucket.customDocuments as string[] : additionalOtherDocs;
@@ -382,22 +381,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }));
   };
 
-  const handleTransferSingleFileToExtraDocs = async (index: number, mode: 'copy' | 'move') => {
-    const bucket = getBucket(activeBucketType);
-    const files = getBucketFiles(bucket, activeDocKey);
-    const target = files[index];
-    if (!target) return;
-    const data = getExtraDocsData();
-    const uri = mode === 'copy' ? await duplicateMedia(target.uri, target.name) : target.uri;
-    saveExtraDocsData({
-      ...data,
-      files: [...data.files, { id: makeExtraDocId(), folderId: null, name: target.name, uri, source: `From ${customer.name}`, createdAt: Date.now() }],
-    });
-    if (mode === 'move') {
-      const nextFiles = files.filter((_, i) => i !== index);
-      await saveBucketUpdate(activeBucketType, (b) => ({ ...b, [activeDocKey]: nextFiles.length > 0, [`files_${activeDocKey}`]: nextFiles }));
-    }
-  };
+
 
   const handleAddCustomDocument = async () => {
     const trimmed = newDocName.trim();
@@ -870,21 +854,22 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
   onAdd,
 }) => (
   <div className="bg-white rounded-xl border border-[#E7E0F1] px-3 py-2.5 flex items-center justify-between gap-3">
-    <div className="flex items-center gap-2.5 min-w-0">
+    <button
+      type="button"
+      onClick={uploadedCount > 0 ? onView : onAdd}
+      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+      title={uploadedCount > 0 ? 'Open document' : 'Add document'}
+    >
       <div className="w-8 h-8 rounded-lg bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center shrink-0">
         <FileText className="w-4 h-4" />
       </div>
       <div className="min-w-0">
         <p className="text-xs font-semibold text-[#211936] truncate">{title}</p>
-        <p
-          className={`text-[11px] ${
-            uploadedCount > 0 ? 'text-[#25845D] font-medium' : 'text-[#77718A]'
-          }`}
-        >
+        <p className={`text-[11px] ${uploadedCount > 0 ? 'text-[#25845D] font-medium' : 'text-[#77718A]'}`}>
           {uploadedCount > 0 ? `${uploadedCount} file(s) uploaded` : 'Awaiting document'}
         </p>
       </div>
-    </div>
+    </button>
     <div className="flex items-center gap-1 shrink-0">
       {uploadedCount > 0 ? (
         <>
