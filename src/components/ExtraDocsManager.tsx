@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Camera, Copy, FileText, Folder, FolderPlus, FolderInput, Move, Trash2, Upload, Eye } from 'lucide-react';
+import { Camera, Copy, FileText, Folder, FolderPlus, Move, Trash2, Upload, Eye } from 'lucide-react';
 import type { Customer, ApplicationDetails, ChecklistBucket, UploadedDocFile } from '../types/customer';
 import { resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData, type ExtraDocItem } from '../services/extraDocs';
