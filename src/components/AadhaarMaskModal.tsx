@@ -103,8 +103,9 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     setSaving(true);
     setError('');
     try {
-      let output: jsPDF | null = null;
-      pages.forEach((page, index) => {
+      let output: jsPDF | undefined;
+      for (let index = 0; index < pages.length; index += 1) {
+        const page = pages[index];
         const mask = masks[index]!;
         const canvas = document.createElement('canvas');
         canvas.width = page.width;
@@ -115,14 +116,14 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
         context.fillStyle = '#000000';
         context.fillRect(mask.x, mask.y, mask.width, mask.height);
         const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
-        if (!output) {
+        if (output === undefined) {
           output = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], compress: true });
         } else {
           output.addPage([canvas.width, canvas.height], orientation);
         }
         output.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, canvas.width, canvas.height);
-      });
-      if (!output) throw new Error('No Aadhaar page was available to save.');
+      }
+      if (output === undefined) throw new Error('No Aadhaar page was available to save.');
       const safeName = fileName.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_');
       await onSave(output.output('blob'), `${safeName}_Masked.pdf`);
     } catch (e) {
