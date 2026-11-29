@@ -997,7 +997,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         <GpsCameraModal
           customerName={customer.name}
           initialVideoMode={gpsCameraVideoMode}
-          onClose={() => setShowGpsCamera(false)}
           onPhotoCaptured={async (blob, fileName) => {
             const uri = await saveMediaBlob(blob, fileName, 'image/jpeg');
             const next = Array.from(new Set([...photoList, uri])).join('|');
