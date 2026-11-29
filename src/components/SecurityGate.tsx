@@ -183,6 +183,20 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
+    const handleAndroidBack = (event: Event) => {
+      if (showRecovery) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        setShowRecovery(false); setRecoveryInput(''); setError('');
+      } else if (setupMode && patternStep > 0) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        setPatternStep(0); setConfirm(''); setError('');
+      }
+    };
+    window.addEventListener('androidback', handleAndroidBack, true);
+    return () => window.removeEventListener('androidback', handleAndroidBack, true);
+  }, [showRecovery, setupMode, patternStep]);
+
+  useEffect(() => {
     if (prefs.lockUntil <= Date.now()) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
@@ -445,17 +459,6 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setPatternStep(0);
-                          setConfirm('');
-                          setError('');
-                        }}
-                        className="px-4 py-2.5 rounded-xl border border-[#E3D9F4] text-[#7042C1] font-semibold text-sm"
-                      >
-                        Back
-                      </button>
-                      <button
-                        type="button"
                         disabled={busy}
                         onClick={() => handleSetupSave()}
                         className="flex-1 py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors"
@@ -572,16 +575,6 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
               Verify recovery code
             </button>
             <div className="text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRecovery(false);
-                  setError('');
-                }}
-                className="text-xs font-semibold text-[#7042C1] hover:underline"
-              >
-                Back to unlock
-              </button>
             </div>
           </form>
         )}
@@ -616,7 +609,13 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
     const handleAndroidBack = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (showChange) {
+      if (showChange && patternStep > 0) {
+        setPatternStep(0);
+        setNewCredential('');
+        setConfirmCredential('');
+        setPatternConfirm('');
+        setError('');
+      } else if (showChange) {
         setShowChange(false);
         setError('');
       } else if (verified) {
@@ -630,7 +629,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [showChange, verified, onBack]);
+  }, [showChange, patternStep, verified, onBack]);
 
 
 
@@ -825,16 +824,6 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                   <div className="space-y-2">
                     <p className="text-xs text-[#625A78]">Draw the same pattern again</p>
                     <PatternDots value={patternConfirm} onChange={setPatternConfirm} />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPatternStep(0);
-                        setPatternConfirm('');
-                      }}
-                      className="text-xs font-semibold text-[#7042C1]"
-                    >
-                      Back
-                    </button>
                   </div>
                 )}
                 {(newMethod === 'PIN' || patternStep === 1) && (
