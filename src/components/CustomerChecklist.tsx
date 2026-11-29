@@ -10,7 +10,6 @@ import {
   ChevronRight,
   ChevronUp,
   CloudUpload,
-  Eye,
   FileText,
   Landmark,
   Plus,
@@ -679,25 +678,20 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <FileText className="w-5 h-5 text-[#7042C1] shrink-0" />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#211936] truncate">{file.name}</p>
-                          <p className="text-[10px] text-[#77718A]">{file.source}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={async () => {
                             const resolved = await resolveMediaUrl(file.uri);
-                            if (resolved) {
-                              onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name);
-                            }
+                            if (resolved) onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name);
                           }}
-                          className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
-                          title="View"
+                          className="min-w-0 text-left"
+                          title="Open document"
                         >
-                          <Eye className="w-4 h-4" />
+                          <p className="text-xs font-semibold text-[#211936] truncate">{file.name}</p>
+                          <p className="text-[10px] text-[#77718A]">{file.source}</p>
                         </button>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => void handleTransferSingleFileToExtraDocs(idx, 'copy')}
@@ -810,14 +804,6 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
     <div className="flex items-center gap-1 shrink-0">
       {uploadedCount > 0 ? (
         <>
-          <button
-            type="button"
-            onClick={onView}
-            className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
-            title="View uploaded document"
-          >
-            <Eye className="w-4 h-4" />
-          </button>
           <button
             type="button"
             onClick={onDelete}
