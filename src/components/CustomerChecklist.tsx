@@ -4,6 +4,8 @@ import {
   BadgeCheck,
   Briefcase,
   Camera,
+  Copy,
+  Move,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -25,6 +27,7 @@ import type {
 } from '../types/customer';
 import { deleteMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
+import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -299,6 +302,34 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       [activeDocKey]: nextFiles.length > 0,
       [`files_${activeDocKey}`]: nextFiles,
     }));
+  };
+
+  const handleTransferSingleFileToExtraDocs = async (index: number, mode: 'copy' | 'move') => {
+    const bucket = getBucket(activeBucketType);
+    const files = getBucketFiles(bucket, activeDocKey);
+    const target = files[index];
+    if (!target) return;
+    const data = getExtraDocsData();
+    const uri = mode === 'copy' ? await duplicateMedia(target.uri, target.name) : target.uri;
+    saveExtraDocsData({
+      ...data,
+      files: [...data.files, {
+        id: makeExtraDocId(),
+        folderId: null,
+        name: target.name,
+        uri,
+        source: `From ${customer.name}`,
+        createdAt: Date.now(),
+      }],
+    });
+    if (mode === 'move') {
+      const nextFiles = files.filter((_, i) => i !== index);
+      await saveBucketUpdate(activeBucketType, (b) => ({
+        ...b,
+        [activeDocKey]: nextFiles.length > 0,
+        [`files_${activeDocKey}`]: nextFiles,
+      }));
+    }
   };
 
   const handleAddCustomDocument = async () => {
@@ -666,6 +697,22 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           title="View"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTransferSingleFileToExtraDocs(idx, 'copy')}
+                          className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
+                          title="Copy to Extra Docs"
+                        >
+                          <Copy className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTransferSingleFileToExtraDocs(idx, 'move')}
+                          className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
+                          title="Move to Extra Docs"
+                        >
+                          <Move className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
