@@ -133,31 +133,71 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
     };
   }, []);
 
-  // Start / restart camera stream
+  // Start the camera independently from the microphone. A microphone failure
+  // must never prevent the live camera preview or silent video recording.
   const startCamera = async () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is unavailable. Check Android app permissions and WebView settings.');
+      return;
+    }
     setCameraError('');
+    let cameraStream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      cameraStream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode,
+          facingMode: { ideal: facingMode },
           width: { ideal: videoMode ? 1280 : 1600 },
           height: { ideal: videoMode ? 720 : 1200 },
         },
-        audio: videoMode,
+        audio: false,
       });
-      streamRef.current = stream;
+      streamRef.current = cameraStream;
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
+        videoRef.current.srcObject = cameraStream;
+        await videoRef.current.play();
+      }
+
+      if (videoMode) {
+        try {
+          const microphoneStream = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          const audioTrack = microphoneStream.getAudioTracks()[0];
+          if (audioTrack && streamRef.current === cameraStream) {
+            cameraStream.addTrack(audioTrack);
+          } else {
+            microphoneStream.getTracks().forEach((track) => track.stop());
+          }
+        } catch (audioError) {
+          // Keep camera live; audio is optional for video recording.
+          console.warn('Microphone unavailable; continuing without audio.', audioError);
+          setCameraError('Microphone unavailable. Video camera is active; recording will be without audio.');
+        }
       }
     } catch (err) {
-      setCameraError(
-        err instanceof Error ? err.message : 'Unable to access camera. Check browser permissions.'
-      );
+      cameraStream?.getTracks().forEach((track) => track.stop());
+      if (streamRef.current === cameraStream) streamRef.current = null;
+      const name = err instanceof DOMException ? err.name : '';
+      const message =
+        name === 'NotAllowedError' || name === 'SecurityError'
+          ? 'Camera permission denied. Allow Camera access in Android App Settings.'
+          : name === 'NotFoundError'
+            ? 'No camera was found on this device.'
+            : name === 'NotReadableError' || name === 'TrackStartError'
+              ? 'Camera is busy or unavailable. Close other camera apps and try again.'
+              : err instanceof Error
+                ? err.message
+                : 'Unable to start camera. Check Android camera permission.';
+      setCameraError(message);
     }
   };
 
