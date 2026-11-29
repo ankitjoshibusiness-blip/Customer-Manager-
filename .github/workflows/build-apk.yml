@@ -367,22 +367,7 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: |
-            set -e
-            APK="$GITHUB_WORKSPACE/CustomerManager-debug.apk"
-            test -s "$APK"
-            adb wait-for-device
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell am force-stop com.customermanager.app || true
-            adb shell am start -W -n com.customermanager.app/.MainActivity
-            sleep 20
-            if ! adb shell pidof com.customermanager.app >/dev/null; then
-              echo "::error::Customer Manager process exited after launch in Android emulator."
-              adb logcat -d -t 3000
-              exit 1
-            fi
-            echo "ANDROID_EMULATOR_LAUNCH_SMOKE_TEST=PASS"
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
+            set -e; test -s "$GITHUB_WORKSPACE/CustomerManager-debug.apk"; adb wait-for-device; adb install -r "$GITHUB_WORKSPACE/CustomerManager-debug.apk"; adb logcat -c; adb shell am force-stop com.customermanager.app || true; adb shell am start -W -n com.customermanager.app/.MainActivity; sleep 20; if ! adb shell pidof com.customermanager.app >/dev/null; then echo "::error::Customer Manager process exited after launch in Android emulator."; adb logcat -d -t 3000; exit 1; fi; echo "ANDROID_EMULATOR_LAUNCH_SMOKE_TEST=PASS"; adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
 
       - name: Upload APK
         if: always() && !cancelled()
