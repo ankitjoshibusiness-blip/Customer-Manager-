@@ -6,7 +6,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
-  Edit3,
+  MoreVertical,
+  Pencil,
   FileSpreadsheet,
   Film,
   Grid,
@@ -95,6 +96,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [selectedVideos, setSelectedVideos] = useState<string[]>([]);
   const [showDeleteMediaConfirm, setShowDeleteMediaConfirm] = useState(false);
   const [showDeleteCustomerConfirm, setShowDeleteCustomerConfirm] = useState(false);
+  const [showCustomerActions, setShowCustomerActions] = useState(false);
 
   // Camera & photo crop modals
   const [showPhotoCrop, setShowPhotoCrop] = useState(false);
@@ -319,45 +321,20 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div>
-            <h2 className="text-xl font-bold text-[#211936]">{customer.name}</h2>
-            <p className="text-xs text-[#77718A]">Customer details & records</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => exportCustomerProfilePdf(customer)}
-            className="px-3.5 py-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] text-xs font-semibold hover:bg-[#F0EAFB] flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Export PDF
-          </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="px-3.5 py-2 rounded-xl bg-[#7042C1] text-white text-xs font-semibold hover:bg-[#5E35A8] flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Edit3 className="w-4 h-4" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowDeleteCustomerConfirm(true)}
-            className="p-2 rounded-xl bg-white border border-[#FECACA] text-[#B3261E] hover:bg-[#FEF2F2]"
-            title="Delete customer"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
+      {/* Profile actions stay compact; customer name is shown only on the customer tile. */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => exportCustomerProfilePdf(customer)}
+          className="px-3.5 py-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] text-xs font-semibold hover:bg-[#F0EAFB] flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Export PDF
+        </button>
       </div>
 
       {/* Compact Customer Tile inside Customer Profile */}
-      <div className="bg-white rounded-xl border border-[#E3D9F4] px-3 py-2.5 shadow-[0_4px_14px_rgba(80,52,130,0.08)] flex items-center gap-2.5">
+      <div className="relative bg-white rounded-xl border border-[#E3D9F4] px-3 py-2.5 shadow-[0_4px_14px_rgba(80,52,130,0.08)] flex items-center gap-2.5">
         <button
           type="button"
           onClick={() => setShowPhotoCrop(true)}
@@ -406,6 +383,33 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             </select>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => setShowCustomerActions((open) => !open)}
+          aria-label={`Customer actions for ${customer.name}`}
+          aria-expanded={showCustomerActions}
+          className="p-2 rounded-xl text-[#625A78] hover:bg-[#F0EAFB] shrink-0"
+        >
+          <MoreVertical className="w-5 h-5" />
+        </button>
+        {showCustomerActions && (
+          <div className="absolute right-2 top-full z-40 mt-1 w-40 rounded-xl border border-[#E3D9F4] bg-white p-1.5 shadow-xl">
+            <button
+              type="button"
+              onClick={() => { setShowCustomerActions(false); onEdit(); }}
+              className="w-full flex items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#211936] hover:bg-[#F5F1FC]"
+            >
+              <Pencil className="w-4 h-4" /> Edit Customer
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowCustomerActions(false); setShowDeleteCustomerConfirm(true); }}
+              className="w-full flex items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2]"
+            >
+              <Trash2 className="w-4 h-4" /> Delete Customer
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Workspace Split: Customizable Left Navigation Rail + Content */}
