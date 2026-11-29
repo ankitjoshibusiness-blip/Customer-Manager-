@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Camera, Copy, FileText, Folder, FolderPlus, Move, Trash2, Upload, Eye, MoreVertical, Check, X } from 'lucide-react';
+import { Camera, Copy, FileText, Folder, FolderPlus, Move, Trash2, Upload, MoreVertical, Check, X } from 'lucide-react';
 import type { Customer, ApplicationDetails, ChecklistBucket, UploadedDocFile } from '../types/customer';
 import { resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData, type ExtraDocItem } from '../services/extraDocs';
@@ -144,7 +144,6 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       {currentFiles.map(file => <div key={file.id} className={`bg-white rounded-xl border p-3 ${selected.includes(file.id) ? 'border-[#7042C1] bg-[#F8F4FF]' : 'border-[#E3D9F4]'}`}>
         <div className="flex items-center gap-2"><FileText className="w-5 h-5 text-[#7042C1]"/><button type="button" onClick={() => selectionMode ? setSelected(prev => prev.includes(file.id) ? prev.filter(x => x !== file.id) : [...prev, file.id]) : void openFile(file)} className="min-w-0 flex-1 text-left text-xs font-semibold truncate">{file.name}</button>{selectionMode && <input aria-label="Select document" type="checkbox" checked={selected.includes(file.id)} onChange={e => setSelected(prev => e.target.checked ? [...prev,file.id] : prev.filter(x => x!==file.id))}/>}</div>
         <p className="text-[10px] text-[#77718A] mt-1">{file.source}</p>
-        <button type="button" onClick={() => void openFile(file)} className="mt-2 text-xs text-[#7042C1] flex items-center gap-1"><Eye className="w-3.5 h-3.5"/>View</button>
       </div>)}
     </div>
 
