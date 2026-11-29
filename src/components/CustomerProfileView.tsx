@@ -364,34 +364,43 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         </div>
       </div>
 
-      {/* Profile Header Summary Card */}
-      <div className="bg-white rounded-[22px] border border-[#E3D9F4] p-5 flex flex-wrap items-center gap-4">
+      {/* Compact Customer Tile inside Customer Profile */}
+      <div className="bg-white rounded-xl border border-[#E3D9F4] px-3 py-2.5 shadow-[0_4px_14px_rgba(80,52,130,0.08)] flex items-center gap-2.5">
         <button
           type="button"
           onClick={() => setShowPhotoCrop(true)}
-          className="w-[72px] h-[72px] rounded-[18px] bg-[#E8EFFD] text-[#7042C1] overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#7042C1] transition-all"
+          className="w-11 h-11 rounded-lg bg-[#E8EFFD] text-[#7042C1] overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#7042C1] transition-all"
           title="Update profile photo"
         >
           {avatarUrl ? (
             <img src={avatarUrl} alt={customer.name} className="w-full h-full object-cover" />
           ) : (
-            <Camera className="w-7 h-7" />
+            <Camera className="w-5 h-5" />
           )}
         </button>
-
-        <div className="flex-1 min-w-[200px] space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xl font-bold text-[#211936] truncate">{customer.name}</h3>
+        <div className="flex-1 min-w-0 leading-tight">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-[13px] text-[#211936] truncate">{customer.name}</h3>
+          </div>
+          {customer.status === 'Approved' && (
+            <div className="flex flex-wrap items-center gap-x-2.5 text-[10px] font-medium text-[#16845F] mt-0.5">
+              <span>Customer ID: <span className="font-mono-nums font-semibold">{details.customerId?.trim() || '—'}</span></span>
+              <span aria-hidden="true">·</span>
+              <span>Loan ID: <span className="font-mono-nums font-semibold">{details.loanId?.trim() || '—'}</span></span>
+            </div>
+          )}
+          <div className="flex items-center gap-2 mt-1 text-[11px] min-w-0">
+            <span className="font-bold font-mono-nums text-[#7042C1] whitespace-nowrap">{customer.loanAmount ? `₹${customer.loanAmount}` : 'Amount not set'}</span>
+            <span className="text-[#C4B9DB]">|</span>
+            <span className="font-semibold text-[#8B5CF6] truncate">{customer.loanType || 'Loan type not set'}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 mt-1">
+            <span className="text-[10.5px] text-[#77718A] truncate">Village: {details.villageCity || 'Village not set'}</span>
             <select
               value={customer.status}
-              onChange={(e) =>
-                onCustomerUpdate({
-                  ...customer,
-                  status: e.target.value as CustomerStatus,
-                })
-              }
-              aria-label={`File status for ${customer.name}`}
-              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold focus:outline-none cursor-pointer ${
+              onChange={(e) => onCustomerUpdate({ ...customer, status: e.target.value as CustomerStatus })}
+              aria-label={`Status for ${customer.name}`}
+              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold focus:outline-none cursor-pointer shrink-0 ${
                 customer.status === 'Approved'
                   ? 'text-[#16845F] bg-[#ECFDF5] border-[#A7F3D0]'
                   : customer.status === 'Reject'
@@ -403,30 +412,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               <option value="Approved">Approved</option>
               <option value="Reject">Reject</option>
             </select>
-          </div>
-          {customer.status === 'Approved' && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-medium text-[#16845F]">
-              <span>
-                Customer ID:{' '}
-                <span className="font-mono-nums font-semibold">
-                  {details.customerId?.trim() || '—'}
-                </span>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Loan ID:{' '}
-                <span className="font-mono-nums font-semibold">
-                  {details.loanId?.trim() || '—'}
-                </span>
-              </span>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#77718A]">
-            <span>Loan: {customer.loanType || '—'}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-nums">Amount: {customer.loanAmount || '—'}</span>
-            <span aria-hidden="true">·</span>
-            <span>Village: {details.villageCity || '—'}</span>
           </div>
         </div>
       </div>
