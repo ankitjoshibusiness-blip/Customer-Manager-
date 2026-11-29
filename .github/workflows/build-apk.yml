@@ -346,6 +346,103 @@ jobs:
           main.write_text(source)
           PY
 
+      - name: Add native Android Downloads bridge
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          MAIN="$PROJECT_DIR/app/src/main/java/com/customermanager/app/MainActivity.kt"
+          python3 - "$MAIN" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          p = Path(sys.argv[1])
+          source = p.read_text()
+          package = re.search(r"^package .*?$", source, re.M)
+          if not package:
+              raise SystemExit("Could not find Kotlin package declaration")
+          imports = [
+              "import android.content.ContentValues",
+              "import android.os.Build",
+              "import android.os.Environment",
+              "import android.provider.MediaStore",
+              "import android.util.Base64",
+              "import android.widget.Toast",
+              "import java.io.File",
+          ]
+          for item in imports:
+              if item not in source:
+                  source = source[:package.end()] + "\n" + item + source[package.end():]
+                  package = re.search(r"^package .*?$", source, re.M)
+
+          marker = '    @SuppressLint("SetJavaScriptEnabled")'
+          bridge = '''
+              inner class AndroidFileDownloader {
+                  @JavascriptInterface
+                  fun saveBase64File(base64: String, requestedName: String, requestedMime: String): Boolean {
+                      return try {
+                          val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
+                              .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                              .ifBlank { "Scanned_Document.pdf" }
+                          val mime = requestedMime.ifBlank { "application/pdf" }
+                          val bytes = Base64.decode(base64, Base64.DEFAULT)
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val values = ContentValues().apply {
+                                  put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                                  put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                  put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Customer Manager")
+                                  put(MediaStore.MediaColumns.IS_PENDING, 1)
+                              }
+                              val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                  ?: throw IllegalStateException("Could not create a Downloads file")
+                              try {
+                                  contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                      ?: throw IllegalStateException("Could not write the downloaded file")
+                                  val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                                  contentResolver.update(uri, ready, null, null)
+                              } catch (error: Exception) {
+                                  contentResolver.delete(uri, null, null)
+                                  throw error
+                              }
+                          } else {
+                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
+                              if (!folder.exists() && !folder.mkdirs()) {
+                                  throw IllegalStateException("Could not create the Downloads folder")
+                              }
+                              File(folder, safeName).writeBytes(bytes)
+                          }
+
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Saved to Downloads/Customer Manager", Toast.LENGTH_LONG).show()
+                          }
+                          true
+                      } catch (error: Exception) {
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Download failed: " + (error.message ?: "Unknown error"), Toast.LENGTH_LONG).show()
+                          }
+                          false
+                      }
+                  }
+              }
+
+          '''
+          if "inner class AndroidFileDownloader" not in source:
+              if marker not in source:
+                  raise SystemExit("Could not find MainActivity bridge insertion point")
+              source = source.replace(marker, bridge + marker, 1)
+
+          scanner_bridge = '            addJavascriptInterface(AndroidDocumentScanner(), "AndroidDocumentScanner")'
+          downloader_bridge = scanner_bridge + '\n            addJavascriptInterface(AndroidFileDownloader(), "AndroidFileDownloader")'
+          if 'addJavascriptInterface(AndroidFileDownloader(), "AndroidFileDownloader")' not in source:
+              if scanner_bridge not in source:
+                  raise SystemExit("Could not find WebView bridge registration point")
+              source = source.replace(scanner_bridge, downloader_bridge, 1)
+
+          p.write_text(source)
+          print("Android Downloads bridge installed.")
+          PY
+
       - name: Add startup crash diagnostics
         run: |
           set -e
