@@ -25,6 +25,7 @@ import type {
 } from '../types/customer';
 import { deleteMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
+import { AadhaarMaskModal } from './AadhaarMaskModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 
 interface CustomerChecklistProps {
@@ -100,6 +101,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [transferIndex, setTransferIndex] = useState<number | null>(null);
   const [transferTarget, setTransferTarget] = useState('');
   const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
+  const [aadhaarMaskFile, setAadhaarMaskFile] = useState<{ url: string; name: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -758,6 +760,20 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         </button>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {activeDocTitle.toLowerCase().includes('aadhaar') && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const resolved = await resolveMediaUrl(file.uri);
+                              if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
+                              else setActionError('Could not open this Aadhaar file for masking.');
+                            }}
+                            className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#7042C1] bg-[#F0EAFB] hover:bg-[#E7DDF8]"
+                            title="Create a masked Aadhaar copy"
+                          >
+                            Mask Aadhaar
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
@@ -857,6 +873,26 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       )}
       {/* Interactive Document Scanner Modal */}
+      {aadhaarMaskFile && (
+        <AadhaarMaskModal
+          fileUrl={aadhaarMaskFile.url}
+          fileName={aadhaarMaskFile.name}
+          onClose={() => setAadhaarMaskFile(null)}
+          onSave={async (blob, fileName) => {
+            const uri = await saveMediaBlob(blob, fileName, 'application/pdf');
+            await saveBucketUpdate(activeBucketType, (bucket) => {
+              const existing = getBucketFiles(bucket, activeDocKey);
+              return {
+                ...bucket,
+                [activeDocKey]: true,
+                [`files_${activeDocKey}`]: [...existing, { uri, name: fileName, source: 'Masked Aadhaar' }],
+              };
+            });
+            setAadhaarMaskFile(null);
+          }}
+        />
+      )}
+
       {scannerOpen && (
         <DocumentScannerModal
           docTitle={activeDocTitle}
