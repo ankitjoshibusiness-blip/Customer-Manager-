@@ -345,27 +345,6 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
         </button>
       </div>
 
-      {/* Android Studio Project ZIP Download */}
-      <div className="bg-white rounded-2xl border border-[#E3D9F4] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[#211936] font-bold text-sm">
-            <FolderArchive className="w-4 h-4 text-[#7042C1]" />
-            <span>Android Studio Project (.zip)</span>
-          </div>
-          <p className="text-xs text-[#625A78]">
-            Complete Android Studio Gradle + Kotlin project with built app assets and full web source code ready to open, edit, and build an APK.
-          </p>
-        </div>
-        <a
-          href="./CustomerManager_AndroidStudio.zip"
-          download="CustomerManager_AndroidStudio.zip"
-          className="px-4 py-2.5 rounded-xl bg-[#F0EAFB] hover:bg-[#E4D7F8] border border-[#D4C2F2] text-[#7042C1] text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <Download className="w-4 h-4" />
-          Download Project ZIP
-        </a>
-      </div>
-
       <input
         ref={restoreInputRef}
         type="file"
