@@ -121,56 +121,62 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
   // Start the camera independently from the microphone. A microphone failure
   // must never prevent the live camera preview or silent video recording.
   const startCamera = async () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+    const previous = streamRef.current;
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.srcObject = null;
     }
+    if (previous) previous.getTracks().forEach((track) => track.stop());
+
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Camera access is unavailable. Check Android app permissions and WebView settings.');
       return;
     }
     setCameraError('');
-    let cameraStream: MediaStream | null = null;
+    let captureStream: MediaStream | null = null;
     try {
-      // Permission prompts are intentionally sequential: Location -> Camera -> Microphone (video mode).
       await requestGpsLocation();
-      cameraStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: videoMode ? 1280 : 1600 },
-          height: { ideal: videoMode ? 720 : 1200 },
-        },
-        audio: false,
-      });
-      streamRef.current = cameraStream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = cameraStream;
-        await videoRef.current.play();
-      }
+      const videoConstraints: MediaTrackConstraints = {
+        facingMode: { ideal: facingMode },
+        width: { ideal: videoMode ? 1280 : 1600 },
+        height: { ideal: videoMode ? 720 : 1200 },
+      };
 
-      if (videoMode) {
-        const microphoneStream = await navigator.mediaDevices.getUserMedia({
-          video: false,
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        const audioTrack = microphoneStream.getAudioTracks()[0];
-        if (audioTrack && streamRef.current === cameraStream) {
-          cameraStream.addTrack(audioTrack);
-        } else {
-          microphoneStream.getTracks().forEach((track) => track.stop());
-        }
+      // IMPORTANT: request camera + microphone in ONE WebRTC session.
+      // Opening a second getUserMedia session while camera is active can cause
+      // Android WebView / device camera HAL to report "camera or microphone busy".
+      captureStream = await navigator.mediaDevices.getUserMedia(
+        videoMode
+          ? {
+              video: videoConstraints,
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            }
+          : { video: videoConstraints, audio: false }
+      );
+      streamRef.current = captureStream;
+      const video = videoRef.current;
+      if (!video) throw new Error('Camera preview is not available');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = captureStream;
+      await video.play();
+
+      if (videoMode && captureStream.getAudioTracks().length === 0) {
+        throw new Error('Microphone permission was granted, but Android did not provide an audio track. Check Microphone access in App Settings.');
       }
     } catch (err) {
-      cameraStream?.getTracks().forEach((track) => track.stop());
-      if (streamRef.current === cameraStream) streamRef.current = null;
+      captureStream?.getTracks().forEach((track) => track.stop());
+      if (streamRef.current === captureStream) streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
       const name = err instanceof DOMException ? err.name : '';
       const message =
         name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Permission denied. Allow Location, Camera and (for video) Microphone in Android App Settings.'
+          ? 'Permission denied. Allow Camera and Microphone access in Android App Settings.'
           : name === 'NotFoundError'
             ? 'No camera or microphone was found on this device.'
             : name === 'NotReadableError' || name === 'TrackStartError'
-              ? 'Camera or microphone is busy. Close other camera apps and try again.'
+              ? 'Android camera/microphone is already in use. Close the system Camera, WhatsApp, Instagram or other recording app, then reopen GPS Camera.'
               : err instanceof Error
                 ? err.message
                 : 'Unable to start GPS camera. Check Android permissions.';
