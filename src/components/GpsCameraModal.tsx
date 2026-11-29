@@ -46,6 +46,8 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
   const mapImgRef = useRef<HTMLImageElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const rafRef = useRef<number | null>(null);
+  const cameraGenerationRef = useRef(0);
+  const cameraStartLockRef = useRef(false);
 
   const [videoMode, setVideoMode] = useState(initialVideoMode);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -116,42 +118,72 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
     });
   };
 
-  // Start the camera independently from the microphone. A microphone failure
-  // must never prevent the live camera preview or silent video recording.
-  const startCamera = async () => {
-    const previous = streamRef.current;
-    streamRef.current = null;
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.srcObject = null;
+  // Keep every camera start serialized. A GPS permission/reverse-geocode request can
+  // outlive a modal or mode change; generation checks prevent that stale request
+  // from opening a second camera session after the current screen has changed.
+  const startCamera = async (generation: number) => {
+    while (cameraStartLockRef.current && generation === cameraGenerationRef.current) {
+      await new Promise((resolve) => window.setTimeout(resolve, 80));
     }
-    if (previous) previous.getTracks().forEach((track) => track.stop());
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera access is unavailable. Check Android app permissions and WebView settings.');
-      return;
-    }
-    setCameraError('');
+    if (generation !== cameraGenerationRef.current) return;
+    cameraStartLockRef.current = true;
     let captureStream: MediaStream | null = null;
     try {
+      const previous = streamRef.current;
+      streamRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      }
+      if (previous) previous.getTracks().forEach((track) => track.stop());
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Camera access is unavailable. Check Android app permissions and WebView settings.');
+        return;
+      }
+      setCameraError('');
       await requestGpsLocation();
+      if (generation !== cameraGenerationRef.current) return;
+
       const videoConstraints: MediaTrackConstraints = {
         facingMode: { ideal: facingMode },
         width: { ideal: videoMode ? 1280 : 1600 },
         height: { ideal: videoMode ? 720 : 1200 },
       };
+      const primaryConstraints: MediaStreamConstraints = videoMode
+        ? {
+            video: videoConstraints,
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          }
+        : { video: videoConstraints, audio: false };
 
-      // IMPORTANT: request camera + microphone in ONE WebRTC session.
-      // Opening a second getUserMedia session while camera is active can cause
-      // Android WebView / device camera HAL to report "camera or microphone busy".
-      captureStream = await navigator.mediaDevices.getUserMedia(
-        videoMode
-          ? {
-              video: videoConstraints,
-              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            }
-          : { video: videoConstraints, audio: false }
-      );
+      try {
+        captureStream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
+      } catch (firstError) {
+        const errorName = firstError instanceof DOMException ? firstError.name : '';
+        if (errorName !== 'NotReadableError' && errorName !== 'TrackStartError') throw firstError;
+        // A short retry with a lighter camera profile helps recover from transient
+        // WebView/Camera2 session hand-off failures without involving another app.
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        if (generation !== cameraGenerationRef.current) return;
+        captureStream = await navigator.mediaDevices.getUserMedia(
+          videoMode
+            ? {
+                video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              }
+            : {
+                video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+                audio: false,
+              }
+        );
+      }
+
+      if (generation !== cameraGenerationRef.current) {
+        captureStream.getTracks().forEach((track) => track.stop());
+        captureStream = null;
+        return;
+      }
       streamRef.current = captureStream;
       const video = videoRef.current;
       if (!video) throw new Error('Camera preview is not available');
@@ -161,12 +193,15 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
       await video.play();
 
       if (videoMode && captureStream.getAudioTracks().length === 0) {
-        throw new Error('Microphone permission was granted, but Android did not provide an audio track. Check Microphone access in App Settings.');
+        throw new Error('Android did not provide a microphone audio track. Check the app microphone permission and try again.');
       }
     } catch (err) {
       captureStream?.getTracks().forEach((track) => track.stop());
       if (streamRef.current === captureStream) streamRef.current = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      }
       const name = err instanceof DOMException ? err.name : '';
       const message =
         name === 'NotAllowedError' || name === 'SecurityError'
@@ -174,24 +209,50 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
           : name === 'NotFoundError'
             ? 'No camera or microphone was found on this device.'
             : name === 'NotReadableError' || name === 'TrackStartError'
-              ? 'Android camera/microphone is already in use. Close the system Camera, WhatsApp, Instagram or other recording app, then reopen GPS Camera.'
+              ? 'Android could not start this camera session after retry. Reopen GPS Camera; you do not need to close other apps unless one is actively recording.'
               : err instanceof Error
                 ? err.message
                 : 'Unable to start GPS camera. Check Android permissions.';
-      setCameraError(message);
+      if (generation === cameraGenerationRef.current) setCameraError(message);
+    } finally {
+      cameraStartLockRef.current = false;
     }
   };
 
   useEffect(() => {
-    startCamera();
+    let generation = ++cameraGenerationRef.current;
+    void startCamera(generation);
+
+    const stopCurrentMedia = () => {
+      const active = streamRef.current;
+      streamRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      }
+      active?.getTracks().forEach((track) => track.stop());
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        cameraGenerationRef.current += 1;
+        stopCurrentMedia();
+      } else {
+        generation = ++cameraGenerationRef.current;
+        void startCamera(generation);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      cameraGenerationRef.current += 1;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.onstop = null;
         recorderRef.current.stop();
       }
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
+      stopCurrentMedia();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [facingMode, videoMode]);
