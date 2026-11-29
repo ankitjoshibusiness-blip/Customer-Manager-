@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Camera, Copy, FileText, Folder, FolderPlus, FolderInput, Move, Plus, ScanLine, Trash2, Upload, Eye } from 'lucide-react';
+import { Camera, Copy, FileText, Folder, FolderPlus, FolderInput, Move, Trash2, Upload, Eye } from 'lucide-react';
 import type { Customer, ApplicationDetails, ChecklistBucket, UploadedDocFile } from '../types/customer';
-import { getMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
+import { resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData, type ExtraDocItem } from '../services/extraDocs';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { DocumentViewerModal } from './MediaViewers';
@@ -51,10 +51,6 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const deleteSelected = async () => {
     if (!selected.length) return;
     const remove = new Set(selected);
-    for (const f of data.files.filter(x => remove.has(x.id))) {
-      const rec = await getMediaRecord(f.uri);
-      if (rec) { /* Blob is retained for any customer record that references it. */ }
-    }
     commit({ ...data, files: data.files.filter(f => !remove.has(f.id)) });
   };
   const transferToCustomer = async () => {
