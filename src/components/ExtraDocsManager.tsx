@@ -1,0 +1,140 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Camera, Copy, FileText, Folder, FolderPlus, FolderInput, Move, Plus, ScanLine, Trash2, Upload, Eye } from 'lucide-react';
+import type { Customer, ApplicationDetails, ChecklistBucket, UploadedDocFile } from '../types/customer';
+import { getMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
+import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData, type ExtraDocItem } from '../services/extraDocs';
+import { DocumentScannerModal } from './DocumentScannerModal';
+import { DocumentViewerModal } from './MediaViewers';
+
+interface Props { customers: Customer[]; onCustomerUpdate: (customer: Customer) => Promise<void>; }
+export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate }) => {
+  const [data, setData] = useState(getExtraDocsData);
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [showFolder, setShowFolder] = useState(false);
+  const [folderName, setFolderName] = useState('');
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [targetCustomer, setTargetCustomer] = useState('');
+  const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
+  const [showScanner, setShowScanner] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [viewer, setViewer] = useState<{url:string; mimeType:string; name:string} | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const currentFiles = useMemo(() => data.files.filter(f => f.folderId === folderId), [data.files, folderId]);
+  const currentFolder = data.folders.find(f => f.id === folderId);
+
+  const commit = (next: typeof data) => { saveExtraDocsData(next); setData(next); setSelected([]); };
+  const addFiles = async (files: FileList | File[]) => {
+    setBusy(true); setError('');
+    try {
+      const added: ExtraDocItem[] = [];
+      for (const file of Array.from(files)) {
+        const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
+        added.push({ id: makeExtraDocId(), folderId, name: file.name, uri, source: 'Imported', createdAt: Date.now() });
+      }
+      commit({ ...data, files: [...data.files, ...added] });
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not add documents.'); }
+    finally { setBusy(false); }
+  };
+  const saveScan = async (blob: Blob, pages: number) => {
+    const name = `Extra Scan ${new Date().toISOString().slice(0,10)} (${pages}p).pdf`;
+    const uri = await saveMediaBlob(blob, name, 'application/pdf');
+    commit({ ...data, files: [...data.files, { id: makeExtraDocId(), folderId, name, uri, source: 'Google Scanner', createdAt: Date.now() }] });
+    setShowScanner(false);
+  };
+  const createFolder = () => {
+    const name = folderName.trim(); if (!name) return;
+    commit({ ...data, folders: [...data.folders, { id: makeExtraDocId(), name, parentId: folderId, createdAt: Date.now() }] });
+    setFolderName(''); setShowFolder(false);
+  };
+  const deleteSelected = async () => {
+    if (!selected.length) return;
+    const remove = new Set(selected);
+    for (const f of data.files.filter(x => remove.has(x.id))) {
+      const rec = await getMediaRecord(f.uri);
+      if (rec) { /* Blob is retained for any customer record that references it. */ }
+    }
+    commit({ ...data, files: data.files.filter(f => !remove.has(f.id)) });
+  };
+  const transferToCustomer = async () => {
+    const customer = customers.find(c => String(c.id) === targetCustomer);
+    if (!customer || !selected.length) return;
+    setBusy(true); setError('');
+    try {
+      const chosen = data.files.filter(f => selected.includes(f.id));
+      const details: ApplicationDetails = (() => { try { return JSON.parse(customer.applicationDetails || '{}'); } catch { return {}; } })();
+      const root = details.documentChecklist || {};
+      const bucket: ChecklistBucket = { ...((root.otherDocuments || root.otherDocuments_0 || {}) as ChecklistBucket) };
+      const nextFiles = [...((bucket.files_Extra_Documents || []) as UploadedDocFile[])];
+      const nextMeta = [...((bucket.customDocuments || []) as string[])];
+      const transferred = [];
+      for (const file of chosen) {
+        const uri = transferMode === 'copy' ? await duplicateMedia(file.uri, file.name) : file.uri;
+        transferred.push({ uri, name: file.name, source: 'Extra Docs' });
+      }
+      bucket.files_Extra_Documents = [...nextFiles, ...transferred];
+      bucket.Extra_Documents = true;
+      bucket.customDocuments = nextMeta.includes('Extra Documents') ? nextMeta : [...nextMeta, 'Extra Documents'];
+      await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: { ...root, otherDocuments: bucket } }) });
+      if (transferMode === 'move') commit({ ...data, files: data.files.filter(f => !selected.includes(f.id)) });
+      else setSelected([]);
+      setShowTransfer(false); setTargetCustomer('');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Transfer failed.'); }
+    finally { setBusy(false); }
+  };
+  const openFile = async (file: ExtraDocItem) => {
+    const resolved = await resolveMediaUrl(file.uri);
+    if (resolved) setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name });
+  };
+  const moveIntoFolder = (target: string | null) => {
+    const ids = new Set(selected);
+    commit({ ...data, files: data.files.map(f => ids.has(f.id) ? { ...f, folderId: target } : f) });
+  };
+  const deleteFolder = (id: string) => {
+    const childFolderIds = new Set([id]);
+    let changed = true;
+    while (changed) { changed = false; data.folders.forEach(f => { if (f.parentId && childFolderIds.has(f.parentId) && !childFolderIds.has(f.id)) { childFolderIds.add(f.id); changed = true; } }); }
+    commit({ folders: data.folders.filter(f => !childFolderIds.has(f.id)), files: data.files.filter(f => !childFolderIds.has(f.folderId || '')).map(f => f.folderId === id ? { ...f, folderId: null } : f) });
+    if (folderId && childFolderIds.has(folderId)) setFolderId(null);
+  };
+
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="text-xl font-bold text-[#211936]">Extra Docs</h2><p className="text-xs text-[#77718A]">Scan and organize documents outside customer profiles</p></div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setShowFolder(true)} className="px-3 py-2 rounded-xl bg-white border border-[#E3D9F4] text-xs font-semibold text-[#7042C1] flex items-center gap-1"><FolderPlus className="w-4 h-4"/>New Folder</button>
+        <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="px-3 py-2 rounded-xl bg-white border border-[#E3D9F4] text-xs font-semibold text-[#7042C1] flex items-center gap-1"><Upload className="w-4 h-4"/>Import</button>
+        <button type="button" onClick={() => setShowScanner(true)} disabled={busy} className="px-3 py-2 rounded-xl bg-[#7042C1] text-white text-xs font-semibold flex items-center gap-1"><Camera className="w-4 h-4"/>Scan</button>
+      </div>
+    </div>
+    <input ref={fileRef} type="file" multiple accept="application/pdf,image/*" className="hidden" onChange={e => { if (e.target.files?.length) void addFiles(e.target.files); e.target.value=''; }} />
+    {error && <p className="text-xs text-[#B3261E] bg-[#FEE4E2] rounded-xl p-3">{error}</p>}
+    <div className="bg-white rounded-2xl border border-[#E3D9F4] p-3 flex items-center gap-2 text-xs">
+      <button type="button" onClick={() => setFolderId(null)} className={folderId === null ? 'font-bold text-[#7042C1]' : 'text-[#625A78]'}>All Documents</button>
+      {currentFolder && <><span className="text-[#AAA]">/</span><span className="font-semibold">{currentFolder.name}</span></>}
+      <span className="ml-auto text-[#77718A]">{currentFiles.length} item(s)</span>
+    </div>
+    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      {data.folders.filter(f => f.parentId === folderId).map(folder => <div key={folder.id} className="bg-white rounded-xl border border-[#E3D9F4] p-3 flex items-center gap-2">
+        <button type="button" onClick={() => setFolderId(folder.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left"><Folder className="w-5 h-5 text-[#7042C1]"/><span className="text-sm font-semibold truncate">{folder.name}</span></button>
+        <button type="button" title="Delete folder" onClick={() => deleteFolder(folder.id)} className="p-1.5 text-[#B3261E]"><Trash2 className="w-4 h-4"/></button>
+      </div>)}
+      {currentFiles.map(file => <div key={file.id} className={`bg-white rounded-xl border p-3 ${selected.includes(file.id) ? 'border-[#7042C1] bg-[#F8F4FF]' : 'border-[#E3D9F4]'}`}>
+        <div className="flex items-center gap-2"><FileText className="w-5 h-5 text-[#7042C1]"/><button type="button" onClick={() => void openFile(file)} className="min-w-0 flex-1 text-left text-xs font-semibold truncate">{file.name}</button><input type="checkbox" checked={selected.includes(file.id)} onChange={e => setSelected(prev => e.target.checked ? [...prev,file.id] : prev.filter(x => x!==file.id))}/></div>
+        <p className="text-[10px] text-[#77718A] mt-1">{file.source}</p>
+        <button type="button" onClick={() => void openFile(file)} className="mt-2 text-xs text-[#7042C1] flex items-center gap-1"><Eye className="w-3.5 h-3.5"/>View</button>
+      </div>)}
+    </div>
+    {selected.length > 0 && <div className="sticky bottom-3 bg-white border border-[#E3D9F4] shadow-lg rounded-2xl p-3 flex flex-wrap gap-2 items-center">
+      <span className="text-xs font-bold mr-auto">{selected.length} selected</span>
+      <button type="button" onClick={() => moveIntoFolder(null)} className="px-3 py-2 rounded-lg border text-xs flex items-center gap-1"><FolderInput className="w-4 h-4"/>Root</button>
+      <button type="button" onClick={() => setShowTransfer(true)} className="px-3 py-2 rounded-lg bg-[#7042C1] text-white text-xs flex items-center gap-1"><Move className="w-4 h-4"/>Copy / Move to Customer</button>
+      <button type="button" onClick={() => void deleteSelected()} className="p-2 text-[#B3261E]"><Trash2 className="w-4 h-4"/></button>
+    </div>}
+    {showFolder && <div className="fixed inset-0 z-[90] bg-black/40 flex items-center justify-center p-4"><div className="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3"><h3 className="font-bold">New Folder</h3><input autoFocus value={folderName} onChange={e=>setFolderName(e.target.value)} placeholder="Folder name" className="w-full border rounded-xl p-3 text-sm"/><div className="flex justify-end gap-2"><button type="button" onClick={()=>setShowFolder(false)} className="px-3 py-2 text-xs">Cancel</button><button type="button" onClick={createFolder} className="px-4 py-2 bg-[#7042C1] text-white rounded-xl text-xs">Create</button></div></div></div>}
+    {showTransfer && <div className="fixed inset-0 z-[90] bg-black/40 flex items-center justify-center p-4"><div className="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3"><h3 className="font-bold">Transfer to Customer</h3><select value={targetCustomer} onChange={e=>setTargetCustomer(e.target.value)} className="w-full border rounded-xl p-3 text-sm"><option value="">Select customer</option>{customers.map(c=><option key={c.id} value={String(c.id)}>{c.name} · {c.mobile}</option>)}</select><div className="flex gap-4 text-sm"><label><input type="radio" checked={transferMode==='copy'} onChange={()=>setTransferMode('copy')}/> Copy</label><label><input type="radio" checked={transferMode==='move'} onChange={()=>setTransferMode('move')}/> Move</label></div><div className="flex justify-end gap-2"><button type="button" onClick={()=>setShowTransfer(false)} className="px-3 py-2 text-xs">Cancel</button><button type="button" disabled={!targetCustomer || busy} onClick={()=>void transferToCustomer()} className="px-4 py-2 bg-[#7042C1] text-white rounded-xl text-xs disabled:opacity-50">{busy?'Working…':'Continue'}</button></div></div></div>}
+    {showScanner && <DocumentScannerModal docTitle="Extra Docs" onClose={()=>setShowScanner(false)} onSavePdf={saveScan}/>}
+    {viewer && <DocumentViewerModal url={viewer.url} mimeType={viewer.mimeType} name={viewer.name} onClose={()=>setViewer(null)}/>}
+  </div>;
+};
