@@ -25,7 +25,6 @@ import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
-import launcherLogoImg from './assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
@@ -193,12 +192,6 @@ export function App() {
             }}
             className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#211936] whitespace-nowrap shrink-0"
           >
-            <img
-              src={launcherLogoImg}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-[9px] object-cover shadow-sm"
-            />
             <span>Customer Manager</span>
           </button>
 
@@ -334,7 +327,7 @@ export function App() {
           <div className="space-y-6">
             {/* Overview + EMI Calculator Row */}
             <div className="grid lg:grid-cols-12 gap-5 items-stretch">
-              <div className="lg:col-span-8 bg-gradient-to-br from-white via-[#F5F0FD] to-[#EDE4FA] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_8px_22px_rgba(80,52,130,0.10)] flex flex-col justify-between gap-4">
+              <div className="lg:col-span-8 bg-gradient-to-br from-white via-[#FBF9FF] to-[#F0E9FB] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_10px_24px_rgba(80,52,130,0.12)] flex flex-col justify-between gap-4">
                 <div>
                   <p className="text-[11px] font-bold tracking-wider text-[#77718A]">
                     CUSTOMER OVERVIEW
@@ -402,7 +395,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setActiveView('emi')}
-                className="lg:col-span-4 bg-gradient-to-br from-white via-[#F5F0FD] to-[#EDE4FA] hover:from-white hover:to-[#E8DDF8] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_8px_22px_rgba(80,52,130,0.10)] hover:shadow-[0_10px_26px_rgba(80,52,130,0.14)] text-left flex flex-col justify-between gap-4 transition-all"
+                className="lg:col-span-4 bg-gradient-to-br from-white via-[#FBF9FF] to-[#F0E9FB] hover:from-white hover:to-[#ECE3F8] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_10px_24px_rgba(80,52,130,0.12)] hover:shadow-[0_10px_26px_rgba(80,52,130,0.14)] text-left flex flex-col justify-between gap-4 transition-all"
               >
                 <div className="flex items-center justify-between">
                   <div className="w-11 h-11 rounded-2xl bg-[#EDE5FA] text-[#8B5CF6] flex items-center justify-center">
