@@ -4,6 +4,14 @@ import {
   Play, Pause, Volume2, VolumeX, Maximize, Minimize, SkipBack, SkipForward,
 } from 'lucide-react';
 
+declare global {
+  interface Window {
+    AndroidFileDownloader?: {
+      saveBase64File: (base64: string, fileName: string, mimeType: string) => boolean;
+    };
+  }
+}
+
 interface PhotoViewerModalProps {
   urls: string[];
   currentIndex: number;
@@ -190,6 +198,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [rotation, setRotation] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
+  const [downloadError, setDownloadError] = React.useState('');
+  const [downloading, setDownloading] = React.useState(false);
   const [rendering, setRendering] = React.useState(false);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
 
@@ -279,12 +289,46 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, pdfDocument]);
 
-  const downloadFile = () => {
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.rel = 'noopener';
-    anchor.click();
+  const downloadFile = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Could not read the document for download');
+      const blob = await response.blob();
+      const fileName = (name || 'Scanned_Document.pdf').replace(/[\\\\/:*?"<>|]/g, '_');
+
+      if (window.AndroidFileDownloader?.saveBase64File) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+        }
+        const saved = window.AndroidFileDownloader.saveBase64File(
+          window.btoa(binary),
+          fileName,
+          mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
+        );
+        if (!saved) throw new Error('Android could not save this file. Please try again.');
+        return;
+      }
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileName;
+      anchor.rel = 'noopener';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    } catch (reason) {
+      setDownloadError(reason instanceof Error ? reason.message : 'Could not download this document');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -298,7 +342,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             <p className="text-sm font-medium truncate">{name}</p>
             <p className="text-[10px] text-white/60">{isPdf ? 'PDF document' : 'Document preview'}</p>
           </div>
-          <button type="button" onClick={downloadFile} title="Download" className="p-2 rounded-full hover:bg-white/10">
+          <button type="button" onClick={() => void downloadFile()} disabled={downloading} title={downloading ? "Saving…" : "Download"} aria-label="Download document" className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50">
             <Download className="w-5 h-5" />
           </button>
         </header>
@@ -329,6 +373,12 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             <button type="button" disabled={!pdfDocument} onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
               <RotateCw className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {downloadError && (
+          <div role="status" className="shrink-0 px-4 py-2 bg-red-50 text-red-700 text-xs text-center">
+            {downloadError}
           </div>
         )}
 
