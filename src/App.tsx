@@ -24,7 +24,6 @@ import { EmiCalculator } from './components/EmiCalculator';
 import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
-import { LauncherLogoModal } from './components/LauncherLogoModal';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
 import launcherLogoImg from './assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 
@@ -41,7 +40,6 @@ export function App() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
   const [exportingZip, setExportingZip] = useState(false);
-  const [showLogoModal, setShowLogoModal] = useState(false);
 
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -260,13 +258,6 @@ export function App() {
             >
               Extra Docs
             </button>
-            <button
-              type="button"
-              onClick={() => setShowLogoModal(true)}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#211936]"
-            >
-              Launcher Logo
-            </button>
           </nav>
 
           <button
@@ -331,13 +322,6 @@ export function App() {
           >
             Extra Docs
           </button>
-          <button
-            type="button"
-            onClick={() => setShowLogoModal(true)}
-            className="whitespace-nowrap"
-          >
-            Launcher Logo
-          </button>
         </div>
       </header>
 
@@ -372,7 +356,7 @@ export function App() {
           <div className="space-y-6">
             {/* Overview + EMI Calculator Row */}
             <div className="grid lg:grid-cols-12 gap-5 items-stretch">
-              <div className="lg:col-span-8 bg-white rounded-[22px] border border-[#E3D9F4] p-6 flex flex-col justify-between gap-4">
+              <div className="lg:col-span-8 bg-gradient-to-br from-white via-[#F5F0FD] to-[#EDE4FA] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_8px_22px_rgba(80,52,130,0.10)] flex flex-col justify-between gap-4">
                 <div>
                   <p className="text-[11px] font-bold tracking-wider text-[#77718A]">
                     CUSTOMER OVERVIEW
@@ -440,7 +424,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setActiveView('emi')}
-                className="lg:col-span-4 bg-white/90 hover:bg-white rounded-[22px] border border-[#E3D9F4] p-6 text-left flex flex-col justify-between gap-4 transition-colors"
+                className="lg:col-span-4 bg-gradient-to-br from-white via-[#F5F0FD] to-[#EDE4FA] hover:from-white hover:to-[#E8DDF8] rounded-[22px] border border-[#E3D9F4] p-6 shadow-[0_8px_22px_rgba(80,52,130,0.10)] hover:shadow-[0_10px_26px_rgba(80,52,130,0.14)] text-left flex flex-col justify-between gap-4 transition-all"
               >
                 <div className="flex items-center justify-between">
                   <div className="w-11 h-11 rounded-2xl bg-[#EDE5FA] text-[#8B5CF6] flex items-center justify-center">
@@ -619,9 +603,6 @@ export function App() {
           onSave={handleSaveCustomer}
         />
       )}
-
-      {/* Launcher Logo Studio & Export Modal */}
-      {showLogoModal && <LauncherLogoModal onDismiss={() => setShowLogoModal(false)} />}
 
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
       {!securityPassed && <SecurityGate onUnlocked={() => setSecurityPassed(true)} />}
