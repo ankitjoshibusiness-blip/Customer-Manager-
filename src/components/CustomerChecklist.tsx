@@ -25,7 +25,7 @@ import type {
 } from '../types/customer';
 import { deleteMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
-import { duplicateMedia } from '../services/extraDocs';
+import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -234,10 +234,32 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
   const handleTransferToFolder = async () => {
     if (transferIndex === null || !transferTarget) return;
-    const target = documentTargets.find((item) => `${item.bucketName}::${item.key}` === transferTarget);
     const sourceFiles = getBucketFiles(getBucket(activeBucketType), activeDocKey);
     const sourceFile = sourceFiles[transferIndex];
-    if (!target || !sourceFile || (target.key === activeDocKey && target.bucketName === (activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments'))) return;
+    if (!sourceFile) return;
+    if (transferTarget.startsWith('__extraDocs::')) {
+      setBusyUpload(true);
+      try {
+        const folderValue = transferTarget.slice('__extraDocs::'.length);
+        const folderId = folderValue === '__root__' ? null : folderValue;
+        const extraData = getExtraDocsData();
+        const uri = transferMode === 'copy' ? await duplicateMedia(sourceFile.uri, sourceFile.name) : sourceFile.uri;
+        saveExtraDocsData({
+          ...extraData,
+          files: [...extraData.files, { id: makeExtraDocId(), folderId, name: sourceFile.name, uri, source: `From ${customer.name}`, createdAt: Date.now() }],
+        });
+        if (transferMode === 'move') {
+          const remaining = sourceFiles.filter((_, index) => index !== transferIndex);
+          await saveBucketUpdate(activeBucketType, (bucket) => ({ ...bucket, [activeDocKey]: remaining.length > 0, [`files_${activeDocKey}`]: remaining }));
+        }
+        setTransferOpen(false); setTransferIndex(null); setTransferTarget('');
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
+      } finally { setBusyUpload(false); }
+      return;
+    }
+    const target = documentTargets.find((item) => `${item.bucketName}::${item.key}` === transferTarget);
+    if (!target || (target.key === activeDocKey && target.bucketName === (activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments'))) return;
     setBusyUpload(true);
     try {
       const sourceBucketName = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
@@ -809,11 +831,19 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             <p className="text-xs text-[#77718A]">Choose any other document folder for this customer.</p>
             <select value={transferTarget} onChange={(e) => setTransferTarget(e.target.value)} className="w-full rounded-xl border border-[#D9CDEB] bg-[#FBF9FF] px-3 py-3 text-sm text-[#403653] focus:outline-none focus:ring-2 focus:ring-[#B69AE3]">
               <option value="">Select destination folder</option>
-              {documentTargets.map((item) => {
-                const value = `${item.bucketName}::${item.key}`;
-                const currentBucket = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
-                return value !== `${currentBucket}::${activeDocKey}` ? <option key={value} value={value}>{item.label}</option> : null;
-              })}
+              <optgroup label="Customer document folders">
+                {documentTargets.map((item) => {
+                  const value = `${item.bucketName}::${item.key}`;
+                  const currentBucket = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
+                  return value !== `${currentBucket}::${activeDocKey}` ? <option key={value} value={value}>{item.label}</option> : null;
+                })}
+              </optgroup>
+              <optgroup label="Extra Documents">
+                <option value="__extraDocs::__root__">Extra Documents · All Documents</option>
+                {getExtraDocsData().folders.map((folder) => (
+                  <option key={folder.id} value={`__extraDocs::${folder.id}`}>Extra Documents · {folder.name}</option>
+                ))}
+              </optgroup>
             </select>
             <div className="flex gap-2">
               <button type="button" onClick={() => setTransferMode('copy')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${transferMode === 'copy' ? 'border-[#7042C1] bg-[#F0EAFB] text-[#7042C1]' : 'border-[#E3D9F4] text-[#625A78]'}`}>Copy</button>
