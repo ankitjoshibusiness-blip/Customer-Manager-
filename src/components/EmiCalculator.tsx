@@ -1,10 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Calculator, History, PiggyBank, TrendingUp, Wallet } from 'lucide-react';
 
-interface EmiCalculatorProps {
-  onBack: () => void;
-}
-
 interface EmiHistoryItem {
   id: number;
   principal: number;
@@ -16,7 +12,7 @@ interface EmiHistoryItem {
   createdAt: number;
 }
 
-export const EmiCalculator: React.FC<EmiCalculatorProps> = ({ onBack }) => {
+export const EmiCalculator: React.FC = () => {
   const [loanText, setLoanText] = useState('1200000');
   const [rateText, setRateText] = useState('8.5');
   const [yearsText, setYearsText] = useState('5');
