@@ -40,6 +40,16 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   onSavePdfRef.current = onSavePdf;
 
   useEffect(() => {
+    const handleAndroidBack = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('androidback', handleAndroidBack, true);
+    return () => window.removeEventListener('androidback', handleAndroidBack, true);
+  }, []);
+
+  useEffect(() => {
     let active = true;
 
     const handleResult = async (event: Event) => {

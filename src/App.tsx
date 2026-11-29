@@ -24,6 +24,8 @@ import { EmiCalculator } from './components/EmiCalculator';
 import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
+import { LauncherLogoModal } from './components/LauncherLogoModal';
+import launcherLogoImg from './assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security';
 
@@ -38,37 +40,9 @@ export function App() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
   const [exportingZip, setExportingZip] = useState(false);
-  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showLogoModal, setShowLogoModal] = useState(false);
 
   const lastActivityRef = useRef<number>(Date.now());
-
-  // Route the physical Android Back button through the app's screen stack.
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (showExitConfirm) {
-        event.preventDefault();
-        setShowExitConfirm(false);
-      } else if (showForm) {
-        event.preventDefault();
-        setShowForm(false);
-        setEditingCustomer(null);
-      } else if (selectedId !== null) {
-        // Safety fallback: never let Android close the app while a customer is open.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setSelectedId(null);
-      } else if (activeView !== 'dashboard') {
-        event.preventDefault();
-        setActiveView('dashboard');
-      } else {
-        // On the dashboard, ask before allowing Android to close the app.
-        event.preventDefault();
-        setShowExitConfirm(true);
-      }
-    };
-    window.addEventListener('androidback', handleAndroidBack);
-    return () => window.removeEventListener('androidback', handleAndroidBack);
-  }, [activeView, selectedId, showForm, showExitConfirm]);
 
   const loadCustomers = useCallback(async () => {
     await seedDemoCustomerIfNeeded();
@@ -218,9 +192,15 @@ export function App() {
               setSelectedId(null);
               setActiveView('dashboard');
             }}
-            className="text-lg font-bold tracking-tight text-[#211936] whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#211936] whitespace-nowrap shrink-0"
           >
-            Customer Manager
+            <img
+              src={launcherLogoImg}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-[9px] object-cover shadow-sm"
+            />
+            <span>Customer Manager</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#625A78]">
@@ -271,6 +251,13 @@ export function App() {
               }`}
             >
               Security
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLogoModal(true)}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#211936]"
+            >
+              Launcher Logo
             </button>
           </nav>
 
@@ -328,6 +315,13 @@ export function App() {
             className={`whitespace-nowrap ${activeView === 'security' ? 'text-[#7042C1]' : ''}`}
           >
             Security
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowLogoModal(true)}
+            className="whitespace-nowrap"
+          >
+            Launcher Logo
           </button>
         </div>
       </header>
@@ -615,22 +609,8 @@ export function App() {
         />
       )}
 
-      {showExitConfirm && (
-        <div className="fixed inset-0 z-[100] bg-black/55 flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-labelledby="exit-confirm-title">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
-            <h2 id="exit-confirm-title" className="text-base font-bold text-[#211936]">Exit Customer Manager?</h2>
-            <p className="mt-2 text-sm text-[#625A78]">Are you sure you want to close the app?</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setShowExitConfirm(false)} className="px-4 py-2 rounded-xl border border-[#E3D9F4] text-sm font-semibold text-[#625A78]">Cancel</button>
-              <button type="button" onClick={() => {
-                const nativeApp = (window as Window & { AndroidApp?: { exitApp?: () => void } }).AndroidApp;
-                if (nativeApp?.exitApp) nativeApp.exitApp();
-                else setShowExitConfirm(false);
-              }} className="px-4 py-2 rounded-xl bg-[#7042C1] text-sm font-semibold text-white">Exit</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Launcher Logo Studio & Export Modal */}
+      {showLogoModal && <LauncherLogoModal onDismiss={() => setShowLogoModal(false)} />}
 
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
       {!securityPassed && <SecurityGate onUnlocked={() => setSecurityPassed(true)} />}

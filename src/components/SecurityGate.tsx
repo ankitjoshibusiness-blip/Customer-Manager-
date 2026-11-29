@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Fingerprint, History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
+import { ArrowLeft, History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
+import launcherLogoImg from '../assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 import {
   appendSecurityLog,
   generateRecoveryCode,
@@ -313,9 +314,12 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
     <div className="fixed inset-0 z-50 bg-[#F5F1FC] overflow-y-auto flex items-center justify-center p-6">
       <div className="w-full max-w-[420px] bg-white rounded-[28px] border border-[#E3D9F4] p-7 shadow-sm">
         <div className="flex flex-col items-center text-center gap-2 mb-6">
-          <div className="w-14 h-14 rounded-2xl bg-[#F0EAFB] flex items-center justify-center text-[#7042C1]">
-            <Fingerprint className="w-7 h-7" />
-          </div>
+          <img
+            src={launcherLogoImg}
+            alt="Customer Manager launcher logo"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 rounded-[18px] object-cover shadow-md mb-1"
+          />
           <p className="text-xs font-bold tracking-wider text-[#89819C]">CUSTOMER MANAGER</p>
           <h1 className="text-2xl font-bold text-[#211936]">
             {setupMode ? 'Set up app security' : 'App is locked'}

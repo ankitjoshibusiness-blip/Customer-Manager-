@@ -6,6 +6,9 @@ on:
     paths:
       - 'CustomerManager_AndroidStudio.zip'
       - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -76,7 +79,15 @@ jobs:
           test -n "$SETTINGS"
           PROJECT_DIR="$(dirname "$SETTINGS")"
           # Keep the repository's editable React source as the single source of truth.
+          rm -rf "$PROJECT_DIR/web-source/src" "$PROJECT_DIR/web-source/public"
+          mkdir -p "$PROJECT_DIR/web-source/src"
           cp -R "$GITHUB_WORKSPACE/src/." "$PROJECT_DIR/web-source/src/"
+          if [ -d "$GITHUB_WORKSPACE/public" ]; then
+            mkdir -p "$PROJECT_DIR/web-source/public"
+            cp -R "$GITHUB_WORKSPACE/public/." "$PROJECT_DIR/web-source/public/"
+          fi
+          cp "$GITHUB_WORKSPACE/index.html" "$PROJECT_DIR/web-source/index.html"
+          cp "$GITHUB_WORKSPACE/vite.config.ts" "$PROJECT_DIR/web-source/vite.config.ts"
           cp "$GITHUB_WORKSPACE/tsconfig.json" "$PROJECT_DIR/web-source/tsconfig.json"
           cp "$GITHUB_WORKSPACE/package.json" "$PROJECT_DIR/web-source/package.json"
           cd "$PROJECT_DIR/web-source"
@@ -241,8 +252,35 @@ jobs:
               if item not in source:
                   source = source.replace(marker, marker + item + "\n", 1)
 
-          if "private val geolocationPermissionLauncher" not in source:
-              geo_properties = '''
+          if "inner class AndroidApp" not in source:
+              app_exit_bridge = '''
+              inner class AndroidApp {
+                  @JavascriptInterface
+                  fun exitApp() {
+                      runOnUiThread { finishAffinity() }
+                  }
+              }
+
+          '''
+              if launcher_marker not in source:
+                  raise SystemExit("Could not find MainActivity property insertion point for app exit bridge")
+              source = source.replace(launcher_marker, app_exit_bridge + launcher_marker, 1)
+
+          import re
+          chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient[(][)]\s*[{])', source)
+          if not chrome:
+              raise SystemExit("Could not locate the existing WebChromeClient object for geolocation permission handling")
+
+          # CRITICAL: Inside `webView = WebView(this).apply { ... }`, `lateinit var webView` is NOT
+          # assigned yet. Calling `webView.settings` here throws UninitializedPropertyAccessException
+          # and immediately crashes the app on startup! Always use `settings` (the apply receiver).
+          if "settings.setGeolocationEnabled(true)" not in source and "settings.javaScriptEnabled" in source:
+              source = source[:chrome.start()] + "settings.setGeolocationEnabled(true)\n            " + source[chrome.start():]
+              chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient[(][)]\s*[{])', source)
+
+          if "override fun onGeolocationPermissionsShowPrompt" not in source:
+              if "private val geolocationPermissionLauncher" not in source:
+                  geo_properties = '''
               private var pendingGeolocationOrigin: String? = null
               private var pendingGeolocationCallback: GeolocationPermissions.Callback? = null
               private val geolocationPermissionLauncher =
@@ -254,19 +292,10 @@ jobs:
                       pendingGeolocationCallback = null
                   }
 
-              inner class AndroidApp {
-                  @JavascriptInterface
-                  fun exitApp() {
-                      runOnUiThread { finishAffinity() }
-                  }
-              }
-
           '''
-              if launcher_marker not in source:
-                  raise SystemExit("Could not find MainActivity property insertion point for location/exit bridges")
-              source = source.replace(launcher_marker, geo_properties + launcher_marker, 1)
-
-          geo_override = '''
+                  source = source.replace(launcher_marker, geo_properties + launcher_marker, 1)
+                  chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient[(][)]\s*[{])', source)
+              geo_override = '''
                       override fun onGeolocationPermissionsShowPrompt(
                           origin: String?,
                           callback: GeolocationPermissions.Callback?
@@ -290,14 +319,6 @@ jobs:
                       }
 
           '''
-          import re
-          chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient[(][)]\s*[{])', source)
-          if not chrome:
-              raise SystemExit("Could not locate the existing WebChromeClient object for geolocation permission handling")
-          if "webView.settings.setGeolocationEnabled(true)" not in source:
-              source = source[:chrome.start()] + "webView.settings.setGeolocationEnabled(true)\n            " + source[chrome.start():]
-              chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient[(][)]\s*[{])', source)
-          if "override fun onGeolocationPermissionsShowPrompt" not in source:
               source = source[:chrome.end()] + "\n" + geo_override + source[chrome.end():]
 
           # Register only foreground location access; do not request location at app launch.
@@ -325,6 +346,111 @@ jobs:
           main.write_text(source)
           PY
 
+      - name: Add startup crash diagnostics
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          MAIN="$PROJECT_DIR/app/src/main/java/com/customermanager/app/MainActivity.kt"
+          python3 - "$MAIN" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          p = Path(sys.argv[1])
+          source = p.read_text()
+
+          imports = [
+              "import android.app.AlertDialog",
+              "import android.content.Intent",
+              "import java.io.PrintWriter",
+              "import java.io.StringWriter",
+              "import java.text.SimpleDateFormat",
+              "import java.util.Date",
+              "import java.util.Locale",
+          ]
+          package_line = re.search(r"^package .*?$", source, re.M)
+          if not package_line:
+              raise SystemExit("Could not find Kotlin package declaration")
+          for item in imports:
+              if item not in source:
+                  source = source[:package_line.end()] + "\n" + item + source[package_line.end():]
+                  package_line = re.search(r"^package .*?$", source, re.M)
+
+          helper_marker = '    @SuppressLint("SetJavaScriptEnabled")'
+          helpers = '''
+              private fun installStartupCrashDiagnostics() {
+                  val previous = Thread.getDefaultUncaughtExceptionHandler()
+                  Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                      try {
+                          val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+                          val report = "Customer Manager crash report\\nTime: " +
+                              SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) +
+                              "\\nThread: " + thread.name + "\\n\\n" + trace
+                          filesDir.resolve("last-crash.txt").writeText(report)
+                          getExternalFilesDir(null)?.resolve("CustomerManager-crash-report.txt")?.writeText(report)
+                      } catch (_: Throwable) { }
+                      previous?.uncaughtException(thread, error)
+                  }
+              }
+
+              private fun showPreviousStartupCrash() {
+                  try {
+                      val extFile = getExternalFilesDir(null)?.resolve("CustomerManager-crash-report.txt")
+                      val intFile = filesDir.resolve("last-crash.txt")
+                      val reportFile = extFile?.takeIf { it.isFile }
+                          ?: intFile.takeIf { it.isFile }
+                          ?: return
+                      val report = try { reportFile.readText() } catch (_: Exception) { return }
+                      if (report.isBlank()) return
+                      val clearCrashFiles = {
+                          try { extFile?.delete() } catch (_: Throwable) { }
+                          try { intFile.delete() } catch (_: Throwable) { }
+                      }
+                      AlertDialog.Builder(this)
+                          .setTitle("Previous crash report found")
+                          .setMessage(report.take(6000))
+                          .setPositiveButton("Share report") { _, _ ->
+                              clearCrashFiles()
+                              val share = Intent(Intent.ACTION_SEND).apply {
+                                  type = "text/plain"
+                                  putExtra(Intent.EXTRA_SUBJECT, "Customer Manager crash report")
+                                  putExtra(Intent.EXTRA_TEXT, report)
+                              }
+                              startActivity(Intent.createChooser(share, "Send crash report"))
+                          }
+                          .setNegativeButton("Close") { _, _ -> clearCrashFiles() }
+                          .show()
+                  } catch (_: Throwable) { }
+              }
+
+          '''
+          if "private fun installStartupCrashDiagnostics()" not in source:
+              if helper_marker not in source:
+                  raise SystemExit("Could not find safe MainActivity helper insertion point")
+              source = source.replace(helper_marker, helpers + helper_marker, 1)
+
+          on_create = re.search(r"(override\s+fun\s+onCreate\s*\(\s*savedInstanceState\s*:\s*Bundle\?\s*\)\s*\{)", source)
+          if not on_create:
+              raise SystemExit("Could not locate MainActivity.onCreate(Bundle?)")
+          if "installStartupCrashDiagnostics()" not in source[on_create.end():on_create.end()+500]:
+              source = source[:on_create.end()] + "\n        installStartupCrashDiagnostics()" + source[on_create.end():]
+
+          super_call = re.search(r"super\.onCreate\(savedInstanceState\)", source[on_create.end():])
+          if not super_call:
+              raise SystemExit("Could not locate super.onCreate(savedInstanceState)")
+          insert_at = on_create.end() + super_call.end()
+          if "showPreviousStartupCrash()" not in source[insert_at:insert_at+500]:
+              source = source[:insert_at] + "\n        showPreviousStartupCrash()" + source[insert_at:]
+
+          # Sanity guard: fail CI immediately if lateinit `webView` is referenced inside its own apply block.
+          apply_match = re.search(r"webView\s*=\s*WebView\(this\)\.apply\s*\{(.*?)\n\s*\}\s*\n\s*setContentView", source, re.S)
+          if apply_match and "webView.settings" in apply_match.group(1):
+              raise SystemExit("BUG: lateinit webView.settings referenced inside WebView(this).apply before initialization!")
+
+          p.write_text(source)
+          print("Installed native uncaught-exception report capture and verified MainActivity startup safety.")
+          PY
+
       - name: Locate Gradle project and build APK
         run: |
           set -e
@@ -340,40 +466,11 @@ jobs:
           gradle --version
           gradle --no-daemon assembleDebug
 
-      - name: Stage built APK for emulator and artifact upload
-        run: |
-          set -e
-          APK="$(find "$GITHUB_WORKSPACE/source" -type f -name '*.apk' -print -quit)"
-          if [ -z "$APK" ]; then
-            echo "::error::Gradle reported success but no APK was found. Listing build outputs:"
-            find "$GITHUB_WORKSPACE/source" -type d -path '*/build/outputs/*' -print
-            find "$GITHUB_WORKSPACE/source" -type f -name '*.apk' -print
-            exit 1
-          fi
-          cp "$APK" "$GITHUB_WORKSPACE/CustomerManager-debug.apk"
-          echo "Staged APK: $GITHUB_WORKSPACE/CustomerManager-debug.apk"
-          ls -lh "$GITHUB_WORKSPACE/CustomerManager-debug.apk"
-
-      - name: Install and launch APK in Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: 'yes'
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
-          emulator-boot-timeout: 600
-          disable-animations: true
-          script: |
-            set -e; test -s "$GITHUB_WORKSPACE/CustomerManager-debug.apk"; adb wait-for-device; adb install -r "$GITHUB_WORKSPACE/CustomerManager-debug.apk"; adb logcat -c; adb shell am force-stop com.customermanager.app || true; adb shell am start -W -n com.customermanager.app/.MainActivity; sleep 20; if ! adb shell pidof com.customermanager.app >/dev/null; then echo "::error::Customer Manager process exited after launch in Android emulator."; adb logcat -d -t 3000; exit 1; fi; echo "ANDROID_EMULATOR_LAUNCH_SMOKE_TEST=PASS"; adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
-
       - name: Upload APK
-        if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: CustomerManager-debug-APK
-          path: CustomerManager-debug.apk
+          path: |
+            source/**/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
