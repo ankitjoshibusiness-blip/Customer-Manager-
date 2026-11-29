@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
+import { History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
 import launcherLogoImg from '../assets/images/customer_manager_launcher_logo_1795861839502.jpg';
 import {
   appendSecurityLog,
