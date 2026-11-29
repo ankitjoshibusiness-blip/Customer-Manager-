@@ -340,6 +340,20 @@ jobs:
           gradle --version
           gradle --no-daemon assembleDebug
 
+      - name: Stage built APK for emulator and artifact upload
+        run: |
+          set -e
+          APK="$(find "$GITHUB_WORKSPACE/source" -type f -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "::error::Gradle reported success but no APK was found. Listing build outputs:"
+            find "$GITHUB_WORKSPACE/source" -type d -path '*/build/outputs/*' -print
+            find "$GITHUB_WORKSPACE/source" -type f -name '*.apk' -print
+            exit 1
+          fi
+          cp "$APK" "$GITHUB_WORKSPACE/CustomerManager-debug.apk"
+          echo "Staged APK: $GITHUB_WORKSPACE/CustomerManager-debug.apk"
+          ls -lh "$GITHUB_WORKSPACE/CustomerManager-debug.apk"
+
       - name: Install and launch APK in Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -354,8 +368,9 @@ jobs:
           disable-animations: true
           script: |
             set -e
-            APK="$(find "$GITHUB_WORKSPACE/source" -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)"
-            test -n "$APK"
+            APK="$GITHUB_WORKSPACE/CustomerManager-debug.apk"
+            test -s "$APK"
+            adb wait-for-device
             adb install -r "$APK"
             adb logcat -c
             adb shell am force-stop com.customermanager.app || true
@@ -370,10 +385,10 @@ jobs:
             adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
 
       - name: Upload APK
+        if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: CustomerManager-debug-APK
-          path: |
-            source/**/build/outputs/apk/**/*.apk
+          path: CustomerManager-debug.apk
           if-no-files-found: error
           retention-days: 7
