@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
-  ArrowLeft,
   Camera,
   Check,
   CheckCircle2,
@@ -322,14 +321,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="p-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] hover:bg-[#F0EAFB]"
-            aria-label="Back to customers"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
           <div>
             <h2 className="text-xl font-bold text-[#211936]">{customer.name}</h2>
             <p className="text-xs text-[#77718A]">Customer details & records</p>
