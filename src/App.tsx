@@ -262,7 +262,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setShowLogoModal(true)
+              onClick={() => setShowLogoModal(true)}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#211936]"
             >
               Launcher Logo
