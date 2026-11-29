@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BadgeCheck,
   Briefcase,
   Camera,
@@ -97,6 +96,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [busyUpload, setBusyUpload] = useState(false);
   const [actionError, setActionError] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferIndex, setTransferIndex] = useState<number | null>(null);
+  const [transferTarget, setTransferTarget] = useState('');
+  const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -109,15 +112,23 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         event.preventDefault();
         event.stopImmediatePropagation();
         setActionOpen(false);
+      } else if (transferOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setTransferOpen(false);
       } else if (showAddDialog) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setShowAddDialog(false);
+      } else if (categoryIndex >= 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setCategoryIndex(-1);
       }
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [scannerOpen, actionOpen, showAddDialog]);
+  }, [scannerOpen, actionOpen, showAddDialog, transferOpen, categoryIndex]);
 
   const personCategories = useMemo(
     () => [
@@ -188,6 +199,74 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       return Boolean(bucket[key]) || files.length > 0;
     }).length;
     return [count, names.length];
+  };
+
+  const documentTargets = useMemo(() => {
+    const targets: Array<{ bucketName: string; key: string; label: string }> = [];
+    people.forEach((person, personIndex) => {
+      const categories = [
+        ['Identity', ['Aadhaar Card', 'PAN Card']],
+        ['Banking', ['Bank Passbook', 'Bank Statement', 'Cheque', 'ITR']],
+        ['Occupation', [(workTypes[personIndex] || '').toLowerCase().includes('business') ? 'Business Documents' : 'Salary Slip']],
+      ] as Array<[string, string[]]>;
+      const bucketName = `person_${personIndex}`;
+      const bucket = (checklistRoot[bucketName] || {}) as ChecklistBucket;
+      categories.forEach(([categoryName, docs], categoryIndex) => {
+        docs.forEach((doc) => targets.push({ bucketName, key: `cat_${categoryIndex}_${doc}`, label: `${person} · ${categoryName} · ${doc}` }));
+        const custom = bucket[`customCat_${categoryIndex}`];
+        if (Array.isArray(custom)) (custom as string[]).forEach((doc) => targets.push({ bucketName, key: `custom_${categoryIndex}_${doc}`, label: `${person} · ${categoryName} · ${doc}` }));
+      });
+    });
+    const propertyBucket = (checklistRoot.propertyDocuments || checklistRoot.propertyDocuments_0 || {}) as ChecklistBucket;
+    PROPERTY_DOCS.forEach((doc) => targets.push({ bucketName: 'propertyDocuments', key: `property_${doc}`, label: `Property · ${doc}` }));
+    const otherBucket = (checklistRoot.otherDocuments || checklistRoot.otherDocuments_0 || {}) as ChecklistBucket;
+    const otherNames = Array.isArray(otherBucket.customDocuments) ? otherBucket.customDocuments as string[] : additionalOtherDocs;
+    otherNames.forEach((doc) => targets.push({ bucketName: 'otherDocuments', key: `custom_${doc}`, label: `Other · ${doc}` }));
+    return targets;
+  }, [people, workTypes, checklistRoot, additionalOtherDocs]);
+
+  const openDocumentFromTile = async (key: string, bucketType: 'person' | 'property' | 'other') => {
+    const files = getBucketFiles(getBucket(bucketType), key);
+    const first = files[0];
+    if (!first) return;
+    const resolved = await resolveMediaUrl(first.uri);
+    if (resolved) onOpenDocumentPreview(resolved.url, resolved.mimeType, first.name);
+  };
+
+  const handleTransferToFolder = async () => {
+    if (transferIndex === null || !transferTarget) return;
+    const target = documentTargets.find((item) => `${item.bucketName}::${item.key}` === transferTarget);
+    const sourceFiles = getBucketFiles(getBucket(activeBucketType), activeDocKey);
+    const sourceFile = sourceFiles[transferIndex];
+    if (!target || !sourceFile || (target.key === activeDocKey && target.bucketName === (activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments'))) return;
+    setBusyUpload(true);
+    try {
+      const sourceBucketName = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
+      const root = { ...(details.documentChecklist || {}) };
+      const sourceBucket = { ...((root[sourceBucketName] || getBucket(activeBucketType)) as ChecklistBucket) };
+      const destinationBucket = target.bucketName === sourceBucketName
+        ? sourceBucket
+        : { ...((root[target.bucketName] || {}) as ChecklistBucket) };
+      const movedUri = transferMode === 'copy' ? await duplicateMedia(sourceFile.uri, sourceFile.name) : sourceFile.uri;
+      const destinationFiles = getBucketFiles(destinationBucket, target.key);
+      destinationBucket[`files_${target.key}`] = [...destinationFiles, { ...sourceFile, uri: movedUri, source: transferMode === 'copy' ? `Copied from ${activeDocTitle}` : `Moved from ${activeDocTitle}` }];
+      destinationBucket[target.key] = true;
+      if (transferMode === 'move') {
+        const remaining = sourceFiles.filter((_, index) => index !== transferIndex);
+        sourceBucket[`files_${activeDocKey}`] = remaining;
+        sourceBucket[activeDocKey] = remaining.length > 0;
+      }
+      root[sourceBucketName] = sourceBucket;
+      root[target.bucketName] = destinationBucket;
+      await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: root }) });
+      setTransferOpen(false);
+      setTransferIndex(null);
+      setTransferTarget('');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
+    } finally {
+      setBusyUpload(false);
+    }
   };
 
   const saveBucketUpdate = async (
@@ -312,22 +391,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     const uri = mode === 'copy' ? await duplicateMedia(target.uri, target.name) : target.uri;
     saveExtraDocsData({
       ...data,
-      files: [...data.files, {
-        id: makeExtraDocId(),
-        folderId: null,
-        name: target.name,
-        uri,
-        source: `From ${customer.name}`,
-        createdAt: Date.now(),
-      }],
+      files: [...data.files, { id: makeExtraDocId(), folderId: null, name: target.name, uri, source: `From ${customer.name}`, createdAt: Date.now() }],
     });
     if (mode === 'move') {
       const nextFiles = files.filter((_, i) => i !== index);
-      await saveBucketUpdate(activeBucketType, (b) => ({
-        ...b,
-        [activeDocKey]: nextFiles.length > 0,
-        [`files_${activeDocKey}`]: nextFiles,
-      }));
+      await saveBucketUpdate(activeBucketType, (b) => ({ ...b, [activeDocKey]: nextFiles.length > 0, [`files_${activeDocKey}`]: nextFiles }));
     }
   };
 
@@ -469,7 +537,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       title={doc}
                       uploadedCount={uploadedCount}
                       onAdd={() => openActions(doc, key, 'property', false)}
-                      onView={() => openActions(doc, key, 'property', true)}
+                      onView={() => void openDocumentFromTile(key, 'property')}
                       onDelete={() => handleDeleteAllFilesForDoc(key, 'property')}
                     />
                   );
@@ -484,7 +552,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       title={doc}
                       uploadedCount={uploadedCount}
                       onAdd={() => openActions(doc, key, 'other', false)}
-                      onView={() => openActions(doc, key, 'other', true)}
+                      onView={() => void openDocumentFromTile(key, 'other')}
                       onDelete={() => handleDeleteAllFilesForDoc(key, 'other')}
                     />
                   );
@@ -514,14 +582,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCategoryIndex(-1)}
-                        className="p-2 rounded-xl bg-white border border-[#E7E0F1] text-[#7042C1] hover:bg-[#F0EAFB]"
-                        aria-label="Back to categories"
-                      >
-                        <ArrowLeft className="w-4 h-4" />
-                      </button>
                       <div>
                         <p className="font-bold text-[#211936] text-base">{cat.title}</p>
                         <p className="text-xs text-[#77718A]">{people[selectedPerson]}</p>
@@ -542,7 +602,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           title={doc}
                           uploadedCount={uploadedCount}
                           onAdd={() => openActions(doc, key, 'person', false)}
-                          onView={() => openActions(doc, key, 'person', true)}
+                          onView={() => void openDocumentFromTile(key, 'person')}
                           onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
                         />
                       );
@@ -694,17 +754,17 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => void handleTransferSingleFileToExtraDocs(idx, 'copy')}
+                          onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
                           className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
-                          title="Copy to Extra Docs"
+                          title="Copy to another folder"
                         >
                           <Copy className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleTransferSingleFileToExtraDocs(idx, 'move')}
+                          onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('move'); setTransferOpen(true); }}
                           className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
-                          title="Move to Extra Docs"
+                          title="Move to another folder"
                         >
                           <Move className="w-4 h-4" />
                         </button>
@@ -754,6 +814,30 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               >
                 Add
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {transferOpen && (
+        <div className="fixed inset-0 z-[95] bg-black/45 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E3D9F4] bg-white p-5 shadow-xl space-y-3">
+            <h3 className="text-base font-bold text-[#211936]">Copy / Move Document</h3>
+            <p className="text-xs text-[#77718A]">Choose any other document folder for this customer.</p>
+            <select value={transferTarget} onChange={(e) => setTransferTarget(e.target.value)} className="w-full rounded-xl border border-[#D9CDEB] bg-[#FBF9FF] px-3 py-3 text-sm text-[#403653] focus:outline-none focus:ring-2 focus:ring-[#B69AE3]">
+              <option value="">Select destination folder</option>
+              {documentTargets.map((item) => {
+                const value = `${item.bucketName}::${item.key}`;
+                const currentBucket = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
+                return value !== `${currentBucket}::${activeDocKey}` ? <option key={value} value={value}>{item.label}</option> : null;
+              })}
+            </select>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setTransferMode('copy')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${transferMode === 'copy' ? 'border-[#7042C1] bg-[#F0EAFB] text-[#7042C1]' : 'border-[#E3D9F4] text-[#625A78]'}`}>Copy</button>
+              <button type="button" onClick={() => setTransferMode('move')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${transferMode === 'move' ? 'border-[#7042C1] bg-[#F0EAFB] text-[#7042C1]' : 'border-[#E3D9F4] text-[#625A78]'}`}>Move</button>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setTransferOpen(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-[#625A78]">Cancel</button>
+              <button type="button" disabled={!transferTarget || busyUpload} onClick={() => void handleTransferToFolder()} className="rounded-lg bg-[#7042C1] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{busyUpload ? 'Working…' : 'Continue'}</button>
             </div>
           </div>
         </div>
