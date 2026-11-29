@@ -4,7 +4,6 @@ import { Camera, MapPin, RefreshCw, Square, Video } from 'lucide-react';
 interface GpsCameraModalProps {
   customerName: string;
   initialVideoMode: boolean;
-  onClose: () => void;
   onPhotoCaptured: (blob: Blob, fileName: string) => Promise<void>;
   onVideoCaptured: (blob: Blob, fileName: string) => Promise<void>;
 }
@@ -39,7 +38,6 @@ function formatGpsDate(date: Date): string {
 export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
   customerName,
   initialVideoMode,
-  onClose,
   onPhotoCaptured,
   onVideoCaptured,
 }) => {
