@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, MapPin, RefreshCw, Square, Video } from 'lucide-react';
+import { Camera, MapPin, RefreshCw, Square, Video } from 'lucide-react';
 
 interface GpsCameraModalProps {
   customerName: string;
@@ -374,16 +374,6 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
       {/* Top Bar */}
       <div className="flex items-center justify-between px-4 py-3 bg-black/70">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (!recording) onClose();
-              else setCameraError('Stop recording before closing');
-            }}
-            className="p-2 rounded-xl hover:bg-white/10"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
           <div>
             <p className="text-xs font-bold tracking-wider">GPS CAMERA</p>
             <p className="text-xs text-white/75">{customerName}</p>
