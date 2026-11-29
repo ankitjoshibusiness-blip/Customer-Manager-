@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Copy, FileText, Folder, FolderPlus, Move, Trash2, Upload, MoreVertical, Check, X } from 'lucide-react';
 import type { Customer, ApplicationDetails, ChecklistBucket, UploadedDocFile } from '../types/customer';
 import { resolveMediaUrl, saveMediaBlob } from '../services/db';
@@ -26,6 +26,29 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const fileRef = useRef<HTMLInputElement>(null);
   const currentFiles = useMemo(() => data.files.filter(f => f.folderId === folderId), [data.files, folderId]);
   const currentFolder = data.folders.find(f => f.id === folderId);
+
+  useEffect(() => {
+    const handleAndroidBack = (event: Event) => {
+      if (viewer) {
+        event.preventDefault(); event.stopImmediatePropagation(); setViewer(null);
+      } else if (showTransfer) {
+        event.preventDefault(); event.stopImmediatePropagation(); setShowTransfer(false);
+      } else if (showFolder) {
+        event.preventDefault(); event.stopImmediatePropagation(); setShowFolder(false);
+      } else if (showScanner) {
+        return; // Scanner handles its own Android Back event.
+      } else if (menuOpen) {
+        event.preventDefault(); event.stopImmediatePropagation(); setMenuOpen(false);
+      } else if (selectionMode) {
+        event.preventDefault(); event.stopImmediatePropagation(); setSelectionMode(false); setSelected([]);
+      } else if (folderId) {
+        event.preventDefault(); event.stopImmediatePropagation(); setFolderId(currentFolder?.parentId ?? null);
+      }
+    };
+    window.addEventListener('androidback', handleAndroidBack, true);
+    return () => window.removeEventListener('androidback', handleAndroidBack, true);
+  }, [viewer, showTransfer, showFolder, showScanner, menuOpen, selectionMode, folderId, currentFolder]);
+
 
   const commit = (next: typeof data) => { saveExtraDocsData(next); setData(next); setSelected([]); setSelectionMode(false); setMenuOpen(false); };
   const addFiles = async (files: FileList | File[]) => {
