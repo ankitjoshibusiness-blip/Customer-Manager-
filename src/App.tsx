@@ -195,106 +195,30 @@ export function App() {
             <span>Customer Manager</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#625A78]">
+        </div>
+
+      </header>
+
+      {(activeView === 'dashboard' || activeView === 'extraDocs') && !selectedCustomer && (
+        <div className="sticky top-16 z-20 bg-[#F5F1FC]/95 backdrop-blur border-b border-[#E3D9F4]">
+          <div className="max-w-6xl mx-auto px-6 py-2 flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setSelectedId(null);
-                setActiveView('dashboard');
-              }}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${
-                activeView === 'dashboard' ? 'text-[#7042C1] font-semibold' : ''
-              }`}
+              onClick={() => { setSelectedId(null); setActiveView('dashboard'); }}
+              className={`px-5 py-2 rounded-xl text-sm font-semibold transition-colors ${activeView === 'dashboard' ? 'bg-[#7042C1] text-white shadow-sm' : 'bg-white text-[#625A78] border border-[#E3D9F4]'}`}
             >
               Customers
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSelectedId(null);
-                setActiveView('backup');
-              }}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${
-                activeView === 'backup' ? 'text-[#7042C1] font-semibold' : ''
-              }`}
-            >
-              Backup & Restore
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedId(null);
-                setActiveView('security');
-              }}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${
-                activeView === 'security' ? 'text-[#7042C1] font-semibold' : ''
-              }`}
-            >
-              Security
-            </button>
-            <button
-              type="button"
               onClick={() => { setSelectedId(null); setActiveView('extraDocs'); }}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#211936] ${activeView === 'extraDocs' ? 'text-[#7042C1] font-semibold' : ''}`}
+              className={`px-5 py-2 rounded-xl text-sm font-semibold transition-colors ${activeView === 'extraDocs' ? 'bg-[#7042C1] text-white shadow-sm' : 'bg-white text-[#625A78] border border-[#E3D9F4]'}`}
             >
-              Extra Docs
+              Extra Documents
             </button>
-          </nav>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEditingCustomer(null);
-              setShowForm(true);
-            }}
-            className="px-4 py-2 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            Add Customer
-          </button>
+          </div>
         </div>
-
-        {/* Mobile navigation row */}
-        <div className="md:hidden flex items-center gap-4 px-6 pb-2.5 text-xs font-semibold text-[#625A78] overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedId(null);
-              setActiveView('dashboard');
-            }}
-            className={`whitespace-nowrap ${activeView === 'dashboard' ? 'text-[#7042C1]' : ''}`}
-          >
-            Customers
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedId(null);
-              setActiveView('backup');
-            }}
-            className={`whitespace-nowrap ${activeView === 'backup' ? 'text-[#7042C1]' : ''}`}
-          >
-            Backup
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedId(null);
-              setActiveView('security');
-            }}
-            className={`whitespace-nowrap ${activeView === 'security' ? 'text-[#7042C1]' : ''}`}
-          >
-            Security
-          </button>
-          <button
-            type="button"
-            onClick={() => { setSelectedId(null); setActiveView('extraDocs'); }}
-            className={`whitespace-nowrap ${activeView === 'extraDocs' ? 'text-[#7042C1]' : ''}`}
-          >
-            Extra Docs
-          </button>
-        </div>
-      </header>
+      )}
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-6 py-6">
@@ -562,6 +486,18 @@ export function App() {
           </div>
         )}
       </main>
+
+      {activeView === 'dashboard' && !selectedCustomer && (
+        <button
+          type="button"
+          onClick={() => { setEditingCustomer(null); setShowForm(true); }}
+          aria-label="Add customer"
+          title="Add customer"
+          className="fixed right-5 bottom-6 z-40 w-14 h-14 rounded-full bg-[#7042C1] hover:bg-[#5E35A8] text-white shadow-[0_8px_24px_rgba(80,52,130,0.35)] flex items-center justify-center transition-transform active:scale-95"
+        >
+          <Plus className="w-7 h-7" />
+        </button>
+      )}
 
       {/* Add / Edit Customer Form Modal */}
       {showForm && (
