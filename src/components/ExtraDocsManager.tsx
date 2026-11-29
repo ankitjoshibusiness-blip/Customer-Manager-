@@ -17,6 +17,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const [folderName, setFolderName] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
   const [targetCustomer, setTargetCustomer] = useState('');
+  const [targetFolder, setTargetFolder] = useState('');
   const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
   const [showScanner, setShowScanner] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -57,27 +58,24 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   };
   const transferToCustomer = async () => {
     const customer = customers.find(c => String(c.id) === targetCustomer);
-    if (!customer || !selected.length) return;
+    if (!customer || !selected.length || !targetFolder) return;
+    const parts = targetFolder.split('::');
+    const bucketType = parts[0]; const bucketKey = parts[1];
     setBusy(true); setError('');
     try {
       const chosen = data.files.filter(f => selected.includes(f.id));
       const details: ApplicationDetails = (() => { try { return JSON.parse(customer.applicationDetails || '{}'); } catch { return {}; } })();
       const root = details.documentChecklist || {};
-      const bucket: ChecklistBucket = { ...((root.otherDocuments || root.otherDocuments_0 || {}) as ChecklistBucket) };
-      const nextFiles = [...((bucket['files_custom_Extra Documents'] || []) as UploadedDocFile[])];
-      const nextMeta = [...((bucket.customDocuments || []) as string[])];
-      const transferred = [];
-      for (const file of chosen) {
-        const uri = transferMode === 'copy' ? await duplicateMedia(file.uri, file.name) : file.uri;
-        transferred.push({ uri, name: file.name, source: 'Extra Docs' });
-      }
-      bucket['files_custom_Extra Documents'] = [...nextFiles, ...transferred];
-      bucket['custom_Extra Documents'] = true;
-      bucket.customDocuments = nextMeta.includes('Extra Documents') ? nextMeta : [...nextMeta, 'Extra Documents'];
-      await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: { ...root, otherDocuments: bucket } }) });
-      if (transferMode === 'move') commit({ ...data, files: data.files.filter(f => !selected.includes(f.id)) });
-      else setSelected([]);
-      setShowTransfer(false); setTargetCustomer('');
+      const bucketName = bucketType === 'property' ? 'propertyDocuments' : bucketType === 'other' ? 'otherDocuments' : bucketType;
+      const bucket: ChecklistBucket = { ...((root[bucketName] || {}) as ChecklistBucket) };
+      const existing = [...((bucket['files_' + bucketKey] || []) as UploadedDocFile[])];
+      const transferred: UploadedDocFile[] = [];
+      for (const file of chosen) { const uri = transferMode === 'copy' ? await duplicateMedia(file.uri, file.name) : file.uri; transferred.push({ uri, name: file.name, source: 'Extra Docs' }); }
+      bucket['files_' + bucketKey] = [...existing, ...transferred]; bucket[bucketKey] = true;
+      if (bucketType === 'other' && bucketKey.startsWith('custom_')) { const docName = bucketKey.slice(7); const names = Array.isArray(bucket.customDocuments) ? bucket.customDocuments as string[] : []; bucket.customDocuments = names.includes(docName) ? names : [...names, docName]; }
+      await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: { ...root, [bucketName]: bucket } }) });
+      if (transferMode === 'move') commit({ ...data, files: data.files.filter(f => !selected.includes(f.id)) }); else setSelected([]);
+      setShowTransfer(false); setTargetCustomer(''); setTargetFolder('');
     } catch (e) { setError(e instanceof Error ? e.message : 'Transfer failed.'); }
     finally { setBusy(false); }
   };
