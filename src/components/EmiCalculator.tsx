@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Calculator, History, PiggyBank, TrendingUp, Wallet } from 'lucide-react';
+import { Calculator, History, PiggyBank, TrendingUp, Wallet } from 'lucide-react';
 
 interface EmiCalculatorProps {
   onBack: () => void;
@@ -70,14 +70,6 @@ export const EmiCalculator: React.FC<EmiCalculatorProps> = ({ onBack }) => {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="p-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] hover:bg-[#F0EAFB]"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
           <div className="w-11 h-11 rounded-2xl bg-[#8B5CF6] flex items-center justify-center text-white">
             <TrendingUp className="w-6 h-6" />
           </div>
