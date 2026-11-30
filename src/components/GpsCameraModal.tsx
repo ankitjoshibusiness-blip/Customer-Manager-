@@ -142,9 +142,10 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
         return;
       }
       setCameraError('');
-      await requestGpsLocation();
-      if (generation !== cameraGenerationRef.current) return;
 
+      // Start camera/microphone before asking for GPS. The old flow waited for
+      // reverse-geocoding over the network, so a slow location request could
+      // leave the camera preview blank indefinitely.
       const videoConstraints: MediaTrackConstraints = {
         facingMode: { ideal: facingMode },
         width: { ideal: videoMode ? 1280 : 1600 },
@@ -191,6 +192,9 @@ export const GpsCameraModal: React.FC<GpsCameraModalProps> = ({
       video.playsInline = true;
       video.srcObject = captureStream;
       await video.play();
+      // GPS stamping is independent; camera preview must remain usable if the
+      // location permission is denied or the address lookup is slow.
+      void requestGpsLocation();
 
       if (videoMode && captureStream.getAudioTracks().length === 0) {
         throw new Error('Android did not provide a microphone audio track. Check the app microphone permission and try again.');
