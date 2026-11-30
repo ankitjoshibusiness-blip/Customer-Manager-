@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Download, RotateCw, X, ZoomIn, ZoomOut,
+  ChevronLeft, ChevronRight, Download, RotateCw, Share2, X, ZoomIn, ZoomOut,
   Play, Pause, Volume2, VolumeX, Maximize, Minimize, SkipBack, SkipForward,
 } from 'lucide-react';
+import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 
 declare global {
   interface Window {
     AndroidFileDownloader?: {
       saveBase64File: (base64: string, fileName: string, mimeType: string) => boolean;
+      shareBase64File?: (base64: string, fileName: string, mimeType: string) => boolean;
     };
   }
 }
@@ -199,7 +201,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [downloadError, setDownloadError] = React.useState('');
+  const [shareStatus, setShareStatus] = React.useState('');
   const [downloading, setDownloading] = React.useState(false);
+  const [sharing, setSharing] = React.useState(false);
   const [rendering, setRendering] = React.useState(false);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
 
@@ -293,37 +297,19 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (downloading) return;
     setDownloading(true);
     setDownloadError('');
+    setShareStatus('');
     try {
       const response = await fetch(url);
       if (!response.ok) throw new Error('Could not read the document for download');
       const blob = await response.blob();
-      const fileName = (name || 'Scanned_Document.pdf').replace(/[\\\\/:*?"<>|]/g, '_');
-
-      if (window.AndroidFileDownloader?.saveBase64File) {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        let binary = '';
-        const chunkSize = 0x8000;
-        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-          binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-        }
-        const saved = window.AndroidFileDownloader.saveBase64File(
-          window.btoa(binary),
-          fileName,
-          mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
-        );
-        if (!saved) throw new Error('Android could not save this file. Please try again.');
-        return;
-      }
-
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = fileName;
-      anchor.rel = 'noopener';
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+      const fileName = name || 'Scanned_Document.pdf';
+      await downloadDocumentBlob(
+        blob,
+        fileName,
+        mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
+      );
+      setShareStatus('Document downloaded');
+      window.setTimeout(() => setShareStatus(''), 2500);
     } catch (reason) {
       setDownloadError(reason instanceof Error ? reason.message : 'Could not download this document');
     } finally {
@@ -331,10 +317,36 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
   };
 
+  const shareFile = async () => {
+    if (sharing) return;
+    setSharing(true);
+    setDownloadError('');
+    setShareStatus('');
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Could not read the document for sharing');
+      const blob = await response.blob();
+      const fileName = name || 'Scanned_Document.pdf';
+      const outcome = await shareDocumentBlob(
+        blob,
+        fileName,
+        mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
+      );
+      if (outcome === 'downloaded') {
+        setShareStatus('Saved to device — ready to share');
+        window.setTimeout(() => setShareStatus(''), 3000);
+      }
+    } catch (reason) {
+      setDownloadError(reason instanceof Error ? reason.message : 'Could not share this document');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-[#202124] flex items-center justify-center">
       <div className="w-full h-full flex flex-col overflow-hidden bg-[#F1F3F4]">
-        <header className="h-14 shrink-0 bg-[#202124] text-white flex items-center gap-3 px-3 sm:px-5 shadow-md">
+        <header className="h-14 shrink-0 bg-[#0F172A] text-white flex items-center gap-2 sm:gap-3 px-3 sm:px-5 shadow-md">
           <button type="button" onClick={onClose} aria-label="Close viewer" className="p-2 rounded-full hover:bg-white/10">
             <X className="w-5 h-5" />
           </button>
@@ -342,13 +354,24 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             <p className="text-sm font-medium truncate">{name}</p>
             <p className="text-[10px] text-white/60">{isPdf ? 'PDF document' : 'Document preview'}</p>
           </div>
-          <button type="button" onClick={() => void downloadFile()} disabled={downloading} title={downloading ? "Saving…" : "Download"} aria-label="Download document" className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50">
+          <button
+            type="button"
+            onClick={() => void shareFile()}
+            disabled={sharing}
+            title={sharing ? 'Preparing share…' : 'Share document'}
+            aria-label="Share document"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Share</span>
+          </button>
+          <button type="button" onClick={() => void downloadFile()} disabled={downloading} title={downloading ? 'Saving…' : 'Download'} aria-label="Download document" className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50">
             <Download className="w-5 h-5" />
           </button>
         </header>
 
         {isPdf && (
-          <div className="min-h-12 shrink-0 bg-[#303134] text-white flex items-center justify-center gap-2 sm:gap-4 px-2 py-2">
+          <div className="min-h-12 shrink-0 bg-[#1E293B] text-white flex items-center justify-center gap-2 sm:gap-4 px-2 py-2">
             <button type="button" disabled={!pdfDocument || pageNumber <= 1} onClick={() => setPageNumber((p) => Math.max(1, p - 1))} aria-label="Previous page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -356,7 +379,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               <input aria-label="Page number" type="number" min={1} max={pdfDocument?.numPages || 1} value={pageNumber} onChange={(event) => {
                 const value = Number(event.target.value);
                 if (Number.isFinite(value) && pdfDocument) setPageNumber(Math.min(pdfDocument.numPages, Math.max(1, value)));
-              }} className="w-12 rounded bg-[#202124] border border-white/20 px-1.5 py-1 text-center text-white" />
+              }} className="w-12 rounded bg-[#0F172A] border border-white/20 px-1.5 py-1 text-center text-white" />
               <span className="text-white/70">/ {pdfDocument?.numPages || '—'}</span>
             </div>
             <button type="button" disabled={!pdfDocument || pageNumber >= pdfDocument.numPages} onClick={() => setPageNumber((p) => Math.min(pdfDocument.numPages, p + 1))} aria-label="Next page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
@@ -377,8 +400,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         )}
 
         {downloadError && (
-          <div role="status" className="shrink-0 px-4 py-2 bg-red-50 text-red-700 text-xs text-center">
+          <div role="status" className="shrink-0 px-4 py-2 bg-[#FEF2F2] text-[#B91C1C] text-xs text-center">
             {downloadError}
+          </div>
+        )}
+        {shareStatus && !downloadError && (
+          <div role="status" className="shrink-0 px-4 py-2 bg-[#ECFDF5] text-[#047857] text-xs font-medium text-center">
+            {shareStatus}
           </div>
         )}
 

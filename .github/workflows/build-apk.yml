@@ -536,6 +536,54 @@ jobs:
                           false
                       }
                   }
+
+                  @JavascriptInterface
+                  fun shareBase64File(base64: String, requestedName: String, requestedMime: String): Boolean {
+                      return try {
+                          val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
+                              .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                              .ifBlank { "Masked_Aadhaar.pdf" }
+                          val mime = requestedMime.ifBlank { "application/pdf" }
+                          val bytes = Base64.decode(base64, Base64.DEFAULT)
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val values = ContentValues().apply {
+                                  put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                                  put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                  put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Customer Manager")
+                                  put(MediaStore.MediaColumns.IS_PENDING, 1)
+                              }
+                              val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                  ?: throw IllegalStateException("Could not prepare file for sharing")
+                              try {
+                                  contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                      ?: throw IllegalStateException("Could not write file for sharing")
+                                  val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                                  contentResolver.update(uri, ready, null, null)
+                              } catch (error: Exception) {
+                                  contentResolver.delete(uri, null, null)
+                                  throw error
+                              }
+                              runOnUiThread {
+                                  val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                      type = mime
+                                      putExtra(Intent.EXTRA_STREAM, uri)
+                                      putExtra(Intent.EXTRA_SUBJECT, safeName)
+                                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                  }
+                                  startActivity(Intent.createChooser(shareIntent, "Share document"))
+                              }
+                              true
+                          } else {
+                              saveBase64File(base64, safeName, mime)
+                          }
+                      } catch (error: Exception) {
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Share failed: " + (error.message ?: "Unknown error"), Toast.LENGTH_LONG).show()
+                          }
+                          false
+                      }
+                  }
               }
 
           '''

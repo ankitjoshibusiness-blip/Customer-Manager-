@@ -124,7 +124,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
         output.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, canvas.width, canvas.height);
       }
       if (output === undefined) throw new Error('No Aadhaar page was available to save.');
-      const safeName = fileName.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_');
+      const safeName = fileName.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') || 'Aadhaar';
       await onSave(output.output('blob'), `${safeName}_Masked.pdf`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the masked Aadhaar copy.');

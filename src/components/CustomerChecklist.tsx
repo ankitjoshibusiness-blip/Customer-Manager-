@@ -4,6 +4,9 @@ import {
   Briefcase,
   Camera,
   Copy,
+  Download,
+  Eye,
+  FolderOpen,
   Move,
   ChevronDown,
   ChevronRight,
@@ -12,6 +15,8 @@ import {
   FileText,
   Landmark,
   Plus,
+  Share2,
+  ShieldCheck,
   Trash2,
   User,
   Users,
@@ -23,10 +28,12 @@ import type {
   Customer,
   UploadedDocFile,
 } from '../types/customer';
-import { deleteMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
+import { deleteMediaRecord, getMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { AadhaarMaskModal } from './AadhaarMaskModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
+import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
+import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -102,14 +109,27 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [transferTarget, setTransferTarget] = useState('');
   const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
   const [aadhaarMaskFile, setAadhaarMaskFile] = useState<{ url: string; name: string } | null>(null);
+  const [statusNotice, setStatusNotice] = useState('');
+  const [sharingUri, setSharingUri] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const flashNotice = (message: string) => {
+    setStatusNotice(message);
+    window.setTimeout(() => {
+      setStatusNotice((current) => (current === message ? '' : current));
+    }, 3500);
+  };
 
   // Document scanner/dialog is a nested layer and must consume Back first.
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
       if (scannerOpen) {
         return; // The scanner modal handles Back at the higher visual layer.
+      } else if (aadhaarMaskFile) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setAadhaarMaskFile(null);
       } else if (actionOpen) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -130,7 +150,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [scannerOpen, actionOpen, showAddDialog, transferOpen, categoryIndex]);
+  }, [scannerOpen, aadhaarMaskFile, actionOpen, showAddDialog, transferOpen, categoryIndex]);
 
   const personCategories = useMemo(
     () => [
@@ -226,12 +246,58 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     return targets;
   }, [people, workTypes, checklistRoot, additionalOtherDocs]);
 
+  const openStoredDocument = async (file: UploadedDocFile) => {
+    const resolved = await resolveMediaUrl(file.uri);
+    if (resolved) {
+      onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name);
+    } else {
+      flashNotice('Could not open this document file.');
+    }
+  };
+
+  const shareStoredDocument = async (file: UploadedDocFile) => {
+    if (sharingUri) return;
+    setSharingUri(file.uri);
+    try {
+      const record = await getMediaRecord(file.uri);
+      if (!record) {
+        flashNotice('Document file could not be loaded for sharing.');
+        return;
+      }
+      const outcome = await shareDocumentBlob(record.blob, file.name || record.name, record.mimeType);
+      if (outcome === 'downloaded') {
+        flashNotice('Saved to device — ready to share.');
+      }
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not share this document.');
+    } finally {
+      setSharingUri(null);
+    }
+  };
+
+  const downloadStoredDocument = async (file: UploadedDocFile) => {
+    if (sharingUri) return;
+    setSharingUri(file.uri);
+    try {
+      const record = await getMediaRecord(file.uri);
+      if (!record) {
+        flashNotice('Document file could not be loaded for download.');
+        return;
+      }
+      await downloadDocumentBlob(record.blob, file.name || record.name, record.mimeType);
+      flashNotice('Masked Aadhaar downloaded.');
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not download this document.');
+    } finally {
+      setSharingUri(null);
+    }
+  };
+
   const openDocumentFromTile = async (key: string, bucketType: 'person' | 'property' | 'other') => {
     const files = getBucketFiles(getBucket(bucketType), key);
     const first = files[0];
     if (!first) return;
-    const resolved = await resolveMediaUrl(first.uri);
-    if (resolved) onOpenDocumentPreview(resolved.url, resolved.mimeType, first.name);
+    await openStoredDocument(first);
   };
 
   const handleTransferToFolder = async () => {
@@ -545,6 +611,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       title={doc}
                       uploadedCount={uploadedCount}
                       onAdd={() => openActions(doc, key, 'property', false)}
+                      onManage={() => openActions(doc, key, 'property', true)}
                       onView={() => void openDocumentFromTile(key, 'property')}
                       onDelete={() => handleDeleteAllFilesForDoc(key, 'property')}
                     />
@@ -560,6 +627,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       title={doc}
                       uploadedCount={uploadedCount}
                       onAdd={() => openActions(doc, key, 'other', false)}
+                      onManage={() => openActions(doc, key, 'other', true)}
                       onView={() => void openDocumentFromTile(key, 'other')}
                       onDelete={() => handleDeleteAllFilesForDoc(key, 'other')}
                     />
@@ -607,46 +675,105 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     </span>
                   </div>
 
-                  <div className="space-y-2">
+                  {statusNotice && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-semibold text-[#047857]"
+                    >
+                      {statusNotice}
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5">
                     {cat.docs.map((doc) => {
                       const key = `cat_${categoryIndex}_${doc}`;
                       const docFiles = getBucketFiles(bucket, key);
                       const uploadedCount = docFiles.length;
                       const isAadhaar = /aadhaar|aadhar/i.test(doc);
+                      const { latestMasked, primaryOriginal } = isAadhaar
+                        ? partitionAadhaarFiles(docFiles)
+                        : { latestMasked: null, primaryOriginal: docFiles[0] ?? null };
                       return (
-                        <div key={key} className="flex items-center gap-2">
-                          <div className="min-w-0 flex-1">
-                            <ChecklistRow
-                              title={doc}
-                              uploadedCount={uploadedCount}
-                              onAdd={() => openActions(doc, key, 'person', false)}
-                              onView={() => void openDocumentFromTile(key, 'person')}
-                              onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
-                            />
+                        <div key={key} className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <ChecklistRow
+                                title={doc}
+                                uploadedCount={uploadedCount}
+                                onAdd={() => openActions(doc, key, 'person', false)}
+                                onManage={() => openActions(doc, key, 'person', true)}
+                                onView={() => void openDocumentFromTile(key, 'person')}
+                                onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
+                              />
+                            </div>
+                            {isAadhaar && (
+                              <button
+                                type="button"
+                                disabled={!primaryOriginal}
+                                onClick={async () => {
+                                  if (!primaryOriginal) return;
+                                  const resolved = await resolveMediaUrl(primaryOriginal.uri);
+                                  if (!resolved) {
+                                    setActionError('Could not open this Aadhaar file for masking.');
+                                    openActions(doc, key, 'person', true);
+                                    return;
+                                  }
+                                  setActiveDocTitle(doc);
+                                  setActiveDocKey(key);
+                                  setActiveBucketType('person');
+                                  setAadhaarMaskFile({ url: resolved.url, name: primaryOriginal.name });
+                                }}
+                                className="shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                title={primaryOriginal ? 'Create or update masked Aadhaar copy' : 'Upload Aadhaar first'}
+                              >
+                                {latestMasked ? 'Re-mask' : 'Mask Aadhaar'}
+                              </button>
+                            )}
                           </div>
-                          {isAadhaar && (
-                            <button
-                              type="button"
-                              disabled={docFiles.length === 0}
-                              onClick={async () => {
-                                const firstFile = docFiles[0];
-                                if (!firstFile) return;
-                                const resolved = await resolveMediaUrl(firstFile.uri);
-                                if (!resolved) {
-                                  setActionError('Could not open this Aadhaar file for masking.');
-                                  openActions(doc, key, 'person', true);
-                                  return;
-                                }
-                                setActiveDocTitle(doc);
-                                setActiveDocKey(key);
-                                setActiveBucketType('person');
-                                setAadhaarMaskFile({ url: resolved.url, name: firstFile.name });
-                              }}
-                              className="shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                              title={docFiles.length ? 'Create a masked Aadhaar copy' : 'Upload Aadhaar first'}
-                            >
-                              Mask Aadhaar
-                            </button>
+
+                          {isAadhaar && latestMasked && (
+                            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
+                                  <ShieldCheck className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-[#0F172A]">Masked Aadhaar Ready</p>
+                                  <p className="text-[11px] text-[#047857] truncate">{latestMasked.name}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void openStoredDocument(latestMasked)}
+                                  aria-label="View masked Aadhaar"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#A7F3D0] px-2.5 py-1.5 text-xs font-bold text-[#0F172A] hover:border-[#0F766E] hover:text-[#0F766E] transition-colors"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-[#0F766E]" />
+                                  <span>View</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sharingUri === latestMasked.uri}
+                                  onClick={() => void shareStoredDocument(latestMasked)}
+                                  aria-label="Share masked Aadhaar"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 transition-colors"
+                                >
+                                  <Share2 className="w-3.5 h-3.5" />
+                                  <span>{sharingUri === latestMasked.uri ? 'Sharing…' : 'Share'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sharingUri === latestMasked.uri}
+                                  onClick={() => void downloadStoredDocument(latestMasked)}
+                                  aria-label="Download masked Aadhaar"
+                                  title="Download masked Aadhaar PDF"
+                                  className="p-1.5 rounded-lg bg-white border border-[#A7F3D0] text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-50 transition-colors"
+                                >
+                                  <Download className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
                       );
@@ -660,6 +787,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           title={doc}
                           uploadedCount={uploadedCount}
                           onAdd={() => openActions(doc, key, 'person', false)}
+                          onManage={() => openActions(doc, key, 'person', true)}
                           onView={() => openActions(doc, key, 'person', true)}
                           onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
                         />
@@ -775,68 +903,97 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <p className="text-xs text-[#667085] py-2">No documents uploaded yet.</p>
               ) : (
                 <div className="space-y-2 max-h-60 overflow-y-auto">
-                  {activeFiles.map((file, idx) => (
-                    <div
-                      key={`${file.uri}-${idx}`}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC]"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <FileText className="w-5 h-5 text-[#0F766E] shrink-0" />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const resolved = await resolveMediaUrl(file.uri);
-                            if (resolved) onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name);
-                          }}
-                          className="min-w-0 text-left"
-                          title="Open document"
-                        >
-                          <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
-                          <p className="text-[10px] text-[#667085]">{file.source}</p>
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) && (
+                  {activeFiles.map((file, idx) => {
+                    const maskedFile = isMaskedAadhaarFile(file);
+                    return (
+                      <div
+                        key={`${file.uri}-${idx}`}
+                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border ${
+                          maskedFile
+                            ? 'bg-[#ECFDF5]/60 border-[#A7F3D0]'
+                            : 'bg-[#F8FAFC] border-[#E4E7EC]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {maskedFile ? (
+                            <ShieldCheck className="w-5 h-5 text-[#047857] shrink-0" />
+                          ) : (
+                            <FileText className="w-5 h-5 text-[#0F766E] shrink-0" />
+                          )}
                           <button
                             type="button"
-                            onClick={async () => {
-                              const resolved = await resolveMediaUrl(file.uri);
-                              if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
-                              else setActionError('Could not open this Aadhaar file for masking.');
-                            }}
-                            className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] hover:bg-[#CCFBF1]/60"
-                            title="Create a masked Aadhaar copy"
+                            onClick={() => void openStoredDocument(file)}
+                            className="min-w-0 text-left"
+                            title="Open document"
                           >
-                            Mask Aadhaar
+                            <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                            <p className={`text-[10px] ${maskedFile ? 'text-[#047857] font-semibold' : 'text-[#667085]'}`}>
+                              {file.source}
+                            </p>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
-                          className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
-                          title="Copy to another folder"
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('move'); setTransferOpen(true); }}
-                          className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
-                          title="Move to another folder"
-                        >
-                          <Move className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSingleFile(idx)}
-                          className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void openStoredDocument(file)}
+                            className="p-1.5 rounded-lg text-[#0F172A] hover:bg-white"
+                            title="View document"
+                            aria-label={`View ${file.name}`}
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sharingUri === file.uri}
+                            onClick={() => void shareStoredDocument(file)}
+                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-50"
+                            title="Share document"
+                            aria-label={`Share ${file.name}`}
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                          {/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) && !maskedFile && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const resolved = await resolveMediaUrl(file.uri);
+                                if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
+                                else setActionError('Could not open this Aadhaar file for masking.');
+                              }}
+                              className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] hover:bg-[#CCFBF1]/60"
+                              title="Create a masked Aadhaar copy"
+                            >
+                              Mask
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
+                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
+                            title="Copy to another folder"
+                          >
+                            <Copy className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('move'); setTransferOpen(true); }}
+                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
+                            title="Move to another folder"
+                          >
+                            <Move className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSingleFile(idx)}
+                            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -925,6 +1082,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               };
             });
             setAadhaarMaskFile(null);
+            flashNotice('Masked Aadhaar saved — tap View or Share below.');
           }}
         />
       )}
@@ -944,6 +1102,7 @@ interface ChecklistRowProps {
   title: string;
   uploadedCount: number;
   onView: () => void;
+  onManage: () => void;
   onDelete: () => void;
   onAdd: () => void;
 }
@@ -952,10 +1111,11 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
   title,
   uploadedCount,
   onView,
+  onManage,
   onDelete,
   onAdd,
 }) => (
-  <div className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#CBD5E1] px-3 py-2.5 flex items-center justify-between gap-3 transition-colors">
+  <div className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#CBD5E1] px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors">
     <button
       type="button"
       onClick={uploadedCount > 0 ? onView : onAdd}
@@ -981,9 +1141,19 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
         <>
           <button
             type="button"
+            onClick={onManage}
+            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
+            title="Manage / share uploaded files"
+            aria-label={`Manage files for ${title}`}
+          >
+            <FolderOpen className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             onClick={onDelete}
             className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
             title="Delete uploaded document"
+            aria-label={`Delete ${title}`}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -994,6 +1164,7 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
           onClick={onAdd}
           className="w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors"
           title="Add document"
+          aria-label={`Add ${title}`}
         >
           <Plus className="w-4 h-4" />
         </button>
