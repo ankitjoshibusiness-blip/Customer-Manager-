@@ -207,6 +207,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [sharing, setSharing] = React.useState(false);
   const [rendering, setRendering] = React.useState(false);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const lastRenderedScaleRef = React.useRef(1);
+  const pinchStartDistanceRef = React.useRef(0);
+  const pinchStartScaleRef = React.useRef(1);
 
   React.useEffect(() => {
     if (!isPdf) return;
@@ -253,7 +256,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         if (cancelled || !canvasRef.current) return;
         const baseViewport = page.getViewport({ scale: 1, rotation });
         const availableWidth = Math.max(280, window.innerWidth - 40);
-        const effectiveScale = fitWidth ? Math.min(scale, availableWidth / baseViewport.width) : scale;
+        const effectiveScale = fitWidth ? availableWidth / baseViewport.width : scale;
+        lastRenderedScaleRef.current = effectiveScale;
         const viewport = page.getViewport({ scale: effectiveScale, rotation });
         const canvas = canvasRef.current;
         const context = canvas.getContext('2d');
@@ -284,6 +288,37 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       if (renderTask) renderTask.cancel();
     };
   }, [pdfDocument, pageNumber, scale, rotation, fitWidth]);
+
+  const getTouchDistance = (touches: React.TouchList) => {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const handlePdfTouchStart = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 2 || !isPdf) return;
+    pinchStartDistanceRef.current = getTouchDistance(event.touches);
+    pinchStartScaleRef.current = fitWidth ? lastRenderedScaleRef.current : scale;
+  };
+
+  const handlePdfTouchMove = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 2 || pinchStartDistanceRef.current <= 0 || !isPdf) return;
+    event.preventDefault();
+    const distance = getTouchDistance(event.touches);
+    const nextScale = Math.min(3, Math.max(0.5, pinchStartScaleRef.current * distance / pinchStartDistanceRef.current));
+    setFitWidth(false);
+    setScale(Number(nextScale.toFixed(3)));
+  };
+
+  const handlePdfTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length < 2) pinchStartDistanceRef.current = 0;
+  };
+
+  const zoomPdf = (direction: 1 | -1) => {
+    const currentScale = fitWidth ? lastRenderedScaleRef.current : scale;
+    setFitWidth(false);
+    setScale(Number(Math.min(3, Math.max(0.5, currentScale + direction * 0.15)).toFixed(2)));
+  };
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -375,9 +410,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             </div>
             <button type="button" disabled={!pdfDocument || pageNumber >= pdfDocument.numPages} onClick={() => setPageNumber((p) => Math.min(pdfDocument.numPages, p + 1))} aria-label="Next page" className="p-2 rounded-lg bg-white text-[#60458F] border border-[#E1D6F4] disabled:opacity-40"><ChevronRight className="w-5 h-5" /></button>
             <span className="hidden sm:block h-6 w-px bg-[#D8C9F0] mx-1" />
-            <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(false); setScale((v) => Math.max(0.5, Number((v - 0.15).toFixed(2)))); }} title="Zoom out" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomOut className="w-4 h-4" /></button>
-            <span className="text-xs tabular-nums w-11 text-center text-[#4B386B]">{Math.round(scale * 100)}%</span>
-            <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(false); setScale((v) => Math.min(3, Number((v + 0.15).toFixed(2)))); }} title="Zoom in" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomIn className="w-4 h-4" /></button>
+            <button type="button" disabled={!pdfDocument} onClick={() => zoomPdf(-1)} title="Zoom out" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomOut className="w-4 h-4" /></button>
+            <span className="text-xs tabular-nums w-11 text-center text-[#4B386B]">{Math.round((fitWidth ? lastRenderedScaleRef.current : scale) * 100)}%</span>
+            <button type="button" disabled={!pdfDocument} onClick={() => zoomPdf(1)} title="Zoom in" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomIn className="w-4 h-4" /></button>
             <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(true); setScale(1.15); }} title="Fit page to screen width" className={`px-3 py-2 rounded-lg border text-[11px] font-bold ${fitWidth ? 'bg-[#7653B5] text-white border-[#7653B5]' : 'bg-white text-[#60458F] border-[#E1D6F4]'}`}>Fit</button>
             <button type="button" disabled={!pdfDocument} onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate page" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><RotateCw className="w-4 h-4" /></button>
           </div>
@@ -386,7 +421,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         {downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#FFF1F2] text-[#B42318] text-xs text-center">{downloadError}</div>}
         {shareStatus && !downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#F0FDF4] text-[#166534] text-xs font-medium text-center">{shareStatus}</div>}
 
-        <main className="flex-1 min-h-0 overflow-auto flex items-start justify-center p-3 sm:p-6">
+        <main onTouchStart={handlePdfTouchStart} onTouchMove={handlePdfTouchMove} onTouchEnd={handlePdfTouchEnd} onTouchCancel={handlePdfTouchEnd} className={`flex-1 min-h-0 overflow-auto flex items-start justify-center p-3 sm:p-6 ${isPdf ? 'touch-pan-x touch-pan-y' : ''}`}>
           {isImage ? (
             <img src={url} alt={name} className="max-w-full max-h-full object-contain bg-white rounded-xl shadow-md" />
           ) : isPdf ? (
@@ -400,7 +435,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 </div>
               ) : (
                 <div className="w-full flex justify-center">
-                  <canvas ref={canvasRef} className="max-w-full h-auto bg-white rounded-lg shadow-md" style={{ maxWidth: '100%' }} />
+                  <canvas ref={canvasRef} className="h-auto max-w-none bg-white rounded-lg shadow-md" style={{ display: 'block', flexShrink: 0 }} />
                 </div>
               )}
             </div>
