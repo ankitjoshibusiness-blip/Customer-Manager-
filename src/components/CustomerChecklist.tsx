@@ -113,6 +113,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [sharingUri, setSharingUri] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const aadhaarImportSideRef = useRef<'front' | 'back' | 'pdf' | null>(null);
 
   const flashNotice = (message: string) => {
     setStatusNotice(message);
@@ -399,10 +400,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     setActionError('');
     try {
       const added: UploadedDocFile[] = [];
+      const aadhaarSide = aadhaarImportSideRef.current;
       for (const file of Array.from(fileList)) {
         const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
-        added.push({ uri, name: file.name, source: 'Imported' });
+        const sideLabel = aadhaarSide === 'front' ? 'Front Side - ' : aadhaarSide === 'back' ? 'Back Side - ' : '';
+        added.push({ uri, name: `${sideLabel}${file.name}`, source: aadhaarSide ? `Aadhaar ${aadhaarSide === 'pdf' ? 'PDF' : aadhaarSide === 'front' ? 'Front' : 'Back'}` : 'Imported' });
       }
+      aadhaarImportSideRef.current = null;
       await saveBucketUpdate(activeBucketType, (bucket) => {
         const existing = getBucketFiles(bucket, activeDocKey);
         return {
@@ -416,6 +420,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       setActionError(err instanceof Error ? err.message : 'Failed to import document');
     } finally {
       e.target.value = '';
+      aadhaarImportSideRef.current = null;
       setBusyUpload(false);
     }
   };
@@ -524,7 +529,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             }}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
               selectedPerson === idx
-                ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                ? 'bg-[#EDE5FF] text-[#553C8B] border-[#CDBBFA]'
                 : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
             }`}
           >
@@ -818,8 +823,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        multiple
         accept="application/pdf,image/*"
+        multiple
         onChange={handleImportFiles}
         className="hidden"
       />
@@ -855,18 +860,52 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             )}
 
             {!manageMode && (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  disabled={busyUpload}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
-                >
-                  <CloudUpload className="w-7 h-7 text-[#0F766E]" />
-                  <span className="font-bold text-sm text-[#0F172A]">Import</span>
-                  <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
-                </button>
-                <button
+              <div className="space-y-3">
+                {/aadhaar|aadhar/i.test(activeDocTitle) ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {([
+                      ['front', 'Front Side', 'Choose Aadhaar front photo'],
+                      ['back', 'Back Side', 'Choose Aadhaar back photo'],
+                      ['pdf', 'Single PDF', 'Add one complete PDF file'],
+                    ] as const).map(([side, title, subtitle]) => (
+                      <button
+                        key={side}
+                        type="button"
+                        disabled={busyUpload}
+                        onClick={() => {
+                          aadhaarImportSideRef.current = side;
+                          const input = fileInputRef.current;
+                          if (input) {
+                            input.accept = side === 'pdf' ? 'application/pdf,.pdf' : 'image/*';
+                            input.multiple = false;
+                            input.click();
+                          }
+                        }}
+                        className="p-3 rounded-xl bg-[#F3EEFF] border border-[#DDD0FF] hover:bg-[#EDE5FF] hover:border-[#A78BFA] flex flex-col items-center gap-1.5 text-center transition-colors disabled:opacity-50"
+                      >
+                        <CloudUpload className="w-6 h-6 text-[#8060C8]" />
+                        <span className="font-bold text-sm text-[#39285F]">{title}</span>
+                        <span className="text-[10px] text-[#75658F]">{subtitle}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={busyUpload}
+                      onClick={() => {
+                        aadhaarImportSideRef.current = null;
+                        const input = fileInputRef.current;
+                        if (input) { input.accept = 'application/pdf,image/*'; input.multiple = true; input.click(); }
+                      }}
+                      className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+                    >
+                      <CloudUpload className="w-7 h-7 text-[#0F766E]" />
+                      <span className="font-bold text-sm text-[#0F172A]">Import</span>
+                      <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
+                    </button>
+                    <button
                   type="button"
                   disabled={busyUpload}
                   onClick={() => setScannerOpen(true)}
@@ -876,6 +915,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   <span className="font-bold text-sm text-[#0F172A]">Google Scanner</span>
                   <span className="text-[11px] text-[#667085]">Auto detect and save as PDF</span>
                 </button>
+                  </div>
+                )}
               </div>
             )}
 
