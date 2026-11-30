@@ -102,6 +102,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [showDeleteMediaConfirm, setShowDeleteMediaConfirm] = useState(false);
   const [showDeleteCustomerConfirm, setShowDeleteCustomerConfirm] = useState(false);
   const [showCustomerActions, setShowCustomerActions] = useState(false);
+  const [mediaActionsOpen, setMediaActionsOpen] = useState(false);
 
   // Camera & photo crop modals
   const [showPhotoCrop, setShowPhotoCrop] = useState(false);
@@ -542,7 +543,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   onClick={() => setSelectedPersonIdx(0)}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                     selectedPersonIdx === 0
-                      ? 'bg-[#0F172A] text-white'
+                      ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
                       : 'bg-white border border-[#E4E7EC] text-[#475467] hover:text-[#0F172A]'
                   }`}
                 >
@@ -670,15 +671,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   {activeMediaFiles.length} item(s) saved
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                {activeMediaFiles.length > 0 && !selectionMode && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectionMode(true)}
-                    className="px-3 py-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-xs font-semibold text-[#344054]"
-                  >
-                    Select
-                  </button>
+              <div className="flex items-center gap-2 relative">
+                {activeMediaFiles.length > 0 && (
+                  <div className="relative">
+                    <button type="button" onClick={() => setMediaActionsOpen((open) => !open)} aria-label="Media actions" aria-expanded={mediaActionsOpen} className="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]">
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                    {mediaActionsOpen && (
+                      <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl">
+                        {!selectionMode && <button type="button" onClick={() => { setSelectionMode(true); setMediaActionsOpen(false); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Select files</button>}
+                        {activeSelectedMedia.length > 0 && <>
+                          <button type="button" onClick={() => { setMediaActionsOpen(false); void handleDownloadSelectedMedia(); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Download selected</button>
+                          <button type="button" onClick={() => { setMediaActionsOpen(false); void handleShareSelectedMedia(); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Share selected</button>
+                          {mediaSubTab === 0 && <button type="button" onClick={() => { setMediaActionsOpen(false); setShowDeleteMediaConfirm(true); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]">Delete selected</button>}
+                        </>}
+                      </div>
+                    )}
+                  </div>
                 )}
                 <button
                   type="button"
@@ -724,54 +733,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             />
 
             {(selectionMode || activeSelectedMedia.length > 0) && (
-              <div className="bg-[#F8FAFC] rounded-xl border border-[#E4E7EC] p-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#0F172A]">
-                  {activeSelectedMedia.length}{' '}
-                  {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'} selected
-                </span>
-                <div className="flex items-center gap-2">
-                  {activeSelectedMedia.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleDownloadSelectedMedia}
-                        className="px-3 py-1.5 rounded-lg bg-white border border-[#E4E7EC] text-xs font-semibold text-[#344054] flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Download
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleShareSelectedMedia}
-                        className="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-semibold flex items-center gap-1"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        Share
-                      </button>
-                      {mediaSubTab === 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowDeleteMediaConfirm(true)}
-                          className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
-                          title="Delete selected photos"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectionMode(false);
-                      setSelectedPhotos([]);
-                      setSelectedVideos([]);
-                    }}
-                    className="px-2.5 py-1.5 text-xs font-semibold text-[#667085]"
-                  >
-                    Cancel
-                  </button>
-                </div>
+              <div className="bg-[#F3EEFF] rounded-xl border border-[#DDD0FF] p-3 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#553C8B]">{activeSelectedMedia.length} {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'} selected</span>
+                <button type="button" onClick={() => { setSelectionMode(false); setSelectedPhotos([]); setSelectedVideos([]); setMediaActionsOpen(false); }} className="px-2.5 py-1.5 text-xs font-semibold text-[#75658F]">Cancel</button>
               </div>
             )}
 
@@ -792,6 +756,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   return (
                     <div
                       key={uri}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (!selectionMode) setSelectionMode(true);
+                        toggleMediaSelection(uri);
+                      }}
                       onClick={() => {
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
@@ -848,6 +817,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   return (
                     <div
                       key={uri}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (!selectionMode) setSelectionMode(true);
+                        toggleMediaSelection(uri);
+                      }}
                       onClick={() => {
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
