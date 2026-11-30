@@ -9,6 +9,8 @@ on:
       - 'public/**'
       - 'index.html'
       - 'package.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -50,7 +52,9 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses
+          set -o pipefail
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Verify and extract source ZIP
@@ -366,13 +370,29 @@ jobs:
           if "import android.webkit.PermissionRequest" not in source:
               source = source.replace(marker, marker + "import android.webkit.PermissionRequest\n", 1)
 
-          # Replace the existing mediaPermissionLauncher so camera still starts even if mic is denied,
-          # and grant/deny calls are wrapped against stale/canceled WebView PermissionRequest exceptions.
-          old_launcher = re.search(
-              r"    private val mediaPermissionLauncher =\s*\n\s*registerForActivityResult\(ActivityResultContracts\.RequestMultiplePermissions\(\)\)\s*\{.*?\n    \}",
+          # Replace ONLY the existing mediaPermissionLauncher block using balanced braces
+          # so camera still starts even if mic is denied, without touching neighboring
+          # locationPermissionLauncher or documentScannerLauncher declarations.
+          start_match = re.search(
+              r"    private val mediaPermissionLauncher =\s*\n\s*registerForActivityResult\(ActivityResultContracts\.RequestMultiplePermissions\(\)\)\s*\{",
               source,
-              re.S,
           )
+          if not start_match:
+              raise SystemExit("Could not find existing mediaPermissionLauncher to upgrade")
+          brace_pos = start_match.end() - 1
+          depth = 0
+          end_pos = -1
+          for idx in range(brace_pos, len(source)):
+              ch = source[idx]
+              if ch == "{":
+                  depth += 1
+              elif ch == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end_pos = idx + 1
+                      break
+          if end_pos == -1:
+              raise SystemExit("Could not find closing brace for mediaPermissionLauncher")
           new_launcher = "\n".join([
               "    private val mediaPermissionLauncher =",
               "        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->",
@@ -400,10 +420,7 @@ jobs:
               "            }",
               "        }",
           ])
-          if old_launcher:
-              source = source[:old_launcher.start()] + new_launcher + source[old_launcher.end():]
-          else:
-              raise SystemExit("Could not find existing mediaPermissionLauncher to upgrade")
+          source = source[:start_match.start()] + new_launcher + source[end_pos:]
 
           # Add onPermissionRequestCanceled and guard existing grant/deny against stale requests.
           source = source.replace(
@@ -440,6 +457,7 @@ jobs:
           manifest.write_text(m)
           print("Upgraded WebView camera/microphone permission handler and added MODIFY_AUDIO_SETTINGS.")
           PY
+
       - name: Add native Android Downloads bridge
         run: |
           set -e
@@ -633,10 +651,25 @@ jobs:
           if "showPreviousStartupCrash()" not in source[insert_at:insert_at+500]:
               source = source[:insert_at] + "\n        showPreviousStartupCrash()" + source[insert_at:]
 
-          # Sanity guard: fail CI immediately if lateinit `webView` is referenced inside its own apply block.
+          # Sanity guards: fail CI immediately if lateinit `webView` is referenced inside its own apply block
+          # or if any required launcher/bridge declaration was accidentally stripped by a patch.
           apply_match = re.search(r"webView\s*=\s*WebView\(this\)\.apply\s*\{(.*?)\n\s*\}\s*\n\s*setContentView", source, re.S)
           if apply_match and "webView.settings" in apply_match.group(1):
               raise SystemExit("BUG: lateinit webView.settings referenced inside WebView(this).apply before initialization!")
+
+          required_symbols = [
+              "private val mediaPermissionLauncher =",
+              "private val locationPermissionLauncher =",
+              "private val documentScannerLauncher =",
+              "private fun launchDocumentScanner()",
+              "inner class AndroidDownloader",
+              "inner class AndroidDocumentScanner",
+              "inner class AndroidFileDownloader",
+              "inner class AndroidApp",
+          ]
+          missing = [sym for sym in required_symbols if sym not in source]
+          if missing:
+              raise SystemExit(f"BUG: MainActivity.kt is missing required declarations: {missing}")
 
           p.write_text(source)
           print("Installed native uncaught-exception report capture and verified MainActivity startup safety.")

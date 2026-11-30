@@ -30,7 +30,9 @@ jobs:
           echo "Extracted file count:"
           find extracted -type f | wc -l
           echo "Extracted folder structure:"
+          set +o pipefail
           find extracted -mindepth 1 -maxdepth 2 -print | head -200
+          set -o pipefail
 
       - name: Upload extracted project
         uses: actions/upload-artifact@v4
