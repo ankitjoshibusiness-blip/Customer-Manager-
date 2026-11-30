@@ -33,6 +33,9 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const stageRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [zoom, setZoom] = useState(1);
+  const pinchStartRef = useRef<{ distance: number; zoom: number } | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
@@ -87,11 +90,12 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   }, [fileUrl, fileName]);
 
   const getPoint = (event: React.PointerEvent<HTMLDivElement>, page: number) => {
-    const rect = event.currentTarget.getBoundingClientRect();
+    const image = event.currentTarget.querySelector('img');
+    const rect = (image || event.currentTarget).getBoundingClientRect();
     const canvas = pages[page];
     return {
-      x: Math.max(0, Math.min(canvas.width, ((event.clientX - rect.left) / rect.width) * canvas.width)),
-      y: Math.max(0, Math.min(canvas.height, ((event.clientY - rect.top) / rect.height) * canvas.height)),
+      x: Math.max(0, Math.min(canvas.width, ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width)),
+      y: Math.max(0, Math.min(canvas.height, ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height)),
     };
   };
 
@@ -153,28 +157,52 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
               <p className="text-xs font-semibold text-[#475467]">Page {index + 1} of {pages.length} — Drag over first 8 digits</p>
               <div
                 ref={(node) => { stageRefs.current[index] = node; }}
-                className="relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-hidden bg-[#F8FAFC]"
+                className="relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-auto bg-[#F8FAFC] overscroll-contain"
                 onPointerDown={(event) => {
                   if (saving) return;
                   event.currentTarget.setPointerCapture(event.pointerId);
+                  activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+                  if (activePointersRef.current.size >= 2) {
+                    const points = Array.from(activePointersRef.current.values());
+                    const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+                    pinchStartRef.current = { distance, zoom };
+                    setDraft(null);
+                    return;
+                  }
                   const point = getPoint(event, index);
                   setDraft({ page: index, startX: point.x, startY: point.y, x: point.x, y: point.y });
                 }}
                 onPointerMove={(event) => {
+                  if (!activePointersRef.current.has(event.pointerId)) return;
+                  activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+                  if (activePointersRef.current.size >= 2 && pinchStartRef.current) {
+                    const points = Array.from(activePointersRef.current.values());
+                    const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+                    setZoom(Math.min(3, Math.max(1, pinchStartRef.current.zoom * distance / Math.max(1, pinchStartRef.current.distance))));
+                    return;
+                  }
                   if (!draft || draft.page !== index) return;
                   const point = getPoint(event, index);
                   setDraft({ ...draft, x: point.x, y: point.y });
                 }}
-                onPointerUp={() => {
+                onPointerUp={(event) => {
+                  activePointersRef.current.delete(event.pointerId);
+                  if (activePointersRef.current.size < 2) pinchStartRef.current = null;
                   if (!draft || draft.page !== index) return;
                   const x = Math.min(draft.startX, draft.x);
                   const y = Math.min(draft.startY, draft.y);
                   const width = Math.abs(draft.x - draft.startX);
                   const height = Math.abs(draft.y - draft.startY);
-                  setMasks((previous) => previous.map((item, i) => i === index ? { x, y, width, height } : item));
+                  if (width >= 4 && height >= 4) setMasks((previous) => previous.map((item, i) => i === index ? { x, y, width, height } : item));
+                  setDraft(null);
+                }}
+                onPointerCancel={(event) => {
+                  activePointersRef.current.delete(event.pointerId);
+                  pinchStartRef.current = null;
                   setDraft(null);
                 }}
               >
+                <div style={{ width: `${zoom * 100}%`, position: 'relative' }}>
                 <img src={page.toDataURL('image/jpeg', 0.9)} alt={`Aadhaar page ${index + 1}`} className="block w-full h-auto pointer-events-none" />
                 {masks[index] && (
                   <div className="absolute bg-black pointer-events-none" style={{
@@ -192,6 +220,11 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                     height: `${(Math.abs(draft.y - draft.startY) / page.height) * 100}%`,
                   }} />
                 )}
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] text-[#667085]">Pinch to zoom · {Math.round(zoom * 100)}%</span>
+                <button type="button" onClick={() => setZoom(1)} className="text-[10px] font-semibold text-[#0F766E]">Reset zoom</button>
               </div>
               <button type="button" onClick={() => setMasks((previous) => previous.map((item, i) => i === index ? null : item))} className="text-[11px] font-semibold text-[#0F766E] hover:underline">Clear page mask</button>
             </div>
