@@ -355,85 +355,90 @@ jobs:
           python3 - "$APP_DIR" <<'PY'
           from pathlib import Path
           import re, sys
+
           app = Path(sys.argv[1])
           main = app / "src/main/java/com/customermanager/app/MainActivity.kt"
           source = main.read_text()
+
           marker = "import androidx.activity.result.contract.ActivityResultContracts\n"
           if marker not in source:
               raise SystemExit("Could not find ActivityResultContracts import")
           if "import android.webkit.PermissionRequest" not in source:
               source = source.replace(marker, marker + "import android.webkit.PermissionRequest\n", 1)
-          launcher_marker = '    @SuppressLint("SetJavaScriptEnabled")'
-          if "private val mediaPermissionLauncher" not in source:
-              props = '''
-              private var pendingMediaRequest: PermissionRequest? = null
-              private val mediaPermissionLauncher =
-                  registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-                      val request = pendingMediaRequest
-                      pendingMediaRequest = null
-                      if (request != null) {
-                          val cameraOk = !request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) ||
-                              results[android.Manifest.permission.CAMERA] == true ||
-                              checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                          val micOk = !request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) ||
-                              results[android.Manifest.permission.RECORD_AUDIO] == true ||
-                              checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                          if (cameraOk && micOk) {
-                              val allowed = request.resources.filter {
-                                  (it == PermissionRequest.RESOURCE_VIDEO_CAPTURE && cameraOk) ||
-                                      (it == PermissionRequest.RESOURCE_AUDIO_CAPTURE && micOk)
-                              }.toTypedArray()
-                              if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
-                          } else request.deny()
-                      }
-                  }
-          '''
-              if launcher_marker not in source:
-                  raise SystemExit("Could not find MainActivity property insertion point")
-              source = source.replace(launcher_marker, props + "\n" + launcher_marker, 1)
-          chrome = re.search(r'((?:webView\.)?webChromeClient\s*=\s*object\s*:\s*WebChromeClient\(\)\s*\{)', source)
-          if not chrome:
-              raise SystemExit("Could not locate WebChromeClient for media permission")
-          if "override fun onPermissionRequest(request: PermissionRequest)" not in source:
-              override = '''
-                      override fun onPermissionRequest(request: PermissionRequest) {
-                          runOnUiThread {
-                              val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-                              val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                              val missing = mutableListOf<String>()
-                              if (needsCamera && checkSelfPermission(android.Manifest.permission.CAMERA) !=
-                                  android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                  missing.add(android.Manifest.permission.CAMERA)
-                              }
-                              if (needsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
-                                  android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                  missing.add(android.Manifest.permission.RECORD_AUDIO)
-                              }
-                              if (missing.isEmpty()) {
-                                  val allowed = request.resources.filter {
-                                      it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
-                                          it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                  }.toTypedArray()
-                                  if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
-                              } else {
-                                  pendingMediaRequest = request
-                                  mediaPermissionLauncher.launch(missing.toTypedArray())
-                              }
-                          }
-                      }
-          '''
-              source = source[:chrome.end()] + "\n" + override + source[chrome.end():]
+
+          # Replace the existing mediaPermissionLauncher so camera still starts even if mic is denied,
+          # and grant/deny calls are wrapped against stale/canceled WebView PermissionRequest exceptions.
+          old_launcher = re.search(
+              r"    private val mediaPermissionLauncher =\s*\n\s*registerForActivityResult\(ActivityResultContracts\.RequestMultiplePermissions\(\)\)\s*\{.*?\n    \}",
+              source,
+              re.S,
+          )
+          new_launcher = "\n".join([
+              "    private val mediaPermissionLauncher =",
+              "        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->",
+              "            val request = pendingWebPermission",
+              "            pendingWebPermission = null",
+              "            if (request != null) {",
+              "                val cameraGranted = results[Manifest.permission.CAMERA] == true ||",
+              "                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED",
+              "                val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||",
+              "                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED",
+              "                val allowed = request.resources.filter { res ->",
+              "                    when (res) {",
+              "                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> cameraGranted",
+              "                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> micGranted",
+              "                        else -> false",
+              "                    }",
+              "                }.toTypedArray()",
+              "                try {",
+              "                    if (allowed.isNotEmpty()) {",
+              "                        request.grant(allowed)",
+              "                    } else {",
+              "                        request.deny()",
+              "                    }",
+              "                } catch (_: Throwable) { }",
+              "            }",
+              "        }",
+          ])
+          if old_launcher:
+              source = source[:old_launcher.start()] + new_launcher + source[old_launcher.end():]
+          else:
+              raise SystemExit("Could not find existing mediaPermissionLauncher to upgrade")
+
+          # Add onPermissionRequestCanceled and guard existing grant/deny against stale requests.
+          source = source.replace(
+              "pendingWebPermission?.deny()",
+              "try { pendingWebPermission?.deny() } catch (_: Throwable) { }",
+          )
+          if "override fun onPermissionRequestCanceled" not in source:
+              perm_req = re.search(r"override fun onPermissionRequest\(request: PermissionRequest\)", source)
+              if not perm_req:
+                  raise SystemExit("Could not find onPermissionRequest in MainActivity.kt")
+              cancel_override = "\n".join([
+                  "override fun onPermissionRequestCanceled(request: PermissionRequest) {",
+                  "                    if (pendingWebPermission === request) {",
+                  "                        pendingWebPermission = null",
+                  "                    }",
+                  "                }",
+                  "",
+                  "                ",
+              ])
+              source = source[:perm_req.start()] + cancel_override + source[perm_req.start():]
+
           main.write_text(source)
+
           manifest = app / "src/main/AndroidManifest.xml"
           m = manifest.read_text()
           for permission in [
               '    <uses-permission android:name="android.permission.CAMERA" />\n',
               '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n',
+              '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n',
           ]:
               name = permission.split('"')[1]
               if name not in m:
                   m = m.replace("<application", permission + "<application", 1)
           manifest.write_text(m)
+          print("Upgraded WebView camera/microphone permission handler and added MODIFY_AUDIO_SETTINGS.")
           PY
       - name: Add native Android Downloads bridge
         run: |
