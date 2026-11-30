@@ -210,6 +210,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const lastRenderedScaleRef = React.useRef(1);
   const pinchStartDistanceRef = React.useRef(0);
   const pinchStartScaleRef = React.useRef(1);
+  const pinchCurrentScaleRef = React.useRef(1);
+  const [pinchPreviewScale, setPinchPreviewScale] = React.useState(1);
 
   React.useEffect(() => {
     if (!isPdf) return;
@@ -299,6 +301,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (event.touches.length !== 2 || !isPdf) return;
     pinchStartDistanceRef.current = getTouchDistance(event.touches);
     pinchStartScaleRef.current = fitWidth ? lastRenderedScaleRef.current : scale;
+    pinchCurrentScaleRef.current = pinchStartScaleRef.current;
+    setPinchPreviewScale(1);
   };
 
   const handlePdfTouchMove = (event: React.TouchEvent<HTMLElement>) => {
@@ -306,12 +310,17 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     event.preventDefault();
     const distance = getTouchDistance(event.touches);
     const nextScale = Math.min(3, Math.max(0.5, pinchStartScaleRef.current * distance / pinchStartDistanceRef.current));
-    setFitWidth(false);
-    setScale(Number(nextScale.toFixed(3)));
+    pinchCurrentScaleRef.current = nextScale;
+    setPinchPreviewScale(nextScale / Math.max(0.01, pinchStartScaleRef.current));
   };
 
   const handlePdfTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
-    if (event.touches.length < 2) pinchStartDistanceRef.current = 0;
+    if (event.touches.length < 2 && pinchStartDistanceRef.current > 0) {
+      setFitWidth(false);
+      setScale(Number(pinchCurrentScaleRef.current.toFixed(2)));
+      setPinchPreviewScale(1);
+      pinchStartDistanceRef.current = 0;
+    }
   };
 
   const zoomPdf = (direction: 1 | -1) => {
@@ -421,7 +430,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         {downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#FFF1F2] text-[#B42318] text-xs text-center">{downloadError}</div>}
         {shareStatus && !downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#F0FDF4] text-[#166534] text-xs font-medium text-center">{shareStatus}</div>}
 
-        <main onTouchStart={handlePdfTouchStart} onTouchMove={handlePdfTouchMove} onTouchEnd={handlePdfTouchEnd} onTouchCancel={handlePdfTouchEnd} className={`flex-1 min-h-0 overflow-auto flex items-start justify-center p-3 sm:p-6 ${isPdf ? 'touch-pan-x touch-pan-y' : ''}`}>
+        <main onTouchStart={handlePdfTouchStart} onTouchMove={handlePdfTouchMove} onTouchEnd={handlePdfTouchEnd} onTouchCancel={handlePdfTouchEnd} className={`flex-1 min-h-0 overflow-auto flex items-start justify-center p-3 sm:p-6 ${isPdf ? 'touch-none overscroll-contain' : ''}`}>
           {isImage ? (
             <img src={url} alt={name} className="max-w-full max-h-full object-contain bg-white rounded-xl shadow-md" />
           ) : isPdf ? (
@@ -435,7 +444,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 </div>
               ) : (
                 <div className="w-full flex justify-center">
-                  <canvas ref={canvasRef} className="h-auto max-w-none bg-white rounded-lg shadow-md" style={{ display: 'block', flexShrink: 0 }} />
+                  <canvas ref={canvasRef} className="h-auto max-w-none bg-white rounded-lg shadow-md" style={{ display: 'block', flexShrink: 0, transform: `scale(${pinchPreviewScale})`, transformOrigin: 'top center', touchAction: 'none' }} />
                 </div>
               )}
             </div>
