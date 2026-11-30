@@ -583,7 +583,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             onClick={() => setSelectedTab(0)}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
               selectedTab === 0
-                ? 'bg-[#0F172A] text-white'
+                ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
                 : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
             }`}
           >
@@ -596,7 +596,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               onClick={() => setSelectedTab(idx + 1)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 selectedTab === idx + 1
-                  ? 'bg-[#0F172A] text-white'
+                  ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
                   : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
               }`}
             >
