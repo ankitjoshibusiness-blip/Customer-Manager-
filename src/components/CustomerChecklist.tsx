@@ -603,16 +603,45 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   <div className="space-y-2">
                     {cat.docs.map((doc) => {
                       const key = `cat_${categoryIndex}_${doc}`;
-                      const uploadedCount = getBucketFiles(bucket, key).length;
+                      const docFiles = getBucketFiles(bucket, key);
+                      const uploadedCount = docFiles.length;
+                      const isAadhaar = /aadhaar|aadhar/i.test(doc);
                       return (
-                        <ChecklistRow
-                          key={key}
-                          title={doc}
-                          uploadedCount={uploadedCount}
-                          onAdd={() => openActions(doc, key, 'person', false)}
-                          onView={() => void openDocumentFromTile(key, 'person')}
-                          onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
-                        />
+                        <div key={key} className="flex items-center gap-2">
+                          <div className="min-w-0 flex-1">
+                            <ChecklistRow
+                              title={doc}
+                              uploadedCount={uploadedCount}
+                              onAdd={() => openActions(doc, key, 'person', false)}
+                              onView={() => void openDocumentFromTile(key, 'person')}
+                              onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
+                            />
+                          </div>
+                          {isAadhaar && (
+                            <button
+                              type="button"
+                              disabled={docFiles.length === 0}
+                              onClick={async () => {
+                                const firstFile = docFiles[0];
+                                if (!firstFile) return;
+                                const resolved = await resolveMediaUrl(firstFile.uri);
+                                if (!resolved) {
+                                  setActionError('Could not open this Aadhaar file for masking.');
+                                  openActions(doc, key, 'person', true);
+                                  return;
+                                }
+                                setActiveDocTitle(doc);
+                                setActiveDocKey(key);
+                                setActiveBucketType('person');
+                                setAadhaarMaskFile({ url: resolved.url, name: firstFile.name });
+                              }}
+                              className="shrink-0 rounded-lg border border-[#DCCEF3] bg-[#F0EAFB] px-2.5 py-2 text-[10px] font-bold text-[#7042C1] disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={docFiles.length ? 'Create a masked Aadhaar copy' : 'Upload Aadhaar first'}
+                            >
+                              Mask Aadhaar
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                     {customDocs.map((doc) => {
@@ -760,7 +789,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         </button>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {activeDocTitle.toLowerCase().includes('aadhaar') && (
+                        {/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) && (
                           <button
                             type="button"
                             onClick={async () => {
