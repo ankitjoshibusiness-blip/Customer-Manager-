@@ -128,6 +128,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Resolved URLs map for idb:// media
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, { url: string; name: string }>>({});
   const attachInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaLongPressTimerRef = useRef<number | null>(null);
+  const longPressHandledRef = useRef(false);
 
   // Capture the device Back event before the app-level fallback handler.
   useEffect(() => {
@@ -219,6 +221,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const mediaSubTab = profileTab === 2 ? 1 : 0; // 0 = Photos, 1 = Videos
   const activeMediaFiles = mediaSubTab === 0 ? photoList : videoList;
   const activeSelectedMedia = mediaSubTab === 0 ? selectedPhotos : selectedVideos;
+
+  const startMediaLongPress = (uri: string) => {
+    longPressHandledRef.current = false;
+    if (mediaLongPressTimerRef.current !== null) window.clearTimeout(mediaLongPressTimerRef.current);
+    mediaLongPressTimerRef.current = window.setTimeout(() => {
+      longPressHandledRef.current = true;
+      setSelectionMode(true);
+      toggleMediaSelection(uri);
+    }, 450);
+  };
+
+  const cancelMediaLongPress = () => {
+    if (mediaLongPressTimerRef.current !== null) {
+      window.clearTimeout(mediaLongPressTimerRef.current);
+      mediaLongPressTimerRef.current = null;
+    }
+  };
 
   const toggleMediaSelection = (uri: string) => {
     if (mediaSubTab === 0) {
@@ -756,12 +775,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   return (
                     <div
                       key={uri}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        if (!selectionMode) setSelectionMode(true);
-                        toggleMediaSelection(uri);
-                      }}
+                      onTouchStart={() => startMediaLongPress(uri)}
+                      onTouchEnd={cancelMediaLongPress}
+                      onTouchMove={cancelMediaLongPress}
+                      onContextMenu={(event) => event.preventDefault()}
                       onClick={() => {
+                        if (longPressHandledRef.current) {
+                          longPressHandledRef.current = false;
+                          return;
+                        }
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
                         } else if (mediaSubTab === 0) {
@@ -817,12 +839,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   return (
                     <div
                       key={uri}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        if (!selectionMode) setSelectionMode(true);
-                        toggleMediaSelection(uri);
-                      }}
+                      onTouchStart={() => startMediaLongPress(uri)}
+                      onTouchEnd={cancelMediaLongPress}
+                      onTouchMove={cancelMediaLongPress}
+                      onContextMenu={(event) => event.preventDefault()}
                       onClick={() => {
+                        if (longPressHandledRef.current) {
+                          longPressHandledRef.current = false;
+                          return;
+                        }
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
                         } else if (mediaSubTab === 0) {
