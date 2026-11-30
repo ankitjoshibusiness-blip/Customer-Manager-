@@ -197,6 +197,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [pdfDocument, setPdfDocument] = React.useState<any>(null);
   const [pageNumber, setPageNumber] = React.useState(1);
   const [scale, setScale] = React.useState(1.15);
+  const [fitWidth, setFitWidth] = React.useState(true);
   const [rotation, setRotation] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -250,7 +251,10 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       try {
         const page = await pdfDocument.getPage(pageNumber);
         if (cancelled || !canvasRef.current) return;
-        const viewport = page.getViewport({ scale, rotation });
+        const baseViewport = page.getViewport({ scale: 1, rotation });
+        const availableWidth = Math.max(280, window.innerWidth - 40);
+        const effectiveScale = fitWidth ? Math.min(scale, availableWidth / baseViewport.width) : scale;
+        const viewport = page.getViewport({ scale: effectiveScale, rotation });
         const canvas = canvasRef.current;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Canvas rendering is not supported on this device');
@@ -279,7 +283,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       cancelled = true;
       if (renderTask) renderTask.cancel();
     };
-  }, [pdfDocument, pageNumber, scale, rotation]);
+  }, [pdfDocument, pageNumber, scale, rotation, fitWidth]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -344,94 +348,64 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#202124] flex items-center justify-center">
-      <div className="w-full h-full flex flex-col overflow-hidden bg-[#F1F3F4]">
-        <header className="h-14 shrink-0 bg-[#0F172A] text-white flex items-center gap-2 sm:gap-3 px-3 sm:px-5 shadow-md">
-          <button type="button" onClick={onClose} aria-label="Close viewer" className="p-2 rounded-full hover:bg-white/10">
+    <div className="fixed inset-0 z-[110] bg-[#F3EEFF] flex items-center justify-center">
+      <div className="w-full h-full flex flex-col overflow-hidden bg-[#F7F4FF]">
+        <header className="shrink-0 bg-white border-b border-[#E5DDF8] shadow-sm flex items-center gap-2 px-3 sm:px-5 py-3">
+          <button type="button" onClick={onClose} aria-label="Close viewer" className="p-2 rounded-xl text-[#5B477D] hover:bg-[#F3EEFF]">
             <X className="w-5 h-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium truncate">{name}</p>
-            <p className="text-[10px] text-white/60">{isPdf ? 'PDF document' : 'Document preview'}</p>
+            <p className="text-sm font-bold text-[#30234A] truncate">{name}</p>
+            <p className="text-[10px] text-[#85769F]">{isPdf ? 'PDF document' : 'Document preview'}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => void shareFile()}
-            disabled={sharing}
-            title={sharing ? 'Preparing share…' : 'Share document'}
-            aria-label="Share document"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold disabled:opacity-50 transition-colors"
-          >
-            <Share2 className="w-4 h-4" />
-            <span>Share</span>
+          <button type="button" onClick={() => void shareFile()} disabled={sharing} aria-label="Share document" className="inline-flex items-center gap-1.5 rounded-xl bg-[#7653B5] hover:bg-[#62429B] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+            <Share2 className="w-4 h-4" /><span className="hidden sm:inline">Share</span>
           </button>
-          <button type="button" onClick={() => void downloadFile()} disabled={downloading} title={downloading ? 'Saving…' : 'Download'} aria-label="Download document" className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50">
+          <button type="button" onClick={() => void downloadFile()} disabled={downloading} aria-label="Download document" className="p-2 rounded-xl border border-[#E5DDF8] text-[#7653B5] hover:bg-[#F3EEFF] disabled:opacity-50">
             <Download className="w-5 h-5" />
           </button>
         </header>
 
         {isPdf && (
-          <div className="min-h-12 shrink-0 bg-[#1E293B] text-white flex items-center justify-center gap-2 sm:gap-4 px-2 py-2">
-            <button type="button" disabled={!pdfDocument || pageNumber <= 1} onClick={() => setPageNumber((p) => Math.max(1, p - 1))} aria-label="Previous page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-1 text-xs">
-              <input aria-label="Page number" type="number" min={1} max={pdfDocument?.numPages || 1} value={pageNumber} onChange={(event) => {
-                const value = Number(event.target.value);
-                if (Number.isFinite(value) && pdfDocument) setPageNumber(Math.min(pdfDocument.numPages, Math.max(1, value)));
-              }} className="w-12 rounded bg-[#0F172A] border border-white/20 px-1.5 py-1 text-center text-white" />
-              <span className="text-white/70">/ {pdfDocument?.numPages || '—'}</span>
+          <div className="shrink-0 bg-[#EEE7FC] border-b border-[#DED2F4] px-2 py-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-3">
+            <button type="button" disabled={!pdfDocument || pageNumber <= 1} onClick={() => setPageNumber((p) => Math.max(1, p - 1))} aria-label="Previous page" className="p-2 rounded-lg bg-white text-[#60458F] border border-[#E1D6F4] disabled:opacity-40"><ChevronLeft className="w-5 h-5" /></button>
+            <div className="flex items-center gap-1 text-xs text-[#4B386B]">
+              <input aria-label="Page number" type="number" min={1} max={pdfDocument?.numPages || 1} value={pageNumber} onChange={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && pdfDocument) setPageNumber(Math.min(pdfDocument.numPages, Math.max(1, value))); }} className="w-12 rounded-lg bg-white border border-[#D8C9F0] px-1.5 py-1.5 text-center text-[#39285F]" />
+              <span>/ {pdfDocument?.numPages || '—'}</span>
             </div>
-            <button type="button" disabled={!pdfDocument || pageNumber >= pdfDocument.numPages} onClick={() => setPageNumber((p) => Math.min(pdfDocument.numPages, p + 1))} aria-label="Next page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
-              <ChevronRight className="w-5 h-5" />
-            </button>
-            <span className="h-6 w-px bg-white/20 mx-1" />
-            <button type="button" disabled={!pdfDocument} onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))} title="Zoom out" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <span className="text-xs tabular-nums w-11 text-center">{Math.round(scale * 100)}%</span>
-            <button type="button" disabled={!pdfDocument} onClick={() => setScale((s) => Math.min(3, Number((s + 0.15).toFixed(2))))} title="Zoom in" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button type="button" disabled={!pdfDocument} onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate page" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30">
-              <RotateCw className="w-4 h-4" />
-            </button>
+            <button type="button" disabled={!pdfDocument || pageNumber >= pdfDocument.numPages} onClick={() => setPageNumber((p) => Math.min(pdfDocument.numPages, p + 1))} aria-label="Next page" className="p-2 rounded-lg bg-white text-[#60458F] border border-[#E1D6F4] disabled:opacity-40"><ChevronRight className="w-5 h-5" /></button>
+            <span className="hidden sm:block h-6 w-px bg-[#D8C9F0] mx-1" />
+            <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(false); setScale((v) => Math.max(0.5, Number((v - 0.15).toFixed(2)))); }} title="Zoom out" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomOut className="w-4 h-4" /></button>
+            <span className="text-xs tabular-nums w-11 text-center text-[#4B386B]">{Math.round(scale * 100)}%</span>
+            <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(false); setScale((v) => Math.min(3, Number((v + 0.15).toFixed(2)))); }} title="Zoom in" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><ZoomIn className="w-4 h-4" /></button>
+            <button type="button" disabled={!pdfDocument} onClick={() => { setFitWidth(true); setScale(1.15); }} title="Fit page to screen width" className={`px-3 py-2 rounded-lg border text-[11px] font-bold ${fitWidth ? 'bg-[#7653B5] text-white border-[#7653B5]' : 'bg-white text-[#60458F] border-[#E1D6F4]'}`}>Fit</button>
+            <button type="button" disabled={!pdfDocument} onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate page" className="p-2 rounded-lg bg-white border border-[#E1D6F4] text-[#60458F] disabled:opacity-40"><RotateCw className="w-4 h-4" /></button>
           </div>
         )}
 
-        {downloadError && (
-          <div role="status" className="shrink-0 px-4 py-2 bg-[#FEF2F2] text-[#B91C1C] text-xs text-center">
-            {downloadError}
-          </div>
-        )}
-        {shareStatus && !downloadError && (
-          <div role="status" className="shrink-0 px-4 py-2 bg-[#ECFDF5] text-[#047857] text-xs font-medium text-center">
-            {shareStatus}
-          </div>
-        )}
+        {downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#FFF1F2] text-[#B42318] text-xs text-center">{downloadError}</div>}
+        {shareStatus && !downloadError && <div role="status" className="shrink-0 px-4 py-2 bg-[#F0FDF4] text-[#166534] text-xs font-medium text-center">{shareStatus}</div>}
 
         <main className="flex-1 min-h-0 overflow-auto flex items-start justify-center p-3 sm:p-6">
           {isImage ? (
-            <img src={url} alt={name} className="max-w-full max-h-full object-contain bg-white shadow-lg" />
+            <img src={url} alt={name} className="max-w-full max-h-full object-contain bg-white rounded-xl shadow-md" />
           ) : isPdf ? (
             <div className="w-full flex flex-col items-center gap-3">
-              {(loading || rendering) && (
-                <div className="text-xs text-[#5F6368] bg-white rounded-full px-4 py-2 shadow-sm">
-                  {loading ? 'Opening PDF…' : 'Rendering page…'}
-                </div>
-              )}
+              {(loading || rendering) && <div className="text-xs text-[#66527F] bg-white rounded-full px-4 py-2 shadow-sm">{loading ? 'Opening PDF…' : 'Rendering page…'}</div>}
               {error ? (
-                <div className="max-w-md mt-10 bg-white rounded-2xl p-5 text-center shadow-sm">
-                  <p className="text-sm font-semibold text-[#B3261E]">Could not open PDF</p>
-                  <p className="text-xs text-[#5F6368] mt-2 break-words">{error}</p>
-                  <button type="button" onClick={downloadFile} className="mt-4 px-4 py-2 rounded-lg bg-[#1A73E8] text-white text-xs font-semibold">Download PDF</button>
+                <div className="max-w-md mt-10 bg-white border border-[#E5DDF8] rounded-2xl p-5 text-center shadow-sm">
+                  <p className="text-sm font-bold text-[#8B2C35]">Could not open PDF</p>
+                  <p className="text-xs text-[#66527F] mt-2 break-words">{error}</p>
+                  <button type="button" onClick={() => void downloadFile()} className="mt-4 px-4 py-2 rounded-lg bg-[#7653B5] text-white text-xs font-semibold">Download PDF</button>
                 </div>
               ) : (
-                <canvas ref={canvasRef} className="bg-white shadow-md max-w-none" />
+                <div className="w-full flex justify-center">
+                  <canvas ref={canvasRef} className="max-w-full h-auto bg-white rounded-lg shadow-md" style={{ maxWidth: '100%' }} />
+                </div>
               )}
             </div>
           ) : (
-            <iframe src={url} title={name} className="w-full h-full rounded-lg bg-white border border-[#DADCE0]" />
+            <iframe src={url} title={name} className="w-full h-full rounded-xl bg-white border border-[#E1D6F4]" />
           )}
         </main>
       </div>
