@@ -151,49 +151,49 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
 
   return (
     <div className="space-y-2.5">
-      <p className="text-xs font-bold text-[#7042C1]">{title}</p>
+      <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">{title}</p>
       <div className="grid sm:grid-cols-2 gap-2.5">
         <input
           type="text"
           value={value.houseNo}
           onChange={(e) => onChange({ ...value, houseNo: e.target.value })}
           placeholder="House / Flat No. • મકાન નંબર"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={value.street}
           onChange={(e) => onChange({ ...value, street: e.target.value })}
           placeholder="Street / Area • શેરી / વિસ્તાર"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={value.villageCity}
           onChange={(e) => onChange({ ...value, villageCity: e.target.value })}
           placeholder="Village / City • ગામ / શહેર"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={value.taluka}
           onChange={(e) => onChange({ ...value, taluka: e.target.value })}
           placeholder="Taluka • તાલુકો"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={value.district}
           onChange={(e) => onChange({ ...value, district: e.target.value })}
           placeholder="District • જિલ્લો"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={value.state}
           onChange={(e) => onChange({ ...value, state: e.target.value })}
           placeholder="State • રાજ્ય"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
       </div>
       <div>
@@ -207,13 +207,13 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
               onChange({ ...value, pinCode: e.target.value.replace(/\D/g, '').slice(0, 6) })
             }
             placeholder="PIN Code • પિન કોડ (6 digits)"
-            className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+            className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
           />
           {pinLoading && (
-            <Loader2 className="w-4 h-4 animate-spin text-[#7042C1] absolute right-3 top-1/2 -translate-y-1/2" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#0F766E] absolute right-3 top-1/2 -translate-y-1/2" />
           )}
         </div>
-        {pinMsg && <p className="text-[11px] text-[#77718A] mt-1">{pinMsg}</p>}
+        {pinMsg && <p className="text-[11px] text-[#667085] mt-1">{pinMsg}</p>}
       </div>
     </div>
   );
@@ -286,8 +286,8 @@ const BankFields: React.FC<BankFieldsProps> = ({
   }, [ifsc]);
 
   return (
-    <div className="space-y-2.5 pt-2 border-t border-[#E3D9F4]">
-      <p className="text-xs font-bold text-[#7042C1]">BANK ACCOUNT DETAILS</p>
+    <div className="space-y-2.5 pt-2.5 border-t border-[#E4E7EC]">
+      <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">BANK ACCOUNT DETAILS</p>
       <div className="grid sm:grid-cols-2 gap-2.5">
         <input
           type="text"
@@ -295,21 +295,21 @@ const BankFields: React.FC<BankFieldsProps> = ({
           value={accountNumber}
           onChange={(e) => onAccountNumber(e.target.value)}
           placeholder="Bank Account Number"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={bankName}
           onChange={(e) => onBankName(e.target.value)}
           placeholder="Bank Name"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <input
           type="text"
           value={holderName}
           onChange={(e) => onHolderName(e.target.value)}
           placeholder="Account Holder Name"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <div>
           <div className="relative">
@@ -321,25 +321,25 @@ const BankFields: React.FC<BankFieldsProps> = ({
                 onIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))
               }
               placeholder="IFSC Number"
-              className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums uppercase text-[#211936] focus:outline-none focus:border-[#7042C1]"
+              className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums uppercase text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
             />
             {ifscLoading && (
-              <Loader2 className="w-4 h-4 animate-spin text-[#7042C1] absolute right-3 top-1/2 -translate-y-1/2" />
+              <Loader2 className="w-4 h-4 animate-spin text-[#0F766E] absolute right-3 top-1/2 -translate-y-1/2" />
             )}
           </div>
-          {ifscMsg && <p className="text-[11px] text-[#77718A] mt-1">{ifscMsg}</p>}
+          {ifscMsg && <p className="text-[11px] text-[#667085] mt-1">{ifscMsg}</p>}
         </div>
         <input
           type="text"
           value={branchName}
           onChange={(e) => onBranchName(e.target.value)}
           placeholder="Branch Name • શાખાનું નામ"
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         />
         <select
           value={checkAvailable}
           onChange={(e) => onCheckAvailable(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+          className="px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
         >
           <option value="">Cheque Available?</option>
           <option value="Yes">Yes</option>
@@ -554,22 +554,22 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const loanOptions = loanType && !LOAN_TYPES.includes(loanType) ? [loanType, ...LOAN_TYPES] : LOAN_TYPES;
 
   return (
-    <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-      <div className="bg-[#FDFDFF] rounded-[28px] border border-[#E3D9F4] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
+    <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+      <div className="bg-[#F7F8FA] rounded-2xl border border-[#E4E7EC] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-[#E3D9F4] flex items-start justify-between gap-4 bg-white">
+        <div className="px-6 py-4 border-b border-[#E4E7EC] flex items-start justify-between gap-4 bg-white">
           <div>
-            <h2 className="text-xl font-bold text-[#102A43]">
+            <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">
               {initial ? 'Edit customer' : 'Add customer'}
             </h2>
-            <p className="text-xs text-[#61758A]">
+            <p className="text-xs text-[#667085]">
               Manage applicant and co-applicant profiles separately
             </p>
           </div>
           <button
             type="button"
             onClick={onDismiss}
-            className="p-1.5 rounded-lg text-[#77718A] hover:bg-[#F5F1FC]"
+            className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -577,14 +577,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         </div>
 
         {/* Person Tabs */}
-        <div className="px-6 pt-3 pb-2 bg-white border-b border-[#E3D9F4] flex items-center gap-2 overflow-x-auto">
+        <div className="px-6 pt-3 pb-2.5 bg-white border-b border-[#E4E7EC] flex items-center gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={() => setSelectedTab(0)}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
               selectedTab === 0
-                ? 'bg-[#7042C1] text-white'
-                : 'bg-[#F0EAFB] text-[#625A78] hover:text-[#211936]'
+                ? 'bg-[#0F172A] text-white'
+                : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
             }`}
           >
             Applicant
@@ -596,8 +596,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               onClick={() => setSelectedTab(idx + 1)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 selectedTab === idx + 1
-                  ? 'bg-[#7042C1] text-white'
-                  : 'bg-[#F0EAFB] text-[#625A78] hover:text-[#211936]'
+                  ? 'bg-[#0F172A] text-white'
+                  : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
               }`}
             >
               Co-applicant {idx + 1}
@@ -609,10 +609,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {selectedTab === 0 ? (
             <div className="space-y-4">
-              <p className="text-xs font-bold text-[#7042C1]">APPLICANT DETAILS</p>
+              <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">APPLICANT DETAILS</p>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
                     Applicant Name *
                   </label>
                   <input
@@ -623,17 +623,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       setError('');
                     }}
                     placeholder="Full name"
-                    className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
                     Relationship
                   </label>
                   <select
                     value={relationship}
                     onChange={(e) => setRelationship(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   >
                     <option value="">Select relationship</option>
                     {RELATIONSHIPS.map((r) => (
@@ -646,7 +646,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                <label className="block text-xs font-semibold text-[#475467] mb-1">
                   Mobile Number * (10 digits)
                 </label>
                 <div className="flex items-center gap-3">
@@ -660,9 +660,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       setError('');
                     }}
                     placeholder="10-digit mobile number"
-                    className="flex-1 px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="flex-1 px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   />
-                  <span className="text-xs font-mono-nums text-[#77718A]">{mobile.length}/10 digits</span>
+                  <span className="text-xs font-mono-nums text-[#667085]">{mobile.length}/10 digits</span>
                 </div>
               </div>
 
@@ -679,7 +679,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
                     Working or Not Working
                   </label>
                   <select
@@ -699,7 +699,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         setCheckAvailable('');
                       }
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   >
                     {WORK_OPTIONS.map((w) => (
                       <option key={w} value={w}>
@@ -710,13 +710,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
                     ITR Available?
                   </label>
                   <select
                     value={itrStatus}
                     onChange={(e) => setItrStatus(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   >
                     <option value="No">No</option>
                     <option value="Yes">Yes</option>
@@ -725,9 +725,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
 
               {workStatus !== 'Not Working' && (
-                <div className="space-y-3 p-4 rounded-2xl bg-[#FAF8FD] border border-[#E3D9F4]">
+                <div className="space-y-3 p-4 rounded-xl bg-white border border-[#E4E7EC]">
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Business Description
                     </label>
                     <textarea
@@ -735,12 +735,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       value={business}
                       onChange={(e) => setBusiness(e.target.value)}
                       placeholder="Describe occupation or business"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         Salary / Income
                       </label>
                       <input
@@ -749,17 +749,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         value={salary}
                         onChange={(e) => setSalary(e.target.value.replace(/[^\d.,]/g, ''))}
                         placeholder="Monthly income"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         Salary in Account or Cash
                       </label>
                       <select
                         value={salaryMode}
                         onChange={(e) => setSalaryMode(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       >
                         <option value="">Select mode</option>
                         {SALARY_MODES.map((m) => (
@@ -790,21 +790,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-[#625A78] mb-1">Email ID</label>
+                <label className="block text-xs font-semibold text-[#475467] mb-1">Email ID</label>
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value.trim())}
                   placeholder="applicant@example.com"
-                  className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                  className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
 
-              <div className="pt-3 border-t border-[#E3D9F4] space-y-3">
-                <p className="text-xs font-bold text-[#7042C1]">HOUSEHOLD & LOAN DETAILS</p>
+              <div className="pt-3 border-t border-[#E4E7EC] space-y-3">
+                <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">HOUSEHOLD & LOAN DETAILS</p>
                 <div className="grid sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Total Members in Home
                     </label>
                     <input
@@ -814,17 +814,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       value={totalMembers}
                       onChange={(e) => setTotalMembers(e.target.value.replace(/\D/g, '').slice(0, 3))}
                       placeholder="e.g. 4"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Loan Type
                     </label>
                     <select
                       value={loanType}
                       onChange={(e) => setLoanType(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     >
                       <option value="">Select loan type</option>
                       {loanOptions.map((opt) => (
@@ -835,7 +835,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Loan amount
                     </label>
                     <input
@@ -844,13 +844,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       value={loanAmount}
                       onChange={(e) => setLoanAmount(e.target.value.replace(/[^\d.,]/g, ''))}
                       placeholder="e.g. 500000"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Customer ID
                     </label>
                     <input
@@ -858,11 +858,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       value={customerId}
                       onChange={(e) => setCustomerId(e.target.value)}
                       placeholder="Enter Customer ID"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Loan ID
                     </label>
                     <input
@@ -870,11 +870,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       value={loanId}
                       onChange={(e) => setLoanId(e.target.value)}
                       placeholder="Enter Loan ID"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                 </div>
-                <p className="text-[11px] text-[#77718A]">
+                <p className="text-[11px] text-[#667085]">
                   Customer ID and Loan ID reflect on the dashboard and profile when file status is Approved.
                 </p>
               </div>
@@ -887,7 +887,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               return (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-bold text-[#7042C1]">
+                    <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">
                       CO-APPLICANT {idx + 1} DETAILS
                     </p>
                     {coApplicants.length > 1 && (
@@ -897,7 +897,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           setCoApplicants((prev) => prev.filter((_, i) => i !== idx));
                           setSelectedTab((prev) => Math.max(0, prev - 1));
                         }}
-                        className="text-xs font-semibold text-[#B3261E] flex items-center gap-1 hover:underline"
+                        className="text-xs font-semibold text-[#B91C1C] flex items-center gap-1 hover:underline"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Remove
@@ -907,7 +907,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         Co-applicant Name
                       </label>
                       <input
@@ -915,17 +915,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         value={person.name}
                         onChange={(e) => updateCo(idx, { name: e.target.value })}
                         placeholder="Full name"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         Relationship
                       </label>
                       <select
                         value={person.relationship}
                         onChange={(e) => updateCo(idx, { relationship: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       >
                         <option value="">Select relationship</option>
                         {RELATIONSHIPS.map((r) => (
@@ -938,7 +938,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Mobile Number (10 digits)
                     </label>
                     <div className="flex items-center gap-3">
@@ -951,15 +951,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           updateCo(idx, { mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })
                         }
                         placeholder="10-digit mobile number"
-                        className="flex-1 px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="flex-1 px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       />
-                      <span className="text-xs font-mono-nums text-[#77718A]">
+                      <span className="text-xs font-mono-nums text-[#667085]">
                         {person.mobile.length}/10 digits
                       </span>
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#7042C1] cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={person.sameAsApplicant}
@@ -970,7 +970,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           address: checked ? applicantAddress : person.address,
                         });
                       }}
-                      className="w-4 h-4 accent-[#7042C1]"
+                      className="w-4 h-4 accent-[#0F766E]"
                     />
                     Same as Applicant • અરજદાર જેવું જ સરનામું
                   </label>
@@ -985,7 +985,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         Working or Not Working
                       </label>
                       <select
@@ -1009,7 +1009,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                             updateCo(idx, { workStatus: val });
                           }
                         }}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       >
                         {WORK_OPTIONS.map((w) => (
                           <option key={w} value={w}>
@@ -1019,13 +1019,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
                         ITR Available?
                       </label>
                       <select
                         value={person.itrStatus}
                         onChange={(e) => updateCo(idx, { itrStatus: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       >
                         <option value="No">No</option>
                         <option value="Yes">Yes</option>
@@ -1034,9 +1034,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   </div>
 
                   {person.workStatus !== 'Not Working' && (
-                    <div className="space-y-3 p-4 rounded-2xl bg-[#FAF8FD] border border-[#E3D9F4]">
+                    <div className="space-y-3 p-4 rounded-xl bg-white border border-[#E4E7EC]">
                       <div>
-                        <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                        <label className="block text-xs font-semibold text-[#475467] mb-1">
                           Business Description
                         </label>
                         <textarea
@@ -1044,12 +1044,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           value={person.business}
                           onChange={(e) => updateCo(idx, { business: e.target.value })}
                           placeholder="Describe occupation or business"
-                          className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                          className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                         />
                       </div>
                       <div className="grid sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                          <label className="block text-xs font-semibold text-[#475467] mb-1">
                             Salary / Income
                           </label>
                           <input
@@ -1060,17 +1060,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                               updateCo(idx, { salary: e.target.value.replace(/[^\d.,]/g, '') })
                             }
                             placeholder="Monthly income"
-                            className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm font-mono-nums text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                            className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-[#625A78] mb-1">
+                          <label className="block text-xs font-semibold text-[#475467] mb-1">
                             Salary in Account or Cash
                           </label>
                           <select
                             value={person.salaryMode}
                             onChange={(e) => updateCo(idx, { salaryMode: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                            className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                           >
                             <option value="">Select mode</option>
                             {SALARY_MODES.map((m) => (
@@ -1101,13 +1101,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   )}
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#625A78] mb-1">Email ID</label>
+                    <label className="block text-xs font-semibold text-[#475467] mb-1">Email ID</label>
                     <input
                       type="email"
                       value={person.email}
                       onChange={(e) => updateCo(idx, { email: e.target.value.trim() })}
                       placeholder="coapplicant@example.com"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] bg-white text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
                 </div>
@@ -1126,21 +1126,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 setError('Maximum 10 co-applicants can be added');
               }
             }}
-            className="w-full py-2.5 px-4 rounded-xl border border-[#E3D9F4] text-[#7042C1] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0EAFB]"
+            className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#CBD5E1] text-[#0F766E] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
           >
             <UserPlus className="w-4 h-4" />
             Add More Co-applicant
           </button>
 
-          {error && <p className="text-xs font-semibold text-[#B3261E]">{error}</p>}
+          {error && <p className="text-xs font-semibold text-[#B91C1C]">{error}</p>}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 bg-white border-t border-[#E3D9F4] flex items-center justify-end gap-3">
+        <div className="px-6 py-4 bg-white border-t border-[#E4E7EC] flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onDismiss}
-            className="px-4 py-2 rounded-xl text-sm font-semibold text-[#43536D] hover:bg-[#F5F1FC]"
+            className="px-4 py-2 rounded-xl text-sm font-semibold text-[#475467] hover:bg-[#F8FAFC] transition-colors"
           >
             Cancel
           </button>
@@ -1148,7 +1148,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="px-5 py-2.5 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white text-sm font-semibold transition-colors disabled:opacity-60"
+            className="px-5 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold transition-colors disabled:opacity-60"
           >
             {saving ? 'Saving…' : 'Save customer'}
           </button>

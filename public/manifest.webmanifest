@@ -4,8 +4,8 @@
   "description": "Loan customer workspace with applicant profiles, document scanner, GPS camera capture, EMI calculator, and encrypted backups.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#F5F1FC",
-  "theme_color": "#7042C1",
+  "background_color": "#F7F8FA",
+  "theme_color": "#0F766E",
   "icons": [
     {
       "src": "./icons/icon-192.png",

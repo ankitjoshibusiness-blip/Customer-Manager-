@@ -134,26 +134,26 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/65 flex items-center justify-center p-3">
-      <div className="w-full max-w-2xl max-h-[92vh] overflow-hidden rounded-2xl bg-white border border-[#E3D9F4] shadow-2xl flex flex-col">
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E7E0F1]">
+    <div className="fixed inset-0 z-[100] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-3">
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-hidden rounded-2xl bg-white border border-[#E4E7EC] shadow-2xl flex flex-col">
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-[#E4E7EC]">
           <div>
-            <h3 className="text-base font-bold text-[#211936]">Mask Aadhaar Number</h3>
-            <p className="text-[11px] text-[#77718A]">દરેક પેજ પર પહેલા 8 અંક ઉપર કાળો પટ્ટો દોરો; છેલ્લા 4 અંક ખુલ્લા રાખો.</p>
+            <h3 className="text-base font-bold text-[#0F172A]">Mask Aadhaar Number</h3>
+            <p className="text-[11px] text-[#667085]">દરેક પેજ પર પહેલા 8 અંક ઉપર કાળો પટ્ટો દોરો; છેલ્લા 4 અંક ખુલ્લા રાખો.</p>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-lg text-[#77718A] hover:bg-[#F5F1FC]" aria-label="Close masking">
+          <button type="button" onClick={onClose} className="p-2 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]" aria-label="Close masking">
             <X className="w-5 h-5" />
           </button>
         </div>
         <div className="p-4 overflow-y-auto space-y-4">
-          {loading ? <p className="text-sm text-[#77718A] text-center py-10">Aadhaar file loading…</p> : null}
-          {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B3261E]">{error}</p>}
+          {loading ? <p className="text-sm text-[#667085] text-center py-10">Aadhaar file loading…</p> : null}
+          {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B91C1C]">{error}</p>}
           {!loading && pages.map((page, index) => (
             <div key={index} className="space-y-1.5">
-              <p className="text-xs font-semibold text-[#625A78]">Page {index + 1} of {pages.length} — Drag over first 8 digits</p>
+              <p className="text-xs font-semibold text-[#475467]">Page {index + 1} of {pages.length} — Drag over first 8 digits</p>
               <div
                 ref={(node) => { stageRefs.current[index] = node; }}
-                className="relative mx-auto w-full touch-none select-none border border-[#E3D9F4] rounded-lg overflow-hidden bg-[#F5F1FC]"
+                className="relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-hidden bg-[#F8FAFC]"
                 onPointerDown={(event) => {
                   if (saving) return;
                   event.currentTarget.setPointerCapture(event.pointerId);
@@ -185,7 +185,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                   }} />
                 )}
                 {draft?.page === index && (
-                  <div className="absolute border-2 border-red-500 bg-black/80 pointer-events-none" style={{
+                  <div className="absolute border-2 border-[#EF4444] bg-black/80 pointer-events-none" style={{
                     left: `${(Math.min(draft.startX, draft.x) / page.width) * 100}%`,
                     top: `${(Math.min(draft.startY, draft.y) / page.height) * 100}%`,
                     width: `${(Math.abs(draft.x - draft.startX) / page.width) * 100}%`,
@@ -193,13 +193,13 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                   }} />
                 )}
               </div>
-              <button type="button" onClick={() => setMasks((previous) => previous.map((item, i) => i === index ? null : item))} className="text-[11px] font-semibold text-[#7042C1]">Clear page mask</button>
+              <button type="button" onClick={() => setMasks((previous) => previous.map((item, i) => i === index ? null : item))} className="text-[11px] font-semibold text-[#0F766E] hover:underline">Clear page mask</button>
             </div>
           ))}
         </div>
-        <div className="flex items-center justify-between gap-3 border-t border-[#E7E0F1] p-4">
-          <span className="text-[11px] text-[#77718A]">{masks.filter(Boolean).length}/{pages.length} pages masked</span>
-          <button type="button" disabled={loading || saving || pages.length === 0} onClick={saveMaskedCopy} className="inline-flex items-center gap-2 rounded-xl bg-[#7042C1] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+        <div className="flex items-center justify-between gap-3 border-t border-[#E4E7EC] p-4">
+          <span className="text-[11px] text-[#667085] font-mono-nums">{masks.filter(Boolean).length}/{pages.length} pages masked</span>
+          <button type="button" disabled={loading || saving || pages.length === 0} onClick={saveMaskedCopy} className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 transition-colors">
             <Check className="w-4 h-4" />{saving ? 'Saving…' : 'Save Masked Copy'}
           </button>
         </div>

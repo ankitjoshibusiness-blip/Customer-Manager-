@@ -9,8 +9,8 @@
 
   body {
     font-family: var(--font-body);
-    background-color: #F5F1FC;
-    color: #211936;
+    background-color: #F7F8FA;
+    color: #0F172A;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -24,5 +24,9 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }

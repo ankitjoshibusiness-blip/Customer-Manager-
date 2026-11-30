@@ -89,27 +89,27 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
       aria-modal="true"
       aria-labelledby="launcher-logo-title"
       data-testid="launcher-logo-modal"
-      className="fixed inset-0 z-50 bg-[#1B1330]/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       onClick={onDismiss}
     >
       <div
-        className="w-full max-w-3xl bg-white rounded-[28px] border border-[#E3D9F4] shadow-2xl overflow-hidden my-auto"
+        className="w-full max-w-3xl bg-white rounded-2xl border border-[#E4E7EC] shadow-2xl overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#E3D9F4] flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-[#E4E7EC] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
               src={launcherLogoImg}
               alt="Customer Manager launcher icon"
               referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-xl object-cover shadow-sm"
+              className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#E4E7EC]"
             />
             <div>
-              <h2 id="launcher-logo-title" className="text-lg font-bold text-[#211936]">
+              <h2 id="launcher-logo-title" className="text-lg font-bold text-[#0F172A]">
                 App Launcher Logo
               </h2>
-              <p className="text-xs text-[#77718A]">
+              <p className="text-xs text-[#667085]">
                 Customer Manager adaptive icon for Android, iOS &amp; Web Home Screen
               </p>
             </div>
@@ -118,7 +118,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
             type="button"
             onClick={onDismiss}
             aria-label="Close launcher logo studio"
-            className="p-2 rounded-xl text-[#625A78] hover:bg-[#F5F1FC] hover:text-[#211936] transition-colors"
+            className="p-2 rounded-xl text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -128,9 +128,9 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
         <div className="p-6 grid md:grid-cols-12 gap-6 items-start">
           {/* Left: Adaptive Shape Showcase */}
           <div className="md:col-span-7 space-y-5">
-            <div className="rounded-2xl bg-[#F5F1FC] border border-[#E3D9F4] p-6 flex flex-col items-center gap-5">
+            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E4E7EC] p-6 flex flex-col items-center gap-5">
               <div className="flex items-center justify-between w-full">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#77718A]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#667085]">
                   Adaptive Mask Preview
                 </span>
                 <button
@@ -138,8 +138,8 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                   onClick={() => setShowKeylines((v) => !v)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition-colors ${
                     showKeylines
-                      ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                      : 'bg-white text-[#625A78] border-[#E3D9F4] hover:border-[#7042C1]/40'
+                      ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                      : 'bg-white text-[#475467] border-[#E4E7EC] hover:border-[#0F766E]/40'
                   }`}
                 >
                   <Grid className="w-3.5 h-3.5" />
@@ -150,7 +150,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
               {/* Large Icon Preview */}
               <div className="relative w-44 h-44 flex items-center justify-center">
                 <div
-                  className="w-40 h-40 overflow-hidden shadow-[0_18px_38px_-12px_rgba(76,29,149,0.45)] transition-all duration-300 relative"
+                  className="w-40 h-40 overflow-hidden shadow-[0_18px_38px_-12px_rgba(15,23,42,0.35)] transition-all duration-300 relative"
                   style={{ borderRadius }}
                 >
                   <img
@@ -181,8 +181,8 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                     onClick={() => setShape(opt.id)}
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                       shape === opt.id
-                        ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                        : 'bg-white text-[#625A78] border-[#E3D9F4] hover:border-[#7042C1]/40'
+                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                        : 'bg-white text-[#475467] border-[#E4E7EC] hover:border-[#0F766E]/40'
                     }`}
                   >
                     {opt.label}
@@ -192,10 +192,10 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
             </div>
 
             {/* Density Preview Row */}
-            <div className="rounded-2xl border border-[#E3D9F4] p-4 space-y-3">
+            <div className="rounded-2xl border border-[#E4E7EC] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-[#211936]">Multi-Size Legibility Check</p>
-                <span className="text-[11px] font-mono-nums text-[#77718A]">
+                <p className="text-xs font-bold text-[#0F172A]">Multi-Size Legibility Check</p>
+                <span className="text-[11px] font-mono-nums text-[#667085]">
                   {ANDROID_LAUNCHER_SPECS.length} export assets
                 </span>
               </div>
@@ -209,7 +209,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                 ].map((item) => (
                   <div key={item.label} className="flex flex-col items-center gap-1.5">
                     <div
-                      className="overflow-hidden shadow-sm border border-[#E3D9F4]/60"
+                      className="overflow-hidden border border-[#E4E7EC]"
                       style={{
                         width: item.size,
                         height: item.size,
@@ -223,7 +223,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                         className="w-full h-full object-cover"
                       />
                     </div>
-                    <span className="text-[10px] font-mono-nums text-[#77718A]">{item.label}</span>
+                    <span className="text-[10px] font-mono-nums text-[#667085]">{item.label}</span>
                   </div>
                 ))}
               </div>
@@ -233,17 +233,17 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
           {/* Right: Phone Launcher Home Preview + Exports */}
           <div className="md:col-span-5 space-y-4">
             {/* Realistic Phone Launcher Preview */}
-            <div className="rounded-2xl border border-[#E3D9F4] overflow-hidden">
-              <div className="px-3.5 py-2.5 bg-[#FAF8FD] border-b border-[#E3D9F4] flex items-center justify-between">
-                <span className="text-xs font-bold text-[#211936] flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-[#7042C1]" />
+            <div className="rounded-2xl border border-[#E4E7EC] overflow-hidden">
+              <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-[#E4E7EC] flex items-center justify-between">
+                <span className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-[#0F766E]" />
                   Home Screen Preview
                 </span>
                 <button
                   type="button"
                   onClick={() => setDarkWallpaper((v) => !v)}
                   aria-label="Toggle wallpaper theme"
-                  className="px-2 py-1 rounded-lg bg-white border border-[#E3D9F4] text-[11px] font-semibold text-[#625A78] flex items-center gap-1 hover:text-[#211936]"
+                  className="px-2 py-1 rounded-lg bg-white border border-[#E4E7EC] text-[11px] font-semibold text-[#475467] flex items-center gap-1 hover:text-[#0F172A]"
                 >
                   {darkWallpaper ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
                   {darkWallpaper ? 'Light' : 'Dark'}
@@ -253,8 +253,8 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
               <div
                 className={`p-5 transition-colors ${
                   darkWallpaper
-                    ? 'bg-gradient-to-br from-[#161224] via-[#221A3D] to-[#13192B] text-white'
-                    : 'bg-gradient-to-br from-[#EAE3FA] via-[#F7F3FF] to-[#DFECFA] text-[#1F1733]'
+                    ? 'bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#0B1324] text-white'
+                    : 'bg-gradient-to-br from-[#E2E8F0] via-[#F8FAFC] to-[#CCFBF1] text-[#0F172A]'
                 }`}
               >
                 <div className="flex items-center justify-between text-[10px] font-mono-nums opacity-75 mb-5">
@@ -266,7 +266,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                   {/* Placeholder sibling app 1 */}
                   <div className="flex flex-col items-center gap-1.5 opacity-70">
                     <div
-                      className="w-12 h-12 bg-sky-500/80 flex items-center justify-center text-white font-bold text-xs"
+                      className="w-12 h-12 bg-sky-600/85 flex items-center justify-center text-white font-bold text-xs"
                       style={{ borderRadius }}
                     >
                       Cal
@@ -277,7 +277,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                   {/* Customer Manager Launcher Icon (Hero) */}
                   <div className="flex flex-col items-center gap-1.5">
                     <div
-                      className="w-12 h-12 overflow-hidden shadow-lg ring-2 ring-[#2ED096]/60"
+                      className="w-12 h-12 overflow-hidden shadow-lg ring-2 ring-[#34D399]/70"
                       style={{ borderRadius }}
                     >
                       <img
@@ -295,7 +295,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                   {/* Placeholder sibling app 2 */}
                   <div className="flex flex-col items-center gap-1.5 opacity-70">
                     <div
-                      className="w-12 h-12 bg-emerald-500/80 flex items-center justify-center text-white font-bold text-xs"
+                      className="w-12 h-12 bg-emerald-600/85 flex items-center justify-center text-white font-bold text-xs"
                       style={{ borderRadius }}
                     >
                       Msg
@@ -312,7 +312,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                 type="button"
                 disabled={busyAction !== null}
                 onClick={handleDownloadAndroidZip}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
                 <FolderArchive className="w-4 h-4" />
                 {busyAction === 'zip'
@@ -325,30 +325,30 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() => handleDownloadSingle(512)}
-                  className="py-2 px-3 rounded-xl bg-[#FAF8FD] hover:bg-[#F0EAFB] border border-[#E3D9F4] text-[#211936] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                  className="py-2 px-3 rounded-xl bg-[#F8FAFC] hover:bg-[#F0FDFA] border border-[#E4E7EC] text-[#0F172A] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#7042C1]" />
+                  <Download className="w-3.5 h-3.5 text-[#0F766E]" />
                   {busyAction === 'png512' ? 'Saving…' : '512×512 PNG'}
                 </button>
                 <button
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() => handleDownloadSingle(192)}
-                  className="py-2 px-3 rounded-xl bg-[#FAF8FD] hover:bg-[#F0EAFB] border border-[#E3D9F4] text-[#211936] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                  className="py-2 px-3 rounded-xl bg-[#F8FAFC] hover:bg-[#F0FDFA] border border-[#E4E7EC] text-[#0F172A] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#7042C1]" />
+                  <Download className="w-3.5 h-3.5 text-[#0F766E]" />
                   {busyAction === 'png192' ? 'Saving…' : '192×192 PNG'}
                 </button>
               </div>
 
               {doneMessage && (
-                <p className="text-xs font-medium text-[#16845F] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3 py-2 flex items-center gap-1.5">
+                <p className="text-xs font-medium text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3 py-2 flex items-center gap-1.5">
                   <Check className="w-3.5 h-3.5 shrink-0" />
                   {doneMessage}
                 </p>
               )}
               {errorMessage && (
-                <p className="text-xs font-medium text-[#B42318] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2">
+                <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2">
                   {errorMessage}
                 </p>
               )}

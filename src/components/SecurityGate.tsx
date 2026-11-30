@@ -112,7 +112,7 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="relative w-[252px] h-[252px] touch-none cursor-crosshair rounded-2xl bg-[#FAF8FD] border border-[#E3D9F4]"
+        className="relative w-[252px] h-[252px] touch-none cursor-crosshair rounded-2xl bg-[#F8FAFC] border border-[#E4E7EC]"
       >
         <svg viewBox={`0 0 ${size} ${size}`} className="w-full h-full">
           {active.slice(0, -1).map((fromDot, idx) => {
@@ -126,10 +126,10 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
                 y1={a.y}
                 x2={b.x}
                 y2={b.y}
-                stroke="#7042C1"
+                stroke="#0F766E"
                 strokeWidth="7"
                 strokeLinecap="round"
-                opacity="0.85"
+                opacity="0.88"
               />
             );
           })}
@@ -142,7 +142,7 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
                   cx={c.x}
                   cy={c.y}
                   r={selected ? 16 : 11}
-                  fill={selected ? '#7042C1' : '#C9C2D8'}
+                  fill={selected ? '#0F766E' : '#CBD5E1'}
                 />
                 {selected && <circle cx={c.x} cy={c.y} r={5} fill="#FFFFFF" />}
               </g>
@@ -150,13 +150,13 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
           })}
         </svg>
       </div>
-      <p className="text-xs text-[#77718A] text-center">
+      <p className="text-xs text-[#667085] text-center">
         Draw across 4 or more dots. Release when finished.
       </p>
       <button
         type="button"
         onClick={() => onChange('')}
-        className="text-xs font-semibold text-[#7042C1] hover:underline px-2 py-1"
+        className="text-xs font-semibold text-[#0F766E] hover:underline px-2 py-1"
       >
         Clear pattern
       </button>
@@ -325,20 +325,20 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
   const remainingLockSeconds = prefs.lockUntil > nowMs ? Math.ceil((prefs.lockUntil - nowMs) / 1000) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#F5F1FC] overflow-y-auto flex items-center justify-center p-6">
-      <div className="w-full max-w-[420px] bg-white rounded-[28px] border border-[#E3D9F4] p-7 shadow-sm">
+    <div className="fixed inset-0 z-50 bg-[#F7F8FA] overflow-y-auto flex items-center justify-center p-6">
+      <div className="w-full max-w-[420px] bg-white rounded-2xl border border-[#E4E7EC] p-7">
         <div className="flex flex-col items-center text-center gap-2 mb-6">
           <img
             src={launcherLogoImg}
             alt="Customer Manager launcher logo"
             referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-[18px] object-cover shadow-md mb-1"
+            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-[#E4E7EC] mb-1"
           />
-          <p className="text-xs font-bold tracking-wider text-[#89819C]">CUSTOMER MANAGER</p>
-          <h1 className="text-2xl font-bold text-[#211936]">
+          <p className="text-[11px] font-bold tracking-widest text-[#0F766E] uppercase">CUSTOMER MANAGER</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
             {setupMode ? 'Set up app security' : 'App is locked'}
           </h1>
-          <p className="text-sm text-[#77718A]">
+          <p className="text-sm text-[#667085]">
             {setupMode
               ? 'Choose a PIN or Pattern. A private recovery code will be generated.'
               : 'Verify your identity to access your customer records.'}
@@ -347,7 +347,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
 
         {setupMode && revealCode === null && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-2 p-1 bg-[#F0EAFB] rounded-xl">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#ECEFF3] rounded-xl">
               <button
                 type="button"
                 onClick={() => {
@@ -358,7 +358,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                   setError('');
                 }}
                 className={`py-2 px-3 rounded-lg text-sm font-semibold transition-colors ${
-                  method === 'PIN' ? 'bg-white text-[#211936] shadow-sm' : 'text-[#77718A]'
+                  method === 'PIN' ? 'bg-white text-[#0F172A] shadow-xs' : 'text-[#667085] hover:text-[#0F172A]'
                 }`}
               >
                 PIN
@@ -373,7 +373,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                   setError('');
                 }}
                 className={`py-2 px-3 rounded-lg text-sm font-semibold transition-colors ${
-                  method === 'PATTERN' ? 'bg-white text-[#211936] shadow-sm' : 'text-[#77718A]'
+                  method === 'PATTERN' ? 'bg-white text-[#0F172A] shadow-xs' : 'text-[#667085] hover:text-[#0F172A]'
                 }`}
               >
                 Pattern
@@ -382,9 +382,9 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
 
             {method === 'PIN' ? (
               <form onSubmit={handleSetupSave} className="space-y-3">
-                <p className="text-xs text-[#625A78] text-center">Create a 4–8 digit PIN</p>
+                <p className="text-xs text-[#475467] text-center">Create a 4–8 digit PIN</p>
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">New PIN</label>
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">New PIN</label>
                   <input
                     type="password"
                     inputMode="numeric"
@@ -392,11 +392,11 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                     value={credential}
                     onChange={(e) => setCredential(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     placeholder="4–8 digits"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#625A78] mb-1">Confirm PIN</label>
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">Confirm PIN</label>
                   <input
                     type="password"
                     inputMode="numeric"
@@ -404,13 +404,13 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                     value={confirm}
                     onChange={(e) => setConfirm(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     placeholder="Re-enter PIN"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors disabled:opacity-60"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors disabled:opacity-60"
                 >
                   Save security & generate recovery code
                 </button>
@@ -419,7 +419,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
               <div className="space-y-3">
                 {patternStep === 0 ? (
                   <>
-                    <p className="text-sm font-medium text-[#625A78] text-center">Draw your pattern</p>
+                    <p className="text-sm font-medium text-[#475467] text-center">Draw your pattern</p>
                     <PatternDots
                       value={credential}
                       onChange={(v) => {
@@ -439,14 +439,14 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                           setError('Connect at least 4 dots to continue.');
                         }
                       }}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors disabled:opacity-40"
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors disabled:opacity-40"
                     >
                       Next
                     </button>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm font-medium text-[#625A78] text-center">
+                    <p className="text-sm font-medium text-[#475467] text-center">
                       Confirm your pattern (draw the same pattern again)
                     </p>
                     <PatternDots
@@ -461,7 +461,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                         type="button"
                         disabled={busy}
                         onClick={() => handleSetupSave()}
-                        className="flex-1 py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors"
+                        className="flex-1 py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
                       >
                         Save security & generate code
                       </button>
@@ -475,11 +475,11 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
 
         {setupMode && revealCode !== null && (
           <div className="space-y-4 text-center">
-            <p className="text-sm font-semibold text-[#211936]">Your recovery code</p>
-            <div className="py-3 px-4 rounded-xl bg-[#F0EAFB] border border-[#E3D9F4]">
-              <p className="text-2xl font-bold font-mono-nums tracking-widest text-[#7042C1]">{revealCode}</p>
+            <p className="text-sm font-semibold text-[#0F172A]">Your recovery code</p>
+            <div className="py-3.5 px-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]">
+              <p className="text-2xl font-bold font-mono-nums tracking-widest text-[#047857]">{revealCode}</p>
             </div>
-            <p className="text-xs text-[#7042C1]">
+            <p className="text-xs text-[#0F766E]">
               Write this code down and keep it private. It is shown only once.
             </p>
             <button
@@ -488,7 +488,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                 setSetupMode(false);
                 onUnlocked();
               }}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
             >
               I saved my code — Continue
             </button>
@@ -499,7 +499,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
           <form onSubmit={handleUnlock} className="space-y-4">
             {method === 'PIN' ? (
               <div>
-                <label className="block text-xs font-semibold text-[#625A78] mb-1">Enter PIN</label>
+                <label className="block text-xs font-semibold text-[#475467] mb-1">Enter PIN</label>
                 <input
                   type="password"
                   inputMode="numeric"
@@ -511,12 +511,12 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                     setError('');
                   }}
                   placeholder="Enter your PIN"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
                 />
               </div>
             ) : (
               <div>
-                <p className="text-xs font-medium text-[#625A78] text-center mb-2">Draw your unlock pattern</p>
+                <p className="text-xs font-medium text-[#475467] text-center mb-2">Draw your unlock pattern</p>
                 <PatternDots
                   value={credential}
                   onChange={(v) => {
@@ -529,7 +529,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
             <button
               type="submit"
               disabled={busy || remainingLockSeconds > 0}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               <Unlock className="w-4 h-4" />
               {remainingLockSeconds > 0 ? `Locked (${remainingLockSeconds}s)` : 'Unlock'}
@@ -542,7 +542,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                   setRecoveryInput('');
                   setError('');
                 }}
-                className="text-xs font-semibold text-[#7042C1] hover:underline"
+                className="text-xs font-semibold text-[#0F766E] hover:underline"
               >
                 Forgot PIN / Pattern?
               </button>
@@ -553,7 +553,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
         {!setupMode && showRecovery && (
           <form onSubmit={handleVerifyRecovery} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-[#625A78] mb-1">
+              <label className="block text-xs font-semibold text-[#475467] mb-1">
                 10-character recovery code
               </label>
               <input
@@ -564,22 +564,33 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
                   setRecoveryInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))
                 }
                 placeholder="e.g. A7K9M2P4Q8"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] font-mono-nums uppercase text-[#211936] focus:outline-none focus:border-[#7042C1]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] font-mono-nums uppercase text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
               />
             </div>
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
             >
               Verify recovery code
             </button>
             <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRecovery(false);
+                  setRecoveryInput('');
+                  setError('');
+                }}
+                className="text-xs font-semibold text-[#667085] hover:text-[#0F172A]"
+              >
+                Back to unlock
+              </button>
             </div>
           </form>
         )}
 
-        {error && <p className="mt-4 text-xs font-medium text-[#B42318] text-center">{error}</p>}
+        {error && <p className="mt-4 text-xs font-medium text-[#B91C1C] text-center">{error}</p>}
       </div>
     </div>
   );
@@ -693,16 +704,16 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div>
-            <h2 className="text-xl font-bold text-[#211936]">Security & Privacy</h2>
-            <p className="text-xs text-[#77718A]">Manage your app protection</p>
+            <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">Security & Privacy</h2>
+            <p className="text-xs text-[#667085]">Manage your app protection</p>
           </div>
         </div>
         <button
           type="button"
           onClick={onLockNow}
-          className="px-4 py-2 rounded-xl bg-white border border-[#E3D9F4] text-[#7042C1] text-xs font-semibold hover:bg-[#F0EAFB] flex items-center gap-1.5 whitespace-nowrap"
+          className="px-4 py-2 rounded-xl bg-white border border-[#E4E7EC] text-[#0F172A] text-xs font-semibold hover:bg-[#F8FAFC] flex items-center gap-1.5 whitespace-nowrap transition-colors"
         >
-          <Lock className="w-3.5 h-3.5" />
+          <Lock className="w-3.5 h-3.5 text-[#0F766E]" />
           Lock App Now
         </button>
       </div>
@@ -710,10 +721,10 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
       {!verified ? (
         <form
           onSubmit={verifyCurrent}
-          className="bg-white rounded-2xl border border-[#E3D9F4] p-6 space-y-4 max-w-md"
+          className="bg-white rounded-2xl border border-[#E4E7EC] p-6 space-y-4 max-w-md"
         >
-          <div className="flex items-center gap-2 text-[#211936] font-bold">
-            <Shield className="w-5 h-5 text-[#7042C1]" />
+          <div className="flex items-center gap-2 text-[#0F172A] font-bold">
+            <Shield className="w-5 h-5 text-[#0F766E]" />
             <span>Verify your current {prefs.method}</span>
           </div>
           {prefs.method === 'PIN' ? (
@@ -724,24 +735,24 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
               value={current}
               onChange={(e) => setCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
               placeholder="Current PIN"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-[#211936] focus:outline-none focus:border-[#7042C1]"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
             />
           ) : (
             <PatternDots value={currentPattern} onChange={setCurrentPattern} />
           )}
           <button
             type="submit"
-            className="w-full py-2.5 px-4 rounded-xl bg-[#7042C1] hover:bg-[#5E35A8] text-white font-semibold text-sm"
+            className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
           >
             Verify & Continue
           </button>
-          {error && <p className="text-xs font-medium text-[#B42318]">{error}</p>}
+          {error && <p className="text-xs font-medium text-[#B91C1C]">{error}</p>}
         </form>
       ) : (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-[#E3D9F4] p-5 space-y-3">
-            <h3 className="text-sm font-bold text-[#7042C1]">Authentication</h3>
-            <p className="text-sm text-[#211936]">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">Authentication</h3>
+            <p className="text-sm text-[#0F172A]">
               Current method: <span className="font-semibold">{prefs.method}</span>
             </p>
             <button
@@ -755,13 +766,13 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                 setPatternStep(0);
                 setError('');
               }}
-              className="px-4 py-2 rounded-xl border border-[#E3D9F4] text-[#7042C1] text-sm font-semibold hover:bg-[#F0EAFB]"
+              className="px-4 py-2 rounded-xl border border-[#E4E7EC] text-[#0F172A] text-sm font-semibold hover:bg-[#F8FAFC] transition-colors"
             >
               Change PIN / Pattern or Security Type
             </button>
 
             {showChange && (
-              <div className="pt-3 border-t border-[#E3D9F4] space-y-3">
+              <div className="pt-3 border-t border-[#E4E7EC] space-y-3">
                 <div className="flex gap-2">
                   {(['PIN', 'PATTERN'] as SecurityMethod[]).map((m) => (
                     <button
@@ -774,10 +785,10 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                         setPatternConfirm('');
                         setPatternStep(0);
                       }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border ${
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                         newMethod === m
-                          ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                          : 'bg-white text-[#77718A] border-[#E3D9F4]'
+                          ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                          : 'bg-white text-[#475467] border-[#E4E7EC]'
                       }`}
                     >
                       {m === 'PIN' ? 'PIN' : 'Pattern'}
@@ -793,7 +804,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                       value={newCredential}
                       onChange={(e) => setNewCredential(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       placeholder="New 4–8 digit PIN"
-                      className="px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-sm"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white"
                     />
                     <input
                       type="password"
@@ -802,12 +813,12 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                       value={confirmCredential}
                       onChange={(e) => setConfirmCredential(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       placeholder="Confirm new PIN"
-                      className="px-3.5 py-2.5 rounded-xl border border-[#D4D8E1] bg-[#FAF8FD] text-sm"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white"
                     />
                   </div>
                 ) : patternStep === 0 ? (
                   <div className="space-y-2">
-                    <p className="text-xs text-[#625A78]">Draw new pattern (at least 4 dots)</p>
+                    <p className="text-xs text-[#475467]">Draw new pattern (at least 4 dots)</p>
                     <PatternDots value={newCredential} onChange={setNewCredential} />
                     <button
                       type="button"
@@ -815,14 +826,14 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                         if (newCredential.length >= 4) setPatternStep(1);
                         else setError('Use at least 4 dots.');
                       }}
-                      className="px-4 py-2 rounded-xl bg-[#7042C1] text-white text-sm font-semibold"
+                      className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold"
                     >
                       Next
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <p className="text-xs text-[#625A78]">Draw the same pattern again</p>
+                    <p className="text-xs text-[#475467]">Draw the same pattern again</p>
                     <PatternDots value={patternConfirm} onChange={setPatternConfirm} />
                   </div>
                 )}
@@ -830,23 +841,23 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                   <button
                     type="button"
                     onClick={saveNewSecurityMethod}
-                    className="px-4 py-2 rounded-xl bg-[#7042C1] text-white text-sm font-semibold"
+                    className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold"
                   >
                     Save new security method
                   </button>
                 )}
               </div>
             )}
-            {statusMsg && <p className="text-xs font-medium text-[#16845F]">{statusMsg}</p>}
-            {error && <p className="text-xs font-medium text-[#B42318]">{error}</p>}
+            {statusMsg && <p className="text-xs font-medium text-[#047857]">{statusMsg}</p>}
+            {error && <p className="text-xs font-medium text-[#B91C1C]">{error}</p>}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E3D9F4] p-5 space-y-4">
-            <h3 className="text-sm font-bold text-[#7042C1]">Automatic Lock</h3>
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">Automatic Lock</h3>
             <label className="flex items-center justify-between gap-4 cursor-pointer">
               <div>
-                <p className="text-sm font-medium text-[#211936]">Lock when tab goes to background</p>
-                <p className="text-xs text-[#77718A]">Require authentication when switching back</p>
+                <p className="text-sm font-medium text-[#0F172A]">Lock when tab goes to background</p>
+                <p className="text-xs text-[#667085]">Require authentication when switching back</p>
               </div>
               <input
                 type="checkbox"
@@ -857,12 +868,12 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                     `Background lock ${e.target.checked ? 'enabled' : 'disabled'}`
                   )
                 }
-                className="w-4 h-4 accent-[#7042C1]"
+                className="w-4 h-4 accent-[#0F766E]"
               />
             </label>
 
             <div>
-              <p className="text-sm font-medium text-[#211936] mb-2">Auto-lock after inactivity</p>
+              <p className="text-sm font-medium text-[#0F172A] mb-2">Auto-lock after inactivity</p>
               <div className="flex flex-wrap gap-2">
                 {[0, 1, 5, 10, 30].map((min) => (
                   <button
@@ -873,8 +884,8 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                     }
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                       prefs.autoLockMinutes === min
-                        ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                        : 'bg-[#FAF8FD] text-[#625A78] border-[#E3D9F4]'
+                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                        : 'bg-[#F8FAFC] text-[#475467] border-[#E4E7EC] hover:border-[#CBD5E1]'
                     }`}
                   >
                     {min === 0 ? 'Off' : `${min}m`}
@@ -884,7 +895,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
             </div>
 
             <div>
-              <p className="text-sm font-medium text-[#211936] mb-2">Failed unlock protection</p>
+              <p className="text-sm font-medium text-[#0F172A] mb-2">Failed unlock protection</p>
               <div className="flex flex-wrap gap-2">
                 {[3, 5, 10].map((limit) => (
                   <button
@@ -898,62 +909,62 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
                     }
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                       prefs.failedAttemptLimit === limit
-                        ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                        : 'bg-[#FAF8FD] text-[#625A78] border-[#E3D9F4]'
+                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                        : 'bg-[#F8FAFC] text-[#475467] border-[#E4E7EC] hover:border-[#CBD5E1]'
                     }`}
                   >
                     {limit} attempts
                   </button>
                 ))}
               </div>
-              <p className="text-xs text-[#77718A] mt-1.5">
+              <p className="text-xs text-[#667085] mt-1.5">
                 After the selected number of failures, unlock is paused for 30 seconds.
               </p>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E3D9F4] p-5 space-y-3">
-            <h3 className="text-sm font-bold text-[#7042C1]">Recovery Code</h3>
-            <p className="text-xs text-[#77718A]">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">Recovery Code</h3>
+            <p className="text-xs text-[#667085]">
               Regenerate a recovery code. The old code will stop working.
             </p>
             <button
               type="button"
               onClick={handleRegenerateRecovery}
-              className="px-4 py-2 rounded-xl bg-[#7042C1] text-white text-sm font-semibold hover:bg-[#5E35A8]"
+              className="px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59] transition-colors"
             >
               Regenerate recovery code
             </button>
             {recoveryCode && (
-              <p className="text-sm font-bold font-mono-nums text-[#7042C1] bg-[#F0EAFB] px-3 py-2 rounded-xl">
+              <p className="text-sm font-bold font-mono-nums text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 rounded-xl">
                 Save this new code securely: {recoveryCode}
               </p>
             )}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E3D9F4] p-5 space-y-3">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#7042C1] font-bold text-sm">
+              <div className="flex items-center gap-2 text-[#0F766E] font-bold text-xs uppercase tracking-wider">
                 <History className="w-4 h-4" />
                 <span>Security Activity Log</span>
               </div>
               <button
                 type="button"
                 onClick={() => setPrefs(loadSecurityPrefs())}
-                className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
+                className="p-1.5 rounded-lg text-[#475467] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
                 title="Refresh log"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
             </div>
             {prefs.securityLog.length === 0 ? (
-              <p className="text-xs text-[#77718A]">No security activity recorded yet.</p>
+              <p className="text-xs text-[#667085]">No security activity recorded yet.</p>
             ) : (
-              <div className="divide-y divide-[#E3D9F4] max-h-60 overflow-y-auto">
+              <div className="divide-y divide-[#E4E7EC] max-h-60 overflow-y-auto">
                 {prefs.securityLog.slice(0, 20).map((entry, idx) => (
-                  <div key={`${entry.timestamp}-${idx}`} className="py-2 text-xs text-[#625A78] flex items-center justify-between gap-4">
-                    <span className="font-medium text-[#211936]">{entry.event}</span>
-                    <span className="font-mono-nums text-[#77718A] shrink-0">
+                  <div key={`${entry.timestamp}-${idx}`} className="py-2 text-xs text-[#475467] flex items-center justify-between gap-4">
+                    <span className="font-medium text-[#0F172A]">{entry.event}</span>
+                    <span className="font-mono-nums text-[#667085] shrink-0">
                       {new Date(entry.timestamp).toLocaleString('en-IN', {
                         day: '2-digit',
                         month: 'short',

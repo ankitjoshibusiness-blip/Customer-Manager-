@@ -144,19 +144,19 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-[24px] border border-[#E3D9F4] w-full max-w-md p-6 space-y-5">
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-md p-6 space-y-5 shadow-xl">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-[#211936]">Customer Photo</h3>
-            <p className="text-xs text-[#77718A]">
+            <h3 className="text-lg font-bold text-[#0F172A]">Customer Photo</h3>
+            <p className="text-xs text-[#667085]">
               Choose from gallery or camera, then crop 1:1 before saving.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#77718A] hover:bg-[#F5F1FC]"
+            className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -166,17 +166,17 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
           <button
             type="button"
             onClick={() => uploadInputRef.current?.click()}
-            className="py-2.5 px-3 rounded-xl bg-[#F3ECFC] border border-[#E3D9F4] text-[#7042C1] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#EAE0FA]"
+            className="py-2.5 px-3 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] text-[#0F172A] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
           >
-            <Upload className="w-4 h-4" />
+            <Upload className="w-4 h-4 text-[#0F766E]" />
             Gallery / File
           </button>
           <button
             type="button"
             onClick={openCamera}
-            className="py-2.5 px-3 rounded-xl bg-[#F3ECFC] border border-[#E3D9F4] text-[#7042C1] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#EAE0FA]"
+            className="py-2.5 px-3 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] text-[#0F172A] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
           >
-            <Camera className="w-4 h-4" />
+            <Camera className="w-4 h-4 text-[#0F766E]" />
             Camera
           </button>
         </div>
@@ -189,14 +189,14 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
           className="hidden"
         />
 
-        {cameraError && <p className="text-xs text-red-600">{cameraError}</p>}
+        {cameraError && <p className="text-xs text-[#B91C1C]">{cameraError}</p>}
 
         {cameraOpen && (
           <div className="space-y-3">
             <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-[48vh] rounded-2xl bg-black object-cover" />
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={stopCamera} className="py-2.5 rounded-xl border border-[#D4D8E1] text-sm font-semibold text-[#625A78]">Cancel</button>
-              <button type="button" onClick={captureCameraPhoto} className="py-2.5 rounded-xl bg-[#7042C1] text-white text-sm font-bold flex items-center justify-center gap-2"><Camera className="w-4 h-4" /> Capture Photo</button>
+              <button type="button" onClick={stopCamera} className="py-2.5 rounded-xl border border-[#D0D5DD] text-sm font-semibold text-[#475467] hover:bg-[#F8FAFC]">Cancel</button>
+              <button type="button" onClick={captureCameraPhoto} className="py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-bold flex items-center justify-center gap-2"><Camera className="w-4 h-4" /> Capture Photo</button>
             </div>
           </div>
         )}
@@ -222,7 +222,7 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 });
               }}
               onPointerUp={() => setDragging(false)}
-              className="w-[260px] h-[260px] rounded-2xl overflow-hidden bg-[#161321] relative cursor-move touch-none border-2 border-[#7042C1]"
+              className="w-[260px] h-[260px] rounded-2xl overflow-hidden bg-[#0F172A] relative cursor-move touch-none border-2 border-[#0F766E]"
             >
               <img
                 ref={imgRef}
@@ -237,7 +237,7 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
             </div>
 
             <div className="flex items-center gap-3 w-full max-w-[260px]">
-              <ZoomOut className="w-4 h-4 text-[#77718A]" />
+              <ZoomOut className="w-4 h-4 text-[#667085]" />
               <input
                 type="range"
                 min={1}
@@ -245,16 +245,16 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 step={0.05}
                 value={zoom}
                 onChange={(e) => setZoom(parseFloat(e.target.value))}
-                className="flex-1 accent-[#7042C1]"
+                className="flex-1 accent-[#0F766E]"
               />
-              <ZoomIn className="w-4 h-4 text-[#77718A]" />
+              <ZoomIn className="w-4 h-4 text-[#667085]" />
             </div>
 
             <div className="flex justify-end gap-2 w-full pt-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-[#625A78]"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
               >
                 Cancel
               </button>
@@ -262,7 +262,7 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={handleSave}
-                className="px-5 py-2 rounded-xl bg-[#7042C1] text-white text-xs font-semibold hover:bg-[#5E35A8] disabled:opacity-60"
+                className="px-5 py-2 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] disabled:opacity-60 transition-colors"
               >
                 {saving ? 'Saving…' : 'Save cropped photo'}
               </button>

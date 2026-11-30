@@ -110,39 +110,39 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/55 flex items-center justify-center p-4">
-      <div className="w-full max-w-sm rounded-[24px] bg-white p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-[100] bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4">
+      <div className="w-full max-w-sm rounded-2xl bg-white border border-[#E4E7EC] p-6 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-[#EAF2FF] text-[#1A73E8] flex items-center justify-center">
+            <div className="w-11 h-11 rounded-xl bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center">
               <Camera className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-[#211936]">Google Document Scanner</h3>
-              <p className="text-xs text-[#77718A] mt-0.5 line-clamp-1">{docTitle}</p>
+              <h3 className="font-bold text-[#0F172A]">Google Document Scanner</h3>
+              <p className="text-xs text-[#667085] mt-0.5 line-clamp-1">{docTitle}</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close scanner" className="p-1.5 rounded-lg text-[#77718A] hover:bg-[#F5F1FC]">
+          <button type="button" onClick={onClose} aria-label="Close scanner" className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {error ? (
-          <div className="rounded-xl bg-[#FFF4F2] border border-[#F8D7D2] p-3 flex gap-2 text-sm text-[#A12B22]">
+          <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3 flex gap-2 text-sm text-[#B91C1C]">
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
             <p>{error}</p>
           </div>
         ) : (
-          <div className="rounded-xl bg-[#F5F8FF] p-4 flex items-center gap-3">
-            <Loader2 className="w-5 h-5 text-[#1A73E8] animate-spin shrink-0" />
+          <div className="rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] p-4 flex items-center gap-3">
+            <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin shrink-0" />
             <div>
-              <p className="text-sm font-semibold text-[#26354D]">{status}</p>
-              <p className="text-xs text-[#6B7280] mt-1">Google provides camera detection, page crop, filters and multi-page PDF preview.</p>
+              <p className="text-sm font-semibold text-[#0F172A]">{status}</p>
+              <p className="text-xs text-[#667085] mt-1">Google provides camera detection, page crop, filters and multi-page PDF preview.</p>
             </div>
           </div>
         )}
 
-        <button type="button" onClick={onClose} className="w-full rounded-xl border border-[#E3D9F4] py-2.5 text-sm font-bold text-[#625A78] hover:bg-[#FAF8FD]">
+        <button type="button" onClick={onClose} className="w-full rounded-xl border border-[#E4E7EC] py-2.5 text-sm font-bold text-[#475467] hover:bg-[#F8FAFC] transition-colors">
           {error ? 'Close' : 'Cancel'}
         </button>
       </div>

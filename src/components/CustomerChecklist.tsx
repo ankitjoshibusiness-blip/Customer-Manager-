@@ -438,10 +438,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h3 className="text-base font-bold text-[#211936]">Documents</h3>
-          <p className="text-xs text-[#77718A]">Track every required document by applicant</p>
+          <h3 className="text-base font-bold text-[#0F172A]">Documents</h3>
+          <p className="text-xs text-[#667085]">Track every required document by applicant</p>
         </div>
-        <span className="text-xs font-bold text-[#7042C1] tabular-nums">
+        <span className="text-xs font-bold text-[#0F766E] tabular-nums">
           {people.length} {people.length === 1 ? 'Person' : 'People'}
         </span>
       </div>
@@ -458,8 +458,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             }}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
               selectedPerson === idx
-                ? 'bg-[#7042C1] text-white border-[#7042C1]'
-                : 'bg-white text-[#625A78] border-[#E7E0F1] hover:bg-[#F0EAFB]'
+                ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
             }`}
           >
             {idx === 0 ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
@@ -470,11 +470,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Required Documents Header */}
       <div className="flex items-center justify-between pt-1">
-        <p className="text-sm font-bold text-[#211936]">Required Documents</p>
+        <p className="text-sm font-bold text-[#0F172A]">Required Documents</p>
         <button
           type="button"
           onClick={() => setRequiredExpanded((v) => !v)}
-          className="p-1.5 rounded-lg bg-[#EDE5FA] text-[#7042C1] hover:bg-[#E2D6F7]"
+          className="p-1.5 rounded-lg bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC] hover:text-[#0F172A] transition-colors"
           aria-label={requiredExpanded ? 'Collapse required documents' : 'Expand required documents'}
         >
           {requiredExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -485,7 +485,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         <>
           {categoryIndex < 0 ? (
             <div className="space-y-3">
-              <p className="text-[11px] font-bold tracking-wider text-[#77718A]">
+              <p className="text-[11px] font-bold tracking-wider text-[#667085]">
                 {people[selectedPerson].toUpperCase()} · REQUIRED DOCUMENTS
               </p>
 
@@ -499,28 +499,28 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={cat.title}
                       type="button"
                       onClick={() => setCategoryIndex(idx)}
-                      className="text-left bg-gradient-to-br from-white via-[#FAF8FE] to-[#F0EAFB] rounded-xl border border-[#E7E0F1] p-2.5 shadow-[0_6px_16px_rgba(80,52,130,0.12)] hover:border-[#7042C1]/50 hover:shadow-[0_9px_20px_rgba(80,52,130,0.16)] transition-all flex flex-col gap-2"
+                      className="text-left bg-white rounded-xl border border-[#E4E7EC] p-3.5 hover:border-[#0F766E]/50 hover:bg-[#F8FAFC] transition-colors flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between">
-                        <div className="w-9 h-9 rounded-lg bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center">
+                        <div className="w-9 h-9 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center">
                           <Icon className="w-[18px] h-[18px]" />
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#77718A]" />
+                        <ChevronRight className="w-4 h-4 text-[#98A2B3]" />
                       </div>
                       <div>
-                        <p className="font-bold text-sm text-[#211936]">{cat.title}</p>
-                        <p className="text-xs text-[#77718A]">{cat.subtitle}</p>
+                        <p className="font-bold text-sm text-[#0F172A]">{cat.title}</p>
+                        <p className="text-xs text-[#667085]">{cat.subtitle}</p>
                       </div>
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="text-[#77718A]">received</span>
-                          <span className="font-bold font-mono-nums text-[#7042C1]">
+                          <span className="text-[#667085]">received</span>
+                          <span className="font-bold font-mono-nums text-[#0F766E]">
                             {done}/{total}
                           </span>
                         </div>
-                        <div className="w-full h-1.5 rounded-full bg-[#ECE8F2] overflow-hidden">
+                        <div className="w-full h-1.5 rounded-full bg-[#ECEFF3] overflow-hidden">
                           <div
-                            className="h-full bg-[#25845D] rounded-full transition-all"
+                            className="h-full bg-[#10B981] rounded-full transition-all"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -530,7 +530,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 })}
               </div>
 
-              <p className="text-[11px] font-bold tracking-wider text-[#77718A] pt-3">
+              <p className="text-[11px] font-bold tracking-wider text-[#667085] pt-3">
                 ADDITIONAL DOCUMENTS
               </p>
 
@@ -574,7 +574,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   setNewDocName('');
                   setShowAddDialog(true);
                 }}
-                className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#C7B7E8] text-[#7042C1] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0EAFB]"
+                className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#CBD5E1] text-[#0F766E] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
               >
                 <Plus className="w-4 h-4" />
                 Add Other Document
@@ -590,12 +590,19 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCategoryIndex(-1)}
+                        className="px-2.5 py-1 rounded-lg border border-[#E4E7EC] bg-white text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
+                      >
+                        Back
+                      </button>
                       <div>
-                        <p className="font-bold text-[#211936] text-base">{cat.title}</p>
-                        <p className="text-xs text-[#77718A]">{people[selectedPerson]}</p>
+                        <p className="font-bold text-[#0F172A] text-base">{cat.title}</p>
+                        <p className="text-xs text-[#667085]">{people[selectedPerson]}</p>
                       </div>
                     </div>
-                    <span className="text-xs font-bold font-mono-nums text-[#7042C1]">
+                    <span className="text-xs font-bold font-mono-nums text-[#0F766E]">
                       {done}/{total} received
                     </span>
                   </div>
@@ -635,7 +642,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 setActiveBucketType('person');
                                 setAadhaarMaskFile({ url: resolved.url, name: firstFile.name });
                               }}
-                              className="shrink-0 rounded-lg border border-[#DCCEF3] bg-[#F0EAFB] px-2.5 py-2 text-[10px] font-bold text-[#7042C1] disabled:opacity-40 disabled:cursor-not-allowed"
+                              className="shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                               title={docFiles.length ? 'Create a masked Aadhaar copy' : 'Upload Aadhaar first'}
                             >
                               Mask Aadhaar
@@ -667,7 +674,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       setNewDocName('');
                       setShowAddDialog(true);
                     }}
-                    className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#C7B7E8] text-[#7042C1] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0EAFB]"
+                    className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#CBD5E1] text-[#0F766E] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
                   >
                     <Plus className="w-4 h-4" />
                     Add More Documents
@@ -691,14 +698,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Document Actions Modal */}
       {actionOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-[24px] border border-[#E3D9F4] w-full max-w-lg p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-lg p-6 space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h4 className="text-lg font-bold text-[#211936]">
+                <h4 className="text-lg font-bold text-[#0F172A]">
                   {manageMode ? 'Manage Documents' : `Add ${activeDocTitle}`}
                 </h4>
-                <p className="text-xs text-[#77718A]">
+                <p className="text-xs text-[#667085]">
                   {manageMode
                     ? `${activeFiles.length} uploaded file(s)`
                     : 'Upload PDFs/images or scan pages to PDF'}
@@ -707,14 +714,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               <button
                 type="button"
                 onClick={() => setActionOpen(false)}
-                className="p-1.5 rounded-lg text-[#77718A] hover:bg-[#F5F1FC]"
+                className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {actionError && (
-              <p className="text-xs text-[#B3261E] bg-[#FEE4E2] border border-[#FECDCA] rounded-xl px-3 py-2">
+              <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2">
                 {actionError}
               </p>
             )}
@@ -725,56 +732,56 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   type="button"
                   disabled={busyUpload}
                   onClick={() => fileInputRef.current?.click()}
-                  className="p-4 rounded-2xl bg-[#F3ECFC] border border-[#E7E0F1] hover:border-[#7042C1] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
                 >
-                  <CloudUpload className="w-7 h-7 text-[#7042C1]" />
-                  <span className="font-bold text-sm text-[#211936]">Import</span>
-                  <span className="text-[11px] text-[#77718A]">Choose PDF or Images</span>
+                  <CloudUpload className="w-7 h-7 text-[#0F766E]" />
+                  <span className="font-bold text-sm text-[#0F172A]">Import</span>
+                  <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
                 </button>
                 <button
                   type="button"
                   disabled={busyUpload}
                   onClick={() => setScannerOpen(true)}
-                  className="p-4 rounded-2xl bg-[#F3ECFC] border border-[#E7E0F1] hover:border-[#7042C1] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
                 >
-                  <Camera className="w-7 h-7 text-[#7042C1]" />
-                  <span className="font-bold text-sm text-[#211936]">Google Scanner</span>
-                  <span className="text-[11px] text-[#77718A]">Auto detect and save as PDF</span>
+                  <Camera className="w-7 h-7 text-[#0F766E]" />
+                  <span className="font-bold text-sm text-[#0F172A]">Google Scanner</span>
+                  <span className="text-[11px] text-[#667085]">Auto detect and save as PDF</span>
                 </button>
               </div>
             )}
 
-            <div className="border-t border-[#E7E0F1] pt-3 space-y-2.5">
+            <div className="border-t border-[#E4E7EC] pt-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="text-sm font-bold text-[#211936]">
+                <p className="text-sm font-bold text-[#0F172A]">
                   {manageMode ? 'Uploaded files' : 'Manage Documents'}
                 </p>
                 {manageMode ? (
                   <button
                     type="button"
                     onClick={() => setManageMode(false)}
-                    className="text-xs font-semibold text-[#7042C1] hover:underline"
+                    className="text-xs font-semibold text-[#0F766E] hover:underline"
                   >
                     Upload more
                   </button>
                 ) : (
-                  <span className="text-xs font-bold font-mono-nums text-[#7042C1]">
+                  <span className="text-xs font-bold font-mono-nums text-[#0F766E]">
                     {activeFiles.length} FILES
                   </span>
                 )}
               </div>
 
               {activeFiles.length === 0 ? (
-                <p className="text-xs text-[#77718A] py-2">No documents uploaded yet.</p>
+                <p className="text-xs text-[#667085] py-2">No documents uploaded yet.</p>
               ) : (
                 <div className="space-y-2 max-h-60 overflow-y-auto">
                   {activeFiles.map((file, idx) => (
                     <div
                       key={`${file.uri}-${idx}`}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#FAF8FD] border border-[#E7E0F1]"
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC]"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <FileText className="w-5 h-5 text-[#7042C1] shrink-0" />
+                        <FileText className="w-5 h-5 text-[#0F766E] shrink-0" />
                         <button
                           type="button"
                           onClick={async () => {
@@ -784,8 +791,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           className="min-w-0 text-left"
                           title="Open document"
                         >
-                          <p className="text-xs font-semibold text-[#211936] truncate">{file.name}</p>
-                          <p className="text-[10px] text-[#77718A]">{file.source}</p>
+                          <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                          <p className="text-[10px] text-[#667085]">{file.source}</p>
                         </button>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -797,7 +804,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                               if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
                               else setActionError('Could not open this Aadhaar file for masking.');
                             }}
-                            className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#7042C1] bg-[#F0EAFB] hover:bg-[#E7DDF8]"
+                            className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] hover:bg-[#CCFBF1]/60"
                             title="Create a masked Aadhaar copy"
                           >
                             Mask Aadhaar
@@ -806,7 +813,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         <button
                           type="button"
                           onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
-                          className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
+                          className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
                           title="Copy to another folder"
                         >
                           <Copy className="w-4 h-4" />
@@ -814,7 +821,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         <button
                           type="button"
                           onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('move'); setTransferOpen(true); }}
-                          className="p-1.5 rounded-lg text-[#7042C1] hover:bg-[#F0EAFB]"
+                          className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
                           title="Move to another folder"
                         >
                           <Move className="w-4 h-4" />
@@ -822,7 +829,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteSingleFile(idx)}
-                          className="p-1.5 rounded-lg text-[#B3261E] hover:bg-[#FEE4E2]"
+                          className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
                           title="Delete"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -839,29 +846,29 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Add Document Name Dialog */}
       {showAddDialog && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E3D9F4] w-full max-w-sm p-5 space-y-4">
-            <h4 className="text-base font-bold text-[#211936]">Add document</h4>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-sm p-5 space-y-4">
+            <h4 className="text-base font-bold text-[#0F172A]">Add document</h4>
             <input
               type="text"
               autoFocus
               value={newDocName}
               onChange={(e) => setNewDocName(e.target.value)}
               placeholder="Document name"
-              className="w-full px-3 py-2 rounded-xl border border-[#D4D8E1] text-sm text-[#211936] focus:outline-none focus:border-[#7042C1]"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddDialog(false)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#625A78]"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleAddCustomDocument}
-                className="px-4 py-2 rounded-xl bg-[#7042C1] text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold"
               >
                 Add
               </button>
@@ -870,11 +877,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       )}
       {transferOpen && (
-        <div className="fixed inset-0 z-[95] bg-black/45 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-[#E3D9F4] bg-white p-5 shadow-xl space-y-3">
-            <h3 className="text-base font-bold text-[#211936]">Copy / Move Document</h3>
-            <p className="text-xs text-[#77718A]">Choose any other document folder for this customer.</p>
-            <select value={transferTarget} onChange={(e) => setTransferTarget(e.target.value)} className="w-full rounded-xl border border-[#D9CDEB] bg-[#FBF9FF] px-3 py-3 text-sm text-[#403653] focus:outline-none focus:ring-2 focus:ring-[#B69AE3]">
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5">
+            <h3 className="text-base font-bold text-[#0F172A]">Copy / Move Document</h3>
+            <p className="text-xs text-[#667085]">Choose any other document folder for this customer.</p>
+            <select value={transferTarget} onChange={(e) => setTransferTarget(e.target.value)} className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]">
               <option value="">Select destination folder</option>
               <optgroup label="Customer document folders">
                 {documentTargets.map((item) => {
@@ -891,12 +898,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               </optgroup>
             </select>
             <div className="flex gap-2">
-              <button type="button" onClick={() => setTransferMode('copy')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${transferMode === 'copy' ? 'border-[#7042C1] bg-[#F0EAFB] text-[#7042C1]' : 'border-[#E3D9F4] text-[#625A78]'}`}>Copy</button>
-              <button type="button" onClick={() => setTransferMode('move')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${transferMode === 'move' ? 'border-[#7042C1] bg-[#F0EAFB] text-[#7042C1]' : 'border-[#E3D9F4] text-[#625A78]'}`}>Move</button>
+              <button type="button" onClick={() => setTransferMode('copy')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${transferMode === 'copy' ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]' : 'border-[#E4E7EC] text-[#475467]'}`}>Copy</button>
+              <button type="button" onClick={() => setTransferMode('move')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${transferMode === 'move' ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]' : 'border-[#E4E7EC] text-[#475467]'}`}>Move</button>
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setTransferOpen(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-[#625A78]">Cancel</button>
-              <button type="button" disabled={!transferTarget || busyUpload} onClick={() => void handleTransferToFolder()} className="rounded-lg bg-[#7042C1] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{busyUpload ? 'Working…' : 'Continue'}</button>
+              <button type="button" onClick={() => setTransferOpen(false)} className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]">Cancel</button>
+              <button type="button" disabled={!transferTarget || busyUpload} onClick={() => void handleTransferToFolder()} className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{busyUpload ? 'Working…' : 'Continue'}</button>
             </div>
           </div>
         </div>
@@ -948,19 +955,23 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
   onDelete,
   onAdd,
 }) => (
-  <div className="bg-white rounded-xl border border-[#E7E0F1] px-3 py-2.5 flex items-center justify-between gap-3">
+  <div className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#CBD5E1] px-3 py-2.5 flex items-center justify-between gap-3 transition-colors">
     <button
       type="button"
       onClick={uploadedCount > 0 ? onView : onAdd}
       className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
       title={uploadedCount > 0 ? 'Open document' : 'Add document'}
     >
-      <div className="w-8 h-8 rounded-lg bg-[#F0EAFB] text-[#7042C1] flex items-center justify-center shrink-0">
+      <div
+        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+          uploadedCount > 0 ? 'bg-[#ECFDF5] text-[#047857]' : 'bg-[#F0FDFA] text-[#0F766E]'
+        }`}
+      >
         <FileText className="w-4 h-4" />
       </div>
       <div className="min-w-0">
-        <p className="text-xs font-semibold text-[#211936] truncate">{title}</p>
-        <p className={`text-[11px] ${uploadedCount > 0 ? 'text-[#25845D] font-medium' : 'text-[#77718A]'}`}>
+        <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
+        <p className={`text-[11px] ${uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'}`}>
           {uploadedCount > 0 ? `${uploadedCount} file(s) uploaded` : 'Awaiting document'}
         </p>
       </div>
@@ -971,7 +982,7 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
           <button
             type="button"
             onClick={onDelete}
-            className="p-1.5 rounded-lg text-[#B3261E] hover:bg-[#FEE4E2]"
+            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
             title="Delete uploaded document"
           >
             <Trash2 className="w-4 h-4" />
@@ -981,7 +992,7 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
         <button
           type="button"
           onClick={onAdd}
-          className="w-8 h-8 rounded-full bg-[#7042C1] text-white flex items-center justify-center hover:bg-[#5E35A8]"
+          className="w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors"
           title="Add document"
         >
           <Plus className="w-4 h-4" />
