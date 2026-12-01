@@ -451,7 +451,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <div className="grid grid-cols-2 gap-2 mt-2">
           <button onClick={()=>{moveCurrentPage(-1);setShowPageMenu(false);}} disabled={currentOrderIndex<=0} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowUp size={14} className="inline mr-1"/>Move Up</button>
           <button onClick={()=>{moveCurrentPage(1);setShowPageMenu(false);}} disabled={currentOrderIndex<0||currentOrderIndex>=pageOrder.length-1} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowDown size={14} className="inline mr-1"/>Move Down</button>
-          <button onClick={()=>{rotateCurrentPage();setShowPageMenu(false);}} className="px-2 py-2 rounded-lg bg-white/5 text-xs"><RotateCw size={14} className="inline mr-1"/>Rotate</button>
+          <button type="button" onClick={()=>{rotateCurrentPage();setShowPageMenu(false);}} aria-label="Rotate current PDF page 90 degrees clockwise" title="Rotate page 90° clockwise" className="min-h-10 px-2 py-2 rounded-lg bg-white/10 hover:bg-teal-700/70 text-white text-xs font-semibold flex items-center justify-center gap-1.5 border border-white/10 active:scale-95 transition-all"><RotateCw size={17} strokeWidth={2.5} className="shrink-0 text-teal-300" aria-hidden="true"/><span>Rotate 90°</span></button>
           <button onClick={()=>{deleteCurrentPage();setShowPageMenu(false);}} className="px-2 py-2 rounded-lg bg-red-500/15 text-red-200 text-xs">Delete Page</button>
         </div>
       </div>}
