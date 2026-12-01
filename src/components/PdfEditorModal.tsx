@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus, Minus,
-  Menu, MoreVertical, Pen, RotateCw, Save, Search, Type, Undo2, Redo2, ZoomIn, FilePlus2, Scissors, Layers
+  ArrowLeft, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus,
+  Menu, MoreVertical, Pen, RotateCw, Save, Search, Type, Undo2, Redo2, FilePlus2, Scissors, Layers
 } from 'lucide-react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
