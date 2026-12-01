@@ -47,6 +47,10 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [showExtract, setShowExtract] = useState(false);
+  const [extractPages, setExtractPages] = useState<number[]>([]);
+  const touchDragPage = useRef<number | null>(null);
+  const [dragPage, setDragPage] = useState<number | null>(null);
   const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; images: ImageMark[]; rotation: Record<number, number>; deleted: number[]; order: number[] }>>([]);
   const [redoHistory, setRedoHistory] = useState<typeof history>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -232,6 +236,45 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     }
   };
 
+  const reorderPages = (fromPage: number, toPage: number) => {
+    if (fromPage === toPage) return;
+    const fromIndex = pageOrder.indexOf(fromPage);
+    const toIndex = pageOrder.indexOf(toPage);
+    if (fromIndex < 0 || toIndex < 0) return;
+    pushHistory();
+    setPageOrder((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const extractSelectedPages = async () => {
+    if (!bytes || saving) return;
+    const selected = pageOrder.filter((pageNo) => extractPages.includes(pageNo) && !deletedPages.includes(pageNo));
+    if (!selected.length) { setError('Extract કરવા માટે ઓછામાં ઓછું એક પેજ પસંદ કરો.'); return; }
+    setSaving(true); setError('');
+    try {
+      const source = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
+      const output = await PDFDocument.create();
+      const copied = await output.copyPages(source, selected.map((pageNo) => pageNo - 1));
+      copied.forEach((p, index) => {
+        const originalNo = selected[index];
+        const turn = rotation[originalNo] || 0;
+        if (turn) p.setRotation(degrees(turn));
+        output.addPage(p);
+      });
+      const saved = await output.save();
+      const outBytes = new Uint8Array(saved.length); outBytes.set(saved);
+      const baseName = fileName.replace(/\\.pdf$/i, '');
+      await onSave(new Blob([outBytes.buffer], { type: 'application/pdf' }), baseName + '_extracted.pdf', 'new');
+      setShowExtract(false); setNotice('પસંદ કરેલા પેજની નવી PDF સેવ થઈ ગઈ.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'પેજ Extract થઈ શક્યા નથી.');
+    } finally { setSaving(false); }
+  };
+
   const currentOrderIndex = pageOrder.indexOf(page);
   const moveCurrentPage = (direction: -1 | 1) => {
     const targetIndex = currentOrderIndex + direction;
@@ -281,6 +324,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button onClick={redo} disabled={!redoHistory.length} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Redo"><Redo2 size={18}/></button>
         <button onClick={editSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Edit selected"><Type size={17}/></button>
         <button onClick={deleteSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-red-500/20 text-red-200 disabled:opacity-30" title="Delete selected">✕</button>
+        <button onClick={() => { setExtractPages(pageOrder.filter((n) => !deletedPages.includes(n))); setShowExtract(true); }} className="px-2.5 py-2 rounded-lg bg-white/10 text-xs">Extract Pages</button>
         <button onClick={() => setShowSearch((v) => !v)} className="p-2 rounded-lg hover:bg-white/10" title="Search"><Search size={18}/></button>
         <button onClick={() => void savePdf('new')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Save size={15} className="inline mr-1"/>Save as New</button>
       </header>
@@ -311,7 +355,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </label>
         <span className="ml-auto text-[11px] text-white/60">Page {page} / {pageCount}</span>
       </div>
-      <div className="flex gap-1.5 overflow-x-auto px-2 py-2 bg-[#172033] shrink-0">{pageOrder.map((pageNo, index) => <button key={pageNo} onClick={() => setPage(pageNo)} className="shrink-0 min-w-10 px-2 py-1.5 rounded text-[11px] bg-white/10">{index + 1}{deletedPages.includes(pageNo) ? " ×" : ""}</button>)}</div>
+      <div className="flex gap-1.5 overflow-x-auto px-2 py-2 bg-[#172033] shrink-0">{pageOrder.map((pageNo, index) => <button key={pageNo} type="button" data-pdf-page={pageNo} draggable onClick={() => setPage(pageNo)} onDragStart={(e) => { setDragPage(pageNo); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(pageNo)); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const from = Number(e.dataTransfer.getData('text/plain')) || dragPage; if (from) reorderPages(from, pageNo); setDragPage(null); }} onDragEnd={() => setDragPage(null)} onTouchStart={() => { touchDragPage.current = pageNo; }} onTouchEnd={(e) => { const from = touchDragPage.current; touchDragPage.current = null; const touch = e.changedTouches[0]; const target = touch ? document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-pdf-page]') as HTMLElement | null : null; const to = Number(target?.dataset.pdfPage); if (from && to) reorderPages(from, to); }} className={`shrink-0 min-w-10 px-2 py-1.5 rounded text-[11px] border ${page === pageNo ? 'border-teal-400 bg-teal-700/50' : 'border-transparent bg-white/10'} ${dragPage === pageNo ? 'opacity-40' : ''} `}>{index + 1}{deletedPages.includes(pageNo) ? " ×" : ""}</button>)}</div>
       <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start">
         {loading && <p className="text-xs text-white/70">Loading PDF page…</p>}
         {error && <p className="text-xs text-red-200 bg-red-950/50 p-3 rounded-lg">{error}</p>}
@@ -334,6 +378,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button onClick={()=>void savePdf('original')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Check size={15} className="inline mr-1"/>Save Original</button>
       </footer>
       {notice && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-white text-[#0F172A] text-xs rounded-lg px-3 py-2 shadow-xl">{notice}</div>}
+      {showExtract && <div className="absolute inset-0 z-[120] bg-black/65 flex items-center justify-center p-4">
+        <section className="w-full max-w-md max-h-[80vh] overflow-auto rounded-2xl bg-white text-slate-900 p-4 shadow-2xl">
+          <div className="flex items-center justify-between mb-3"><h2 className="font-bold text-base">Extract PDF Pages</h2><button onClick={() => setShowExtract(false)} className="px-2 py-1 rounded bg-slate-100">✕</button></div>
+          <p className="text-xs text-slate-500 mb-3">અલગ PDF બનાવવા માટે પેજ પસંદ કરો. ક્રમ હાલના Page Arrangement મુજબ રહેશે.</p>
+          <div className="flex gap-2 mb-3"><button onClick={() => setExtractPages(pageOrder.filter(n => !deletedPages.includes(n)))} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Select all</button><button onClick={() => setExtractPages([])} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Clear</button></div>
+          <div className="grid grid-cols-4 gap-2">{pageOrder.filter(n => !deletedPages.includes(n)).map((n) => <button key={n} onClick={() => setExtractPages(prev => prev.includes(n) ? prev.filter(x => x !== n) : [...prev, n])} className={`rounded-lg border p-3 text-sm font-semibold ${extractPages.includes(n) ? 'border-teal-600 bg-teal-50 text-teal-800' : 'border-slate-200 bg-slate-50'}`}>Page {n}{extractPages.includes(n) ? ' ✓' : ''}</button>)}</div>
+          <div className="flex items-center justify-between mt-4"><span className="text-xs text-slate-500">{extractPages.filter(n => !deletedPages.includes(n)).length} pages selected</span><button disabled={!extractPages.some(n => !deletedPages.includes(n)) || saving} onClick={() => void extractSelectedPages()} className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-bold disabled:opacity-40">Extract & Save PDF</button></div>
+        </section>
+      </div>}
       {saving && <div className="absolute inset-0 bg-black/45 flex items-center justify-center"><div className="bg-white text-[#0F172A] rounded-xl px-5 py-4 text-sm font-semibold">Saving PDF…</div></div>}
     </div>
   );
