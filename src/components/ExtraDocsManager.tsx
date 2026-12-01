@@ -725,19 +725,6 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
                   <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
                 </div>
-                {!isSelected && file.name.toLowerCase().endsWith('.pdf') && (
-                  <FileActionMenu
-                    ariaLabel={`Actions for ${file.name}`}
-                    actions={[
-                      {
-                        id: 'edit-pdf',
-                        label: 'Edit PDF',
-                        icon: <FileEdit className="w-4 h-4" />,
-                        onClick: () => void openPdfEditor(file),
-                      },
-                    ]}
-                  />
-                )}
               </div>
             </div>
           );
