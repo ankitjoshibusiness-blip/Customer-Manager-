@@ -198,7 +198,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             });
           }
         });
-        texts.filter((t) => t.page === pageNo).forEach((mark) => {
+        for (const mark of texts.filter((t) => t.page === pageNo)) {
           const c = mark.color.replace('#', '');
           target.drawText(mark.text, {
             x: mark.x * width,
@@ -208,7 +208,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             rotate: degrees(mark.rotation || 0),
             color: rgb(parseInt(c.slice(0, 2), 16) / 255, parseInt(c.slice(2, 4), 16) / 255, parseInt(c.slice(4, 6), 16) / 255),
           });
-        });
+        }
       }
       // Apply page rotations after annotations; existing page content is preserved.
       for (let index = 0; index < remaining.length; index += 1) {
