@@ -37,6 +37,16 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const objectDragRef = useRef<{ kind: 'text' | 'image'; id: string; startX: number; startY: number; originX: number; originY: number; originSize?: number; originWidth?: number; originHeight?: number; originRotation?: number; mode: 'move' | 'resize' | 'rotate' } | null>(null);
   const [draftStroke, setDraftStroke] = useState<Point[] | null>(null);
   const [zoom, setZoom] = useState(1);
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
+  const [showTextDialog, setShowTextDialog] = useState(false);
+  const [textDraft, setTextDraft] = useState('');
+  const [textSizeDraft, setTextSizeDraft] = useState(18);
+  const [textFontDraft, setTextFontDraft] = useState<TextMark['font']>('Helvetica');
+  const textPositionRef = useRef<Point>({ x: .1, y: .1 });
+  const [showSignatureDialog, setShowSignatureDialog] = useState(false);
+  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const signatureDrawingRef = useRef(false);
+  const signaturePositionRef = useRef<Point>({ x: .1, y: .1 });
   const [rotation, setRotation] = useState<Record<number, number>>({});
   const [deletedPages, setDeletedPages] = useState<number[]>([]);
   const [color, setColor] = useState(palette[0]);
@@ -150,11 +160,51 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const addTextAt = (event: React.PointerEvent<HTMLDivElement>, signature = false) => {
-    const value = window.prompt(signature ? 'તમારી સહી લખો' : 'PDF માં ઉમેરવાનું લખાણ');
-    if (!value?.trim()) return;
     const p = localPoint(event);
+    if (signature) {
+      signaturePositionRef.current = p;
+      setShowSignatureDialog(true);
+      return;
+    }
+    textPositionRef.current = p;
+    setTextDraft('');
+    setTextSizeDraft(18);
+    setTextFontDraft(textFont);
+    setShowTextDialog(true);
+  };
+
+  const applyText = () => {
+    if (!textDraft.trim()) return;
     pushHistory();
-    setTexts((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, page, x: p.x, y: p.y, text: value.trim(), size: signature ? 24 : 16, color, font: signature ? 'TimesRoman' : textFont, rotation: 0, signature }]);
+    setTexts(prev => [...prev, { id: `${Date.now()}-${Math.random()}`, page, x: textPositionRef.current.x, y: textPositionRef.current.y, text: textDraft.trim(), size: textSizeDraft, color, font: textFontDraft, rotation: 0 }]);
+    setSelectedObject(null);
+    setShowTextDialog(false);
+    setTool('hand');
+  };
+
+  const clearSignature = () => {
+    const canvas = signatureCanvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const applySignature = () => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    if (!pixels.some((value, index) => index % 4 === 3 && value > 0)) {
+      setNotice('Please draw your signature first.');
+      return;
+    }
+    const dataUrl = canvas.toDataURL('image/png');
+    const binary = window.atob(dataUrl.split(',')[1]);
+    const imageBytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    pushHistory();
+    setImages(prev => [...prev, { id: `${Date.now()}-${Math.random()}`, page, x: signaturePositionRef.current.x, y: signaturePositionRef.current.y, width: .38, height: .15, bytes: imageBytes, type: 'png', dataUrl, rotation: 0 }]);
+    setShowSignatureDialog(false);
+    setTool('hand');
   };
 
   const undo = () => {
@@ -415,7 +465,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         {error && <p className="text-xs text-red-200 bg-red-950/50 p-3 rounded-lg">{error}</p>}
         <div className="relative shadow-2xl" style={{display: loading?'none':'block'}}>
           <canvas ref={canvasRef} className="block bg-white"/>
-          <div className="absolute inset-0 touch-none" onPointerDown={(e)=>{ if(tool==='text') addTextAt(e); else if(tool==='signature') addTextAt(e,true); else pointerDown(e); }} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+          <div className="absolute inset-0 touch-none" onTouchStart={(e) => { if (e.touches.length === 2) { const dx = e.touches[0].clientX - e.touches[1].clientX; const dy = e.touches[0].clientY - e.touches[1].clientY; pinchRef.current = { distance: Math.hypot(dx, dy), zoom }; } }} onTouchMove={(e) => { if (e.touches.length === 2 && pinchRef.current) { e.preventDefault(); const dx = e.touches[0].clientX - e.touches[1].clientX; const dy = e.touches[0].clientY - e.touches[1].clientY; const distance = Math.hypot(dx, dy); setZoom(Math.max(.6, Math.min(3.2, pinchRef.current.zoom * distance / Math.max(1, pinchRef.current.distance)))); } }} onTouchEnd={(e) => { if (e.touches.length < 2) pinchRef.current = null; }} onPointerDown={(e)=>{ if(tool==='text') addTextAt(e); else if(tool==='signature') addTextAt(e,true); else pointerDown(e); }} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
             <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 1 1" preserveAspectRatio="none">
               {activeStrokes.map((s,i)=>s.kind==='highlight'?<polyline key={i} points={s.points.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeOpacity=".28" strokeWidth={Math.max(.018,s.width/100)} strokeLinecap="round"/>:<polyline key={i} points={s.points.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeWidth={Math.max(.002,s.width/1000)} strokeLinecap="round" strokeLinejoin="round"/>)}
               {draftStroke && <polyline points={draftStroke.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth=".004" strokeLinecap="round"/>}
@@ -440,6 +490,31 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           <div className="flex gap-2 mb-3"><button onClick={() => setExtractPages(pageOrder.filter(n => !deletedPages.includes(n)))} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Select all</button><button onClick={() => setExtractPages([])} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Clear</button></div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm text-slate-700">હાલનું પેજ: <b>{page}</b><br/>પસંદ કરેલા પેજ: <b>{extractPages.filter(n => !deletedPages.includes(n)).length}</b><br/><span className="text-xs text-slate-500">ઉપરના Page Number બોક્સમાંથી જ પેજ પસંદ કરો.</span></div>
           <div className="flex items-center justify-end mt-4"><button disabled={!extractPages.some(n => !deletedPages.includes(n)) || saving} onClick={() => void extractSelectedPages()} className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-bold disabled:opacity-40">Extract & Save PDF</button></div>
+        </section>
+      </div>}
+      {showTextDialog && <div className="absolute inset-0 z-[125] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <section className="w-full max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl overflow-hidden">
+          <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between"><div><p className="text-base font-bold">Add text</p><p className="text-xs text-slate-500 mt-0.5">Place formatted text on this PDF page</p></div><button type="button" onClick={() => setShowTextDialog(false)} className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-500">✕</button></div>
+          <div className="p-5 space-y-4">
+            <label className="block text-xs font-semibold text-slate-600">TEXT CONTENT<textarea autoFocus value={textDraft} onChange={e => setTextDraft(e.target.value)} rows={4} placeholder="Type your text here…" className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 resize-y"/></label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-semibold text-slate-600">FONT STYLE<select value={textFontDraft} onChange={e => setTextFontDraft(e.target.value as TextMark['font'])} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900"><option value="Helvetica">Sans</option><option value="HelveticaBold">Sans Bold</option><option value="TimesRoman">Serif</option><option value="TimesRomanBold">Serif Bold</option><option value="Courier">Monospace</option><option value="CourierBold">Mono Bold</option></select></label>
+              <label className="text-xs font-semibold text-slate-600">FONT SIZE<div className="mt-1.5 flex items-center gap-2"><input type="range" min="8" max="48" value={textSizeDraft} onChange={e => setTextSizeDraft(Number(e.target.value))} className="w-full accent-teal-700"/><span className="w-8 text-right text-sm font-bold text-slate-800">{textSizeDraft}</span></div></label>
+            </div>
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold text-slate-600">TEXT COLOR</span><div className="flex gap-2">{palette.map(c => <button key={c} type="button" onClick={() => setColor(c)} className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-teal-600 ring-2 ring-teal-100' : 'border-slate-200'}`} style={{background:c}} aria-label={`Text color ${c}`}/>)}</div></div>
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Preview</p><p style={{fontSize:`${Math.min(30,textSizeDraft)}px`,fontFamily:textFontDraft.includes('Times')?'serif':textFontDraft.includes('Courier')?'monospace':'sans-serif',color}} className="whitespace-pre-wrap break-words">{textDraft || 'Your text preview'}</p></div>
+          </div>
+          <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2"><button type="button" onClick={() => setShowTextDialog(false)} className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600">Cancel</button><button type="button" disabled={!textDraft.trim()} onClick={applyText} className="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-bold disabled:opacity-40">Add to PDF</button></div>
+        </section>
+      </div>}
+      {showSignatureDialog && <div className="absolute inset-0 z-[125] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <section className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl overflow-hidden">
+          <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between"><div><p className="text-base font-bold">Draw signature</p><p className="text-xs text-slate-500 mt-0.5">Use your finger to sign in the box below</p></div><button type="button" onClick={() => setShowSignatureDialog(false)} className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-500">✕</button></div>
+          <div className="p-5">
+            <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white overflow-hidden"><canvas ref={signatureCanvasRef} width={900} height={300} className="block w-full h-36 touch-none cursor-crosshair" onPointerDown={e => { e.preventDefault(); const c=signatureCanvasRef.current; const r=c?.getBoundingClientRect(); const ctx=c?.getContext('2d'); if(!c||!r||!ctx)return; signatureDrawingRef.current=true; c.setPointerCapture(e.pointerId); ctx.strokeStyle=color; ctx.lineWidth=5; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.beginPath(); ctx.moveTo((e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height); }} onPointerMove={e => { if(!signatureDrawingRef.current)return; const c=signatureCanvasRef.current; const r=c?.getBoundingClientRect(); const ctx=c?.getContext('2d'); if(!c||!r||!ctx)return; ctx.lineTo((e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height); ctx.stroke(); }} onPointerUp={() => { signatureDrawingRef.current=false; }} onPointerCancel={() => { signatureDrawingRef.current=false; }}/></div>
+            <p className="text-[11px] text-slate-500 mt-2">Tip: Sign slowly for a clean result. You can clear and draw again.</p>
+          </div>
+          <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between"><button type="button" onClick={clearSignature} className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700">Clear</button><div className="flex gap-2"><button type="button" onClick={() => setShowSignatureDialog(false)} className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600">Cancel</button><button type="button" onClick={applySignature} className="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-bold">Apply signature</button></div></div>
         </section>
       </div>}
       {saving && <div className="absolute inset-0 bg-black/45 flex items-center justify-center"><div className="bg-white text-[#0F172A] rounded-xl px-5 py-4 text-sm font-semibold">Saving PDF…</div></div>}
