@@ -65,6 +65,7 @@ export const EmiCalculator: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
+      <style>{'@keyframes tenureFade { from { opacity: .45; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }'}</style>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -286,7 +287,7 @@ export const EmiCalculator: React.FC = () => {
                     <button type="button" onClick={() => { const currentMonths = Math.max(1, parseInt(tenureText, 10) || 1) * (tenureUnit === 'years' ? 12 : 1); setTenureUnit('months'); setTenureText(String(currentMonths)); }} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 ${tenureUnit === 'months' ? 'bg-white text-[#0F766E] shadow-sm' : 'text-[#667085]'}`}>{t('Month', 'મહિના')}</button>
                   </div>
                 </div>
-                <div key={tenureUnit} className="relative animate-[fadeIn_.18s_ease-out]">
+                <div key={tenureUnit} className="relative" style={{ animation: 'tenureFade .18s ease-out' }}>
                   <input type="text" inputMode="numeric" value={tenureText} onChange={(e) => setTenureText(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder={tenureUnit === 'years' ? 'e.g. 5' : 'e.g. 60'} className="w-full pr-20 pl-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#D0D5DD] font-bold font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"/>
                   <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-[#0F766E]">{tenureUnit === 'years' ? t('Years', 'વર્ષ') : t('Months', 'મહિના')}</span>
                 </div>
