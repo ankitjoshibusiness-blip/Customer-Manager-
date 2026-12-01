@@ -151,14 +151,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const undo = () => {
     const previous = history[history.length - 1];
     if (!previous) return;
-    setRedoHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
+    setRedoHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages, order: pageOrder }]);
     setStrokes(previous.strokes); setTexts(previous.texts); setImages(previous.images || []); setRotation(previous.rotation); setDeletedPages(previous.deleted); setPageOrder(previous.order || pageOrder);
     setHistory((prev) => prev.slice(0, -1));
   };
   const redo = () => {
     const next = redoHistory[redoHistory.length - 1];
     if (!next) return;
-    setHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
+    setHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages, order: pageOrder }]);
     setStrokes(next.strokes); setTexts(next.texts); setImages(next.images || []); setRotation(next.rotation); setDeletedPages(next.deleted); setPageOrder(next.order || pageOrder);
     setRedoHistory((prev) => prev.slice(0, -1));
   };
