@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus, Minus,
+  ArrowLeft, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus, Minus,
   Pen, RotateCw, Save, Search, Type, Undo2, Redo2, ZoomIn
 } from 'lucide-react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
@@ -27,6 +27,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(1);
+  const [pageOrder, setPageOrder] = useState<number[]>([]);
   const [tool, setTool] = useState<Tool>('hand');
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [texts, setTexts] = useState<TextMark[]>([]);
@@ -59,6 +60,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       if (!active) return;
       setBytes(data);
       setPageCount(pdf.numPages);
+      setPageOrder(Array.from({ length: pdf.numPages }, (_, index) => index + 1));
       setLoading(false);
     }).catch((e: unknown) => {
       if (active) { setError(e instanceof Error ? e.message : 'PDF ખોલી શકાયું નથી.'); setLoading(false); }
@@ -231,12 +233,19 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     }
   };
 
-  const deleteCurrentPage = () => {
-    if (pageCount - deletedPages.length <= 1) { setError('PDFમાં ઓછામાં ઓછું એક પેજ રાખવું જરૂરી છે.'); return; }
+  const currentOrderIndex = pageOrder.indexOf(page);
+  const moveCurrentPage = (direction: -1 | 1) => {
+    const targetIndex = currentOrderIndex + direction;
+    if (currentOrderIndex < 0 || targetIndex < 0 || targetIndex >= pageOrder.length) return;
     pushHistory();
-    setDeletedPages((prev) => [...prev, page]);
-    const next = page >= pageCount ? Math.max(1, page - 1) : page;
-    setPage(next);
+    setPageOrder((prev) => { const next = [...prev]; [next[currentOrderIndex], next[targetIndex]] = [next[targetIndex], next[currentOrderIndex]]; return next; });
+  };
+
+  const deleteCurrentPage = () => {
+    if (pageOrder.filter((pageNo) => !deletedPages.includes(pageNo)).length <= 1) { setError('PDFમાં ઓછામાં ઓછું એક પેજ રાખવું જરૂરી છે.'); return; }
+    pushHistory(); setDeletedPages((prev) => [...prev, page]);
+    const nextPage = pageOrder.slice(currentOrderIndex + 1).find((pageNo) => !deletedPages.includes(pageNo)) ?? [...pageOrder.slice(0, currentOrderIndex)].reverse().find((pageNo) => !deletedPages.includes(pageNo));
+    if (nextPage) setPage(nextPage);
   };
 
   const rotateCurrentPage = () => {
@@ -284,6 +293,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button onClick={() => fileInputRef.current?.click()} className="shrink-0 px-3 py-2 rounded-lg text-xs bg-white/5 flex items-center gap-1.5"><ImagePlus size={15}/>Image</button>
         <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e)=>void onImageSelected(e.target.files?.[0])}/>
         <span className="w-px h-6 bg-white/15 mx-1"/>
+        <button onClick={() => moveCurrentPage(-1)} disabled={currentOrderIndex <= 0} className="p-2 rounded-lg bg-white/5 disabled:opacity-30" title="Move page earlier"><ArrowUp size={17}/></button>
+        <button onClick={() => moveCurrentPage(1)} disabled={currentOrderIndex < 0 || currentOrderIndex >= pageOrder.length - 1} className="p-2 rounded-lg bg-white/5 disabled:opacity-30" title="Move page later"><ArrowDown size={17}/></button>
         <button onClick={rotateCurrentPage} className="p-2 rounded-lg bg-white/5" title="Rotate page"><RotateCw size={17}/></button>
         <button onClick={deleteCurrentPage} className="px-2.5 py-2 rounded-lg bg-red-500/15 text-red-200 text-xs">Delete page</button>
         <button onClick={()=>setZoom((v)=>Math.max(0.6,v-0.15))} className="p-2 rounded-lg bg-white/5"><Minus size={17}/></button>
@@ -301,6 +312,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </label>
         <span className="ml-auto text-[11px] text-white/60">Page {page} / {pageCount}</span>
       </div>
+      <div className="flex gap-1.5 overflow-x-auto px-2 py-2 bg-[#172033] shrink-0">{pageOrder.map((pageNo, index) => <button key={pageNo} onClick={() => setPage(pageNo)} className="shrink-0 min-w-10 px-2 py-1.5 rounded text-[11px] bg-white/10">{index + 1}{deletedPages.includes(pageNo) ? " ×" : ""}</button>)}</div>
       <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start">
         {loading && <p className="text-xs text-white/70">Loading PDF page…</p>}
         {error && <p className="text-xs text-red-200 bg-red-950/50 p-3 rounded-lg">{error}</p>}
@@ -317,9 +329,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </div>
       </main>
       <footer className="shrink-0 flex items-center justify-between gap-2 px-3 py-3 bg-[#0F172A] border-t border-white/10">
-        <button disabled={page<=1} onClick={()=>setPage((p)=>Math.max(1,p-1))} className="px-3 py-2 rounded-lg bg-white/10 text-xs disabled:opacity-30"><ChevronLeft size={16} className="inline"/> Previous</button>
+        <button disabled={pageOrder.indexOf(page)<=0} onClick={()=>setPage(pageOrder[Math.max(0,pageOrder.indexOf(page)-1)])} className="px-3 py-2 rounded-lg bg-white/10 text-xs disabled:opacity-30"><ChevronLeft size={16} className="inline"/> Previous</button>
         <span className="text-xs text-white/65">{deletedPages.includes(page)?'Marked for deletion':''}</span>
-        <button disabled={page>=pageCount} onClick={()=>setPage((p)=>Math.min(pageCount,p+1))} className="px-3 py-2 rounded-lg bg-white/10 text-xs disabled:opacity-30">Next <ChevronRight size={16} className="inline"/></button>
+        <button disabled={pageOrder.indexOf(page)>=pageOrder.length-1} onClick={()=>setPage(pageOrder[Math.min(pageOrder.length-1,pageOrder.indexOf(page)+1)])} className="px-3 py-2 rounded-lg bg-white/10 text-xs disabled:opacity-30">Next <ChevronRight size={16} className="inline"/></button>
         <button onClick={()=>void savePdf('original')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Check size={15} className="inline mr-1"/>Save Original</button>
       </footer>
       {notice && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-white text-[#0F172A] text-xs rounded-lg px-3 py-2 shadow-xl">{notice}</div>}
