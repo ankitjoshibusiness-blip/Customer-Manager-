@@ -48,6 +48,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [showExtract, setShowExtract] = useState(false);
+  const [showExtractDialog, setShowExtractDialog] = useState(false);
   const [extractPages, setExtractPages] = useState<number[]>([]);
   const [showEditMenu, setShowEditMenu] = useState(false);
   const [showPageMenu, setShowPageMenu] = useState(false);
@@ -273,7 +274,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       const outBytes = new Uint8Array(saved.length); outBytes.set(saved);
       const baseName = fileName.replace(/\\.pdf$/i, '');
       await onSave(new Blob([outBytes.buffer], { type: 'application/pdf' }), baseName + '_extracted.pdf', 'new');
-      setShowExtract(false); setNotice('પસંદ કરેલા પેજની નવી PDF સેવ થઈ ગઈ.');
+      setShowExtract(false); setShowExtractDialog(false); setNotice('પસંદ કરેલા પેજની નવી PDF સેવ થઈ ગઈ.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'પેજ Extract થઈ શક્યા નથી.');
     } finally { setSaving(false); }
@@ -394,7 +395,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <div className="flex items-center justify-between mb-2"><p className="text-xs font-bold text-white/80">PAGE ACTIONS</p><button onClick={()=>setShowPageMenu(false)} className="text-xs text-white/60 px-2 py-1">Close ✕</button></div>
         <button onClick={()=>{setArrangeMode(v=>!v);setShowPageMenu(false);setNotice(arrangeMode?'Page arrangement mode off.':'Page arrangement mode on: drag page number boxes to reorder.');}} className={`w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 flex items-center gap-2 ${arrangeMode?'bg-teal-700':'bg-white/5'}`}><Layers size={16}/> {arrangeMode?'Finish Arrange Pages':'Arrange Pages (Drag & Drop)'}</button>
         <button onClick={()=>{mergeInputRef.current?.click();setShowPageMenu(false);}} className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-white/5 flex items-center gap-2"><FilePlus2 size={16}/>Merge PDF with another file</button>
-        <button onClick={()=>{setExtractPages(pageOrder.filter(n=>!deletedPages.includes(n)));setShowExtract(true);setShowPageMenu(false);}} className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-white/5 flex items-center gap-2"><Scissors size={16}/>Extract Pages</button>
+        <button onClick={()=>{setExtractPages(pageOrder.filter(n=>!deletedPages.includes(n)));setShowExtract(true);setShowExtractDialog(true);setShowPageMenu(false);}} className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-white/5 flex items-center gap-2"><Scissors size={16}/>Extract Pages</button>
         <div className="grid grid-cols-2 gap-2 mt-2">
           <button onClick={()=>{moveCurrentPage(-1);setShowPageMenu(false);}} disabled={currentOrderIndex<=0} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowUp size={14} className="inline mr-1"/>Move Up</button>
           <button onClick={()=>{moveCurrentPage(1);setShowPageMenu(false);}} disabled={currentOrderIndex<0||currentOrderIndex>=pageOrder.length-1} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowDown size={14} className="inline mr-1"/>Move Down</button>
@@ -431,9 +432,10 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button onClick={()=>void savePdf('original')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Check size={15} className="inline mr-1"/>Save Original</button>
       </footer>
       {notice && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-white text-[#0F172A] text-xs rounded-lg px-3 py-2 shadow-xl">{notice}</div>}
-      {showExtract && <div className="absolute inset-0 z-[120] bg-black/65 flex items-center justify-center p-4">
+      {showExtract && !showExtractDialog && <div className="absolute bottom-20 left-2 right-2 z-[110] rounded-xl bg-[#172033] border border-teal-400/50 p-2 shadow-2xl flex flex-wrap items-center gap-2"><span className="text-xs text-white flex-1">{extractPages.filter(n => !deletedPages.includes(n)).length} પેજ પસંદ</span><button onClick={() => setExtractPages(pageOrder.filter(n => !deletedPages.includes(n)))} className="px-2 py-2 rounded-lg bg-white/10 text-white text-xs">Select all</button><button onClick={() => setExtractPages([])} className="px-2 py-2 rounded-lg bg-white/10 text-white text-xs">Clear</button><button onClick={() => { setShowExtract(false); setExtractPages([]); }} className="px-2 py-2 rounded-lg bg-white/10 text-white text-xs">Exit</button><button disabled={!extractPages.some(n => !deletedPages.includes(n)) || saving} onClick={() => void extractSelectedPages()} className="px-3 py-2 rounded-lg bg-teal-600 text-white text-xs font-bold disabled:opacity-40">Extract & Save PDF</button></div>}
+      {showExtractDialog && <div className="absolute inset-0 z-[120] bg-black/65 flex items-center justify-center p-4">
         <section className="w-full max-w-md max-h-[80vh] overflow-auto rounded-2xl bg-white text-slate-900 p-4 shadow-2xl">
-          <div className="flex items-center justify-between mb-3"><h2 className="font-bold text-base">Extract PDF Pages</h2><button onClick={() => setShowExtract(false)} className="px-2 py-1 rounded bg-slate-100">✕</button></div>
+          <div className="flex items-center justify-between mb-3"><h2 className="font-bold text-base">Extract PDF Pages</h2><button onClick={() => setShowExtractDialog(false)} className="px-2 py-1 rounded bg-slate-100">✕</button></div>
           <p className="text-xs text-slate-600 mb-3">પેજ નંબર પર Tap કરવાથી Preview થશે. તેની બાજુના + બટન પર એક વાર Tap કરવાથી પેજ Select થશે; લીલા ✓ બટન પર Tap કરવાથી Deselect થશે.</p>
           <div className="flex gap-2 mb-3"><button onClick={() => setExtractPages(pageOrder.filter(n => !deletedPages.includes(n)))} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Select all</button><button onClick={() => setExtractPages([])} className="text-xs px-3 py-2 rounded-lg bg-slate-100">Clear</button></div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm text-slate-700">હાલનું પેજ: <b>{page}</b><br/>પસંદ કરેલા પેજ: <b>{extractPages.filter(n => !deletedPages.includes(n)).length}</b><br/><span className="text-xs text-slate-500">ઉપરના Page Number બોક્સમાંથી જ પેજ પસંદ કરો.</span></div>
