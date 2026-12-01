@@ -14,7 +14,6 @@ import {
   ChevronUp,
   CloudUpload,
   FileText,
-  FileEdit,
   Landmark,
   Pencil,
   Plus,
@@ -463,19 +462,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       ...customer,
       applicationDetails: JSON.stringify(nextDetails),
     });
-  };
-
-  const openPdfEditor = async (file: UploadedDocFile, bucketType: BucketType, docKey: string, fileIndex: number) => {
-    try {
-      const record = await getMediaRecord(file.uri);
-      if (!record || (record.mimeType !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
-        flashNotice('PDF ફાઇલ ખોલી શકાતી નથી.');
-        return;
-      }
-      setEditingPdf({ file, bucketType, docKey, fileIndex, blob: record.blob });
-    } catch (error) {
-      flashNotice(error instanceof Error ? error.message : 'PDF Editor ખોલી શકાયો નથી.');
-    }
   };
 
   const saveEditedPdf = async (blob: Blob, name: string, mode: 'original' | 'new') => {
