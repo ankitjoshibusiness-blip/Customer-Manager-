@@ -15,7 +15,8 @@ interface EmiHistoryItem {
 export const EmiCalculator: React.FC = () => {
   const [loanText, setLoanText] = useState('1200000');
   const [rateText, setRateText] = useState('8.5');
-  const [yearsText, setYearsText] = useState('5');
+  const [tenureText, setTenureText] = useState('5');
+  const [tenureUnit, setTenureUnit] = useState<'years' | 'months'>('years');
   const [selectedTab, setSelectedTab] = useState<0 | 1 | 2>(0);
   const [gujarati, setGujarati] = useState(false);
   const [savedHistory, setSavedHistory] = useState<EmiHistoryItem[]>([]);
@@ -24,8 +25,9 @@ export const EmiCalculator: React.FC = () => {
 
   const principal = Math.max(0, parseFloat(loanText) || 0);
   const rate = Math.max(0, parseFloat(rateText) || 0);
-  const years = Math.min(40, Math.max(1, parseInt(yearsText, 10) || 1));
-  const months = years * 12;
+  const tenureValue = Math.max(1, parseInt(tenureText, 10) || 1);
+  const months = Math.min(480, Math.max(1, tenureValue * (tenureUnit === 'years' ? 12 : 1)));
+  const years = months / 12;
   const monthlyRate = rate / 1200;
 
   const emi = useMemo(() => {
@@ -277,22 +279,18 @@ export const EmiCalculator: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#475467] mb-1.5">
-                  {t('Loan tenure', 'લોનનો સમયગાળો')}
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={yearsText}
-                    onChange={(e) => setYearsText(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                    placeholder={t('e.g. 5', 'દા.ત. 5')}
-                    className="w-full pr-16 pl-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#D0D5DD] font-bold font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
-                  />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-[#0F766E]">
-                    {t('Years', 'વર્ષ')}
-                  </span>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs font-semibold text-[#475467]">{t('Loan tenure', 'લોનનો સમયગાળો')}</label>
+                  <div className="inline-flex rounded-xl bg-[#EEF2F6] p-1" role="group" aria-label="Tenure unit">
+                    <button type="button" onClick={() => { const currentMonths = Math.max(1, parseInt(tenureText, 10) || 1) * (tenureUnit === 'years' ? 12 : 1); setTenureUnit('years'); setTenureText(String(Math.max(1, Math.round(currentMonths / 12)))); }} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 ${tenureUnit === 'years' ? 'bg-white text-[#0F766E] shadow-sm' : 'text-[#667085]'}`}>{t('Year', 'વર્ષ')}</button>
+                    <button type="button" onClick={() => { const currentMonths = Math.max(1, parseInt(tenureText, 10) || 1) * (tenureUnit === 'years' ? 12 : 1); setTenureUnit('months'); setTenureText(String(currentMonths)); }} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 ${tenureUnit === 'months' ? 'bg-white text-[#0F766E] shadow-sm' : 'text-[#667085]'}`}>{t('Month', 'મહિના')}</button>
+                  </div>
                 </div>
+                <div key={tenureUnit} className="relative animate-[fadeIn_.18s_ease-out]">
+                  <input type="text" inputMode="numeric" value={tenureText} onChange={(e) => setTenureText(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder={tenureUnit === 'years' ? 'e.g. 5' : 'e.g. 60'} className="w-full pr-20 pl-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#D0D5DD] font-bold font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"/>
+                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-[#0F766E]">{tenureUnit === 'years' ? t('Years', 'વર્ષ') : t('Months', 'મહિના')}</span>
+                </div>
+                <p className="text-[11px] text-[#667085] mt-1.5">{Math.floor(months / 12)} {t('years', 'વર્ષ')} {months % 12} {t('months', 'મહિના')}</p>
               </div>
 
               <p className="text-[11px] text-[#667085] text-center pt-1">
@@ -334,8 +332,8 @@ export const EmiCalculator: React.FC = () => {
             <p className="text-3xl font-extrabold font-mono-nums text-[#0F172A]">{formatMoney(emi)}</p>
             <p className="text-sm text-[#475467]">
               {gujarati
-                ? `${formatMoney(principal)} લોન • ${years} વર્ષ • ${rate}% વાર્ષિક`
-                : `${formatMoney(principal)} loan • ${years} years • ${rate}% p.a.`}
+                ? `${formatMoney(principal)} લોન • ${Math.floor(months / 12)} વર્ષ ${months % 12} મહિના • ${rate}% વાર્ષિક`
+                : `${formatMoney(principal)} loan • ${Math.floor(months / 12)} years ${months % 12} months • ${rate}% p.a.`}
             </p>
             <button
               type="button"
@@ -365,7 +363,8 @@ export const EmiCalculator: React.FC = () => {
                       onClick={() => {
                         setLoanText(String(item.principal));
                         setRateText(String(item.rate));
-                        setYearsText(String(item.years));
+                        setTenureUnit('years');
+                        setTenureText(String(Math.max(1, Math.round(item.years))));
                         setSelectedTab(0);
                       }}
                       className="text-xs font-semibold text-[#0F766E] hover:underline"
