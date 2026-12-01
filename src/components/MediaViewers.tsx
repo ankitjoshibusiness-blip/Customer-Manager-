@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -674,6 +675,7 @@ interface DocumentViewerModalProps {
   mimeType: string;
   name: string;
   onClose: () => void;
+  onEditPdf?: () => void;
 }
 
 export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
@@ -681,6 +683,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   mimeType,
   name,
   onClose,
+  onEditPdf,
 }) => {
   const isImage = mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
   const isPdf = mimeType.toLowerCase().includes('pdf') || /\.pdf$/i.test(name);
@@ -1165,6 +1168,19 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 : 'Document preview · Pinch to zoom'}
             </p>
           </div>
+          {isPdf && onEditPdf && (
+            <button
+              type="button"
+              onClick={onEditPdf}
+              disabled={!pdfDocument || loading || rendering}
+              title="Edit PDF"
+              aria-label="Edit PDF"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-semibold disabled:opacity-40"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>Edit PDF</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void shareFile()}
