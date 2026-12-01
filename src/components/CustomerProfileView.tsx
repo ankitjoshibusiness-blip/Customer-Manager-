@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
+import { jsPDF } from 'jspdf';
 import {
   ArrowLeft,
   Camera,
@@ -70,6 +71,42 @@ import {
   PhotoViewerModal,
   VideoViewerModal,
 } from './MediaViewers';
+
+
+async function convertImageBlobToJpeg(blob: Blob): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('One of the selected photos could not be opened.'));
+      image.src = objectUrl;
+    });
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height) throw new Error('Selected photo has invalid dimensions.');
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Photo conversion is not supported on this device.');
+    context.fillStyle = '#FFFFFF';
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => value ? resolve(value) : reject(new Error('Could not convert photo to JPG.')), 'image/jpeg', 0.92);
+    });
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not prepare photo.'));
+      reader.onerror = () => reject(new Error('Could not read converted photo.'));
+      reader.readAsDataURL(jpegBlob);
+    });
+    return { blob: jpegBlob, dataUrl, width, height };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 interface CustomerProfileViewProps {
   customer: Customer;
@@ -380,6 +417,64 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       }
     } catch (error) {
       flashMediaToast(error instanceof Error ? error.message : 'Could not share selected files.');
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+
+  const handleSharePhotosAsJpg = async () => {
+    if (selectedPhotos.length === 0 || mediaActionBusy) return;
+    setMediaActionBusy(true);
+    try {
+      const items = [];
+      for (const uri of selectedPhotos) {
+        const record = await getMediaRecord(uri);
+        if (!record) continue;
+        const converted = await convertImageBlobToJpeg(record.blob);
+        const baseName = (record.name || 'Photo').replace(/\\.[^.]+$/, '');
+        items.push({ blob: converted.blob, fileName: `${baseName}.jpg`, mimeType: 'image/jpeg' });
+      }
+      if (items.length === 0) throw new Error('Selected photos could not be loaded.');
+      const outcome = await shareMultipleMediaBlobs(items, `${customer.name} Photos (JPG)`);
+      if (outcome === 'downloaded') flashMediaToast('JPG files saved to device — ready to share.');
+    } catch (error) {
+      flashMediaToast(error instanceof Error ? error.message : 'Could not share photos as JPG.');
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+  const handleSharePhotosAsPdf = async () => {
+    if (selectedPhotos.length === 0 || mediaActionBusy) return;
+    setMediaActionBusy(true);
+    try {
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4', compress: true });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 28;
+      let added = 0;
+      for (const uri of selectedPhotos) {
+        const record = await getMediaRecord(uri);
+        if (!record) continue;
+        const photo = await convertImageBlobToJpeg(record.blob);
+        if (added > 0) pdf.addPage();
+        const scale = Math.min((pageWidth - margin * 2) / photo.width, (pageHeight - margin * 2) / photo.height);
+        const width = photo.width * scale;
+        const height = photo.height * scale;
+        pdf.addImage(photo.dataUrl, 'JPEG', (pageWidth - width) / 2, (pageHeight - height) / 2, width, height, undefined, 'FAST');
+        added += 1;
+      }
+      if (added === 0) throw new Error('Selected photos could not be loaded.');
+      const safeCustomerName = (customer.name || 'Customer').replace(/[^A-Za-z0-9_-]/g, '_');
+      const fileName = `${safeCustomerName}_Photos_${new Date().toISOString().slice(0, 10)}.pdf`;
+      const outcome = await shareMultipleMediaBlobs(
+        [{ blob: pdf.output('blob'), fileName, mimeType: 'application/pdf' }],
+        `${customer.name} Photos (PDF)`
+      );
+      if (outcome === 'downloaded') flashMediaToast('PDF saved to device — ready to share.');
+    } catch (error) {
+      flashMediaToast(error instanceof Error ? error.message : 'Could not create PDF from selected photos.');
     } finally {
       setMediaActionBusy(false);
     }
@@ -1036,6 +1131,27 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       <Share2 className="w-3.5 h-3.5" />
                       Share
                     </button>
+                  )}
+
+                  {mediaSubTab === 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={mediaActionBusy}
+                        onClick={() => void handleSharePhotosAsPdf()}
+                        className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold disabled:opacity-50"
+                      >
+                        {mediaActionBusy ? 'Preparing…' : 'As PDF'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={mediaActionBusy}
+                        onClick={() => void handleSharePhotosAsJpg()}
+                        className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold disabled:opacity-50"
+                      >
+                        As JPG
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
