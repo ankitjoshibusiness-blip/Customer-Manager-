@@ -6,7 +6,6 @@ import {
   Copy,
   Download,
   FileText,
-  FileEdit,
   Folder,
   FolderPlus,
   Move,
