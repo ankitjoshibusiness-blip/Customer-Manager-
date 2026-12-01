@@ -54,7 +54,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [arrangeMode, setArrangeMode] = useState(false);
   const touchDragPage = useRef<number | null>(null);
   const [dragPage, setDragPage] = useState<number | null>(null);
-  const lastPageTap = useRef<{ pageNo: number; time: number } | null>(null);
   const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; images: ImageMark[]; rotation: Record<number, number>; deleted: number[]; order: number[] }>>([]);
   const [redoHistory, setRedoHistory] = useState<typeof history>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
