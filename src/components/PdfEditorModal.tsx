@@ -12,7 +12,8 @@ GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 type Tool = 'hand' | 'pen' | 'highlight' | 'text' | 'signature';
 type Point = { x: number; y: number };
 type Stroke = { page: number; points: Point[]; color: string; width: number; kind: 'pen' | 'highlight' };
-type TextMark = { page: number; x: number; y: number; text: string; size: number; color: string; signature?: boolean };
+type TextMark = { id: string; page: number; x: number; y: number; text: string; size: number; color: string; signature?: boolean };
+type ImageMark = { id: string; page: number; x: number; y: number; width: number; height: number; bytes: Uint8Array; type: 'png' | 'jpg'; dataUrl: string };
 type Props = {
   blob: Blob;
   fileName: string;
@@ -29,6 +30,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [tool, setTool] = useState<Tool>('hand');
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [texts, setTexts] = useState<TextMark[]>([]);
+  const [images, setImages] = useState<ImageMark[]>([]);
+  const [selectedObject, setSelectedObject] = useState<{ kind: 'text' | 'image'; id: string } | null>(null);
+  const objectDragRef = useRef<{ kind: 'text' | 'image'; id: string; startX: number; startY: number; originX: number; originY: number; originSize?: number; originWidth?: number; originHeight?: number; resize: boolean } | null>(null);
   const [draftStroke, setDraftStroke] = useState<Point[] | null>(null);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState<Record<number, number>>({});
@@ -41,7 +45,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
-  const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; rotation: Record<number, number>; deleted: number[] }>>([]);
+  const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; images: ImageMark[]; rotation: Record<number, number>; deleted: number[] }>>([]);
   const [redoHistory, setRedoHistory] = useState<typeof history>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef<number | null>(null);
@@ -90,7 +94,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   useEffect(() => { void renderPage(); }, [renderPage]);
 
   const pushHistory = () => {
-    setHistory((prev) => [...prev.slice(-39), { strokes, texts, rotation, deleted: deletedPages }]);
+    setHistory((prev) => [...prev.slice(-39), { strokes, texts, images, rotation, deleted: deletedPages }]);
     setRedoHistory([]);
   };
 
@@ -108,10 +112,19 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setDraftStroke([localPoint(event)]);
   };
   const pointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = objectDragRef.current;
+    if (drag) {
+      const rect = canvasRef.current?.getBoundingClientRect(); if (!rect) return;
+      const dx = (event.clientX - drag.startX) / rect.width; const dy = (event.clientY - drag.startY) / rect.height;
+      if (drag.kind === 'text') setTexts(prev => prev.map(t => t.id !== drag.id ? t : drag.resize ? { ...t, size: Math.max(7, Math.min(96, (drag.originSize || t.size) + dx * 90)) } : { ...t, x: Math.max(0, Math.min(.98, drag.originX + dx)), y: Math.max(0, Math.min(.98, drag.originY + dy)) }));
+      else setImages(prev => prev.map(im => im.id !== drag.id ? im : drag.resize ? { ...im, width: Math.max(.06, Math.min(.9, (drag.originWidth || im.width) + dx)), height: Math.max(.06, Math.min(.9, (drag.originHeight || im.height) + dy)) } : { ...im, x: Math.max(0, Math.min(.95, drag.originX + dx)), y: Math.max(0, Math.min(.95, drag.originY + dy)) }));
+      return;
+    }
     if (pointerRef.current !== event.pointerId || !draftStroke) return;
     setDraftStroke((prev) => prev ? [...prev, localPoint(event)] : [localPoint(event)]);
   };
   const pointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (objectDragRef.current) { objectDragRef.current = null; return; }
     if (pointerRef.current !== event.pointerId) return;
     pointerRef.current = null;
     if (draftStroke && draftStroke.length > 0) {
@@ -126,21 +139,21 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     if (!value?.trim()) return;
     const p = localPoint(event);
     pushHistory();
-    setTexts((prev) => [...prev, { page, x: p.x, y: p.y, text: value.trim(), size: signature ? 24 : 16, color, signature }]);
+    setTexts((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, page, x: p.x, y: p.y, text: value.trim(), size: signature ? 24 : 16, color, signature }]);
   };
 
   const undo = () => {
     const previous = history[history.length - 1];
     if (!previous) return;
     setRedoHistory((prev) => [...prev, { strokes, texts, rotation, deleted: deletedPages }]);
-    setStrokes(previous.strokes); setTexts(previous.texts); setRotation(previous.rotation); setDeletedPages(previous.deleted);
+    setStrokes(previous.strokes); setTexts(previous.texts); setImages(previous.images || []); setRotation(previous.rotation); setDeletedPages(previous.deleted);
     setHistory((prev) => prev.slice(0, -1));
   };
   const redo = () => {
     const next = redoHistory[redoHistory.length - 1];
     if (!next) return;
     setHistory((prev) => [...prev, { strokes, texts, rotation, deleted: deletedPages }]);
-    setStrokes(next.strokes); setTexts(next.texts); setRotation(next.rotation); setDeletedPages(next.deleted);
+    setStrokes(next.strokes); setTexts(next.texts); setImages(next.images || []); setRotation(next.rotation); setDeletedPages(next.deleted);
     setRedoHistory((prev) => prev.slice(0, -1));
   };
 
@@ -161,6 +174,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         const pageNo = originalPageNumbers[index];
         const target = remaining[index];
         const { width, height } = target.getSize();
+        for (const mark of images.filter(im => im.page === pageNo)) { const image = mark.type === 'png' ? await pdf.embedPng(mark.bytes) : await pdf.embedJpg(mark.bytes); target.drawImage(image, { x: mark.x * width, y: height - (mark.y + mark.height) * height, width: mark.width * width, height: mark.height * height }); }
         const canvas = canvasRef.current;
         const canvasWidth = canvas?.width || 1;
         strokes.filter((s) => s.page === pageNo).forEach((stroke) => {
@@ -196,15 +210,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         const turn = rotation[originalPageNo] || 0;
         if (turn) remaining[index].setRotation(degrees(turn));
       }
-      if (insertImage) {
-        const originalPageIndex = originalPageNumbers.indexOf(page);
-        const target = remaining[Math.max(0, originalPageIndex)];
-        if (target) {
-          const image = insertImage.type === 'png' ? await pdf.embedPng(insertImage.bytes) : await pdf.embedJpg(insertImage.bytes);
-          const size = image.scale(0.25);
-          target.drawImage(image, { x: 24, y: 24, width: Math.min(size.width, target.getWidth() / 2), height: Math.min(size.height, target.getHeight() / 2) });
-        }
-      }
       const output = await pdf.save();
       const outputBytes = new Uint8Array(output.length);
       outputBytes.set(output);
@@ -235,14 +240,22 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
 
   const onImageSelected = async (file?: File) => {
     if (!file) return;
-    const data = new Uint8Array(await file.arrayBuffer());
-    const type = file.type === 'image/png' ? 'png' : 'jpg';
-    setInsertImage({ bytes: data, type });
-    setNotice('Image queued for insertion on the current page.');
+    const data = new Uint8Array(await file.arrayBuffer()); const type = file.type === 'image/png' ? 'png' : 'jpg';
+    const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    pushHistory(); setImages(prev => [...prev, { id: `${Date.now()}-${Math.random()}`, page, x: .12, y: .12, width: .28, height: .22, bytes: data, type, dataUrl }]); setNotice('Image added. Tap it to move, resize, edit or delete.');
   };
 
   const activeStrokes = strokes.filter((s) => s.page === page);
   const activeTexts = texts.filter((t) => t.page === page);
+  const activeImages = images.filter((im) => im.page === page);
+  const beginObjectDrag = (event: React.PointerEvent<HTMLElement>, kind: 'text' | 'image', id: string, resize = false) => {
+    event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); if (!rect) return;
+    const item = kind === 'text' ? texts.find(t => t.id === id) : images.find(im => im.id === id); if (!item) return;
+    pushHistory(); setSelectedObject({ kind, id });
+    objectDragRef.current = { kind, id, startX: event.clientX, startY: event.clientY, originX: item.x, originY: item.y, originSize: kind === 'text' ? (item as TextMark).size : undefined, originWidth: kind === 'image' ? (item as ImageMark).width : undefined, originHeight: kind === 'image' ? (item as ImageMark).height : undefined, resize };
+  };
+  const editSelected = () => { if (!selectedObject) return; if (selectedObject.kind === 'text') { const item=texts.find(t=>t.id===selectedObject.id); if(!item)return; const value=window.prompt('લખાણમાં ફેરફાર કરો',item.text); if(value===null)return; pushHistory(); setTexts(prev=>prev.map(t=>t.id===item.id?{...t,text:value}:t)); } else { const item=images.find(im=>im.id===selectedObject.id); if(!item)return; const value=window.prompt('Image width percentage (10-90)',String(Math.round(item.width*100))); if(value===null)return; const n=Math.max(10,Math.min(90,Number(value)||25)); pushHistory(); setImages(prev=>prev.map(im=>im.id===item.id?{...im,width:n/100,height:n/100}:im)); } };
+  const deleteSelected = () => { if(!selectedObject)return; pushHistory(); if(selectedObject.kind==='text')setTexts(prev=>prev.filter(t=>t.id!==selectedObject.id)); else setImages(prev=>prev.filter(im=>im.id!==selectedObject.id)); setSelectedObject(null); };
 
   return (
     <div className="fixed inset-0 z-[110] bg-[#101828] text-white flex flex-col">
@@ -251,6 +264,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold truncate">{fileName}</p><p className="text-[10px] text-white/55">PDF Editor · {pageCount} pages</p></div>
         <button onClick={undo} disabled={!history.length} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Undo"><Undo2 size={18}/></button>
         <button onClick={redo} disabled={!redoHistory.length} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Redo"><Redo2 size={18}/></button>
+        <button onClick={editSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Edit selected"><Type size={17}/></button>
+        <button onClick={deleteSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-red-500/20 text-red-200 disabled:opacity-30" title="Delete selected">✕</button>
         <button onClick={() => setShowSearch((v) => !v)} className="p-2 rounded-lg hover:bg-white/10" title="Search"><Search size={18}/></button>
         <button onClick={() => void savePdf('new')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Save size={15} className="inline mr-1"/>Save as New</button>
       </header>
@@ -286,7 +301,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               {activeStrokes.map((s,i)=>s.kind==='highlight'?<polyline key={i} points={s.points.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeOpacity=".28" strokeWidth={Math.max(.018,s.width/100)} strokeLinecap="round"/>:<polyline key={i} points={s.points.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeWidth={Math.max(.002,s.width/1000)} strokeLinecap="round" strokeLinejoin="round"/>)}
               {draftStroke && <polyline points={draftStroke.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth=".004" strokeLinecap="round"/>}
             </svg>
-            {activeTexts.map((t,i)=><span key={i} className="absolute whitespace-pre text-sm pointer-events-none" style={{left:`${t.x*100}%`,top:`${t.y*100}%`,color:t.color,fontSize:`${t.signature?22:15}px`,fontFamily:t.signature?'cursive':'sans-serif'}}>{t.text}</span>)}
+            {activeImages.map(im=><div key={im.id} className={`absolute border-2 ${selectedObject?.id===im.id?'border-teal-400':'border-transparent'}`} style={{left:`${im.x*100}%`,top:`${im.y*100}%`,width:`${im.width*100}%`,height:`${im.height*100}%`,touchAction:'none'}} onPointerDown={e=>beginObjectDrag(e,'image',im.id)}><img src={im.dataUrl} alt="PDF inserted" className="w-full h-full object-fill pointer-events-none"/><button type="button" aria-label="Resize image" className="absolute -right-2 -bottom-2 w-5 h-5 rounded-full bg-teal-500 border-2 border-white touch-none" onPointerDown={e=>beginObjectDrag(e,'image',im.id,true)}/></div>)}
+            {activeTexts.map(t=><div key={t.id} className={`absolute whitespace-pre-wrap max-w-[90%] border-2 ${selectedObject?.id===t.id?'border-teal-400':'border-transparent'}`} style={{left:`${t.x*100}%`,top:`${t.y*100}%`,color:t.color,fontSize:`${t.size}px`,fontFamily:t.signature?'cursive':'sans-serif',touchAction:'none'}} onPointerDown={e=>beginObjectDrag(e,'text',t.id)}>{t.text}<button type="button" aria-label="Resize text" className="absolute -right-2 -bottom-2 w-4 h-4 rounded-full bg-teal-500 border-2 border-white touch-none" onPointerDown={e=>beginObjectDrag(e,'text',t.id,true)}/></div>)}
           </div>
         </div>
       </main>
