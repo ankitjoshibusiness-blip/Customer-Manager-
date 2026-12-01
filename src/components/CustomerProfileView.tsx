@@ -61,6 +61,7 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { CustomerChecklist } from './CustomerChecklist';
+import { PdfEditorModal } from './PdfEditorModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { GpsCameraModal } from './GpsCameraModal';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
@@ -156,10 +157,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   } | null>(null);
   const [videoViewerUrl, setVideoViewerUrl] = useState<string | null>(null);
   const [docViewerState, setDocViewerState] = useState<{
-    url: string;
-    mimeType: string;
-    name: string;
+    url: string; mimeType: string; name: string; mediaUri: string;
   } | null>(null);
+  const [editingPdf, setEditingPdf] = useState<{ uri: string; name: string; blob: Blob } | null>(null);
 
   // Notes state
   const [noteDraft, setNoteDraft] = useState(customer.notes);
@@ -185,7 +185,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       if (profileTab === 3) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (docViewerState) setDocViewerState(null);
+      if (editingPdf) setEditingPdf(null);
+      else if (docViewerState) setDocViewerState(null);
       else if (videoViewerUrl) setVideoViewerUrl(null);
       else if (photoViewerState) setPhotoViewerState(null);
       else if (showGpsCamera) setShowGpsCamera(false);
@@ -209,6 +210,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
   }, [
     docViewerState,
+    editingPdf,
     videoViewerUrl,
     photoViewerState,
     showGpsCamera,
@@ -1190,8 +1192,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <CustomerChecklist
             customer={customer}
             onCustomerUpdate={onCustomerUpdate}
-            onOpenDocumentPreview={(url, mimeType, name) =>
-              setDocViewerState({ url, mimeType, name })
+            onOpenDocumentPreview={(url, mimeType, name, mediaUri) =>
+              setDocViewerState({ url, mimeType, name, mediaUri })
             }
           />
         )}
@@ -1496,6 +1498,49 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           mimeType={docViewerState.mimeType}
           name={docViewerState.name}
           onClose={() => setDocViewerState(null)}
+          onEditPdf={async () => {
+            if (!docViewerState) return;
+            try {
+              const record = await getMediaRecord(docViewerState.mediaUri);
+              if (!record) { flashMediaToast('PDF ફાઇલ ખોલી શકાતી નથી.'); return; }
+              setEditingPdf({ uri: docViewerState.mediaUri, name: docViewerState.name, blob: record.blob });
+              setDocViewerState(null);
+            } catch (error) { flashMediaToast(error instanceof Error ? error.message : 'PDF Editor ખોલી શકાયો નથી.'); }
+          }}
+        />
+      )}
+
+      {editingPdf && (
+        <PdfEditorModal
+          blob={editingPdf.blob}
+          fileName={editingPdf.name}
+          onClose={() => setEditingPdf(null)}
+          onSave={async (blob, name, mode) => {
+            const current = editingPdf;
+            const newUri = await saveMediaBlob(blob, name, 'application/pdf');
+            try {
+              const parsed = JSON.parse(customer.applicationDetails || '{}') as Record<string, any>;
+              const updateNode = (node: any): any => {
+                if (Array.isArray(node)) {
+                  const found = node.find((item) => item && item.uri === current.uri);
+                  if (found) return mode === 'original'
+                    ? node.map((item) => item && item.uri === current.uri ? { ...item, uri: newUri, name, source: 'PDF Editor' } : item)
+                    : [...node, { ...found, uri: newUri, name: name.replace(/\.pdf$/i, '') + ' (Edited).pdf', source: 'PDF Editor' }];
+                  return node.map(updateNode);
+                }
+                if (node && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, updateNode(value)]));
+                return node;
+              };
+              parsed.documentChecklist = updateNode(parsed.documentChecklist);
+              await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify(parsed) });
+              if (mode === 'original') await deleteMediaRecord(current.uri);
+              setEditingPdf(null);
+              flashMediaToast(mode === 'original' ? 'PDF મૂળ ફાઇલમાં સેવ થયું.' : 'નવી Edited PDF સેવ થઈ.');
+            } catch (error) {
+              await deleteMediaRecord(newUri);
+              throw error;
+            }
+          }}
         />
       )}
     </div>
