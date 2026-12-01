@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, ChevronLeft, ChevronRight, Download, Eraser, FilePlus2,
-  Highlighter, ImagePlus, Minus, Pen, RotateCw, Save, Search, Type, Undo2, Redo2, X, ZoomIn
+  ArrowLeft, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus, Minus,
+  Pen, RotateCw, Save, Search, Type, Undo2, Redo2, ZoomIn
 } from 'lucide-react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -44,10 +44,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; rotation: Record<number, number>; deleted: number[] }>>([]);
   const [redoHistory, setRedoHistory] = useState<typeof history>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const overlayRef = useRef<HTMLDivElement | null>(null);
   const pointerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [insertImage, setInsertImage] = useState<Uint8Array | null>(null);
+  const [insertImage, setInsertImage] = useState<{ bytes: Uint8Array; type: 'png' | 'jpg' } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -156,8 +155,10 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         if (deletedPages.includes(index + 1)) pdf.removePage(index);
       }
       const remaining = pdf.getPages();
+      const originalPageNumbers = Array.from({ length: pageCount }, (_, index) => index + 1)
+        .filter((pageNo) => !deletedPages.includes(pageNo));
       for (let index = 0; index < remaining.length; index += 1) {
-        const pageNo = index + 1;
+        const pageNo = originalPageNumbers[index];
         const target = remaining[index];
         const { width, height } = target.getSize();
         const canvas = canvasRef.current;
@@ -192,13 +193,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       }
       // Apply page rotations after annotations; existing page content is preserved.
       for (let index = 0; index < remaining.length; index += 1) {
-        const turn = rotation[index + 1] || 0;
+        const originalPageNo = originalPageNumbers[index];
+        const turn = rotation[originalPageNo] || 0;
         if (turn) remaining[index].setRotation(degrees(turn));
       }
       if (insertImage) {
-        const target = remaining[Math.max(0, Math.min(remaining.length - 1, page - 1))];
+        const originalPageIndex = originalPageNumbers.indexOf(page);
+        const target = remaining[Math.max(0, originalPageIndex)];
         if (target) {
-          const image = fileName.toLowerCase().endsWith('.png') ? await pdf.embedPng(insertImage) : await pdf.embedJpg(insertImage);
+          const image = insertImage.type === 'png' ? await pdf.embedPng(insertImage.bytes) : await pdf.embedJpg(insertImage.bytes);
           const size = image.scale(0.25);
           target.drawImage(image, { x: 24, y: 24, width: Math.min(size.width, target.getWidth() / 2), height: Math.min(size.height, target.getHeight() / 2) });
         }
@@ -232,7 +235,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const onImageSelected = async (file?: File) => {
     if (!file) return;
     const data = new Uint8Array(await file.arrayBuffer());
-    setInsertImage(data);
+    const type = file.type === 'image/png' ? 'png' : 'jpg';
+    setInsertImage({ bytes: data, type });
     setNotice('Image queued for insertion on the current page.');
   };
 
