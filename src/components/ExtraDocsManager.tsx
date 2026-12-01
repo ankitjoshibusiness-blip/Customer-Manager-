@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PDFDocument } from 'pdf-lib';
 import {
   Camera,
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckCircle2,
   Copy,
@@ -72,6 +75,9 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     uri?: string;
   } | null>(null);
   const [showScanner, setShowScanner] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
+  const [mergeOrder, setMergeOrder] = useState<string[]>([]);
+  const [mergeName, setMergeName] = useState('Merged Documents.pdf');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -89,6 +95,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     [data.folders, folderId]
   );
   const currentFolder = data.folders.find((f) => f.id === folderId);
+  const selectedPdfFiles = selected.map((id) => data.files.find((file) => file.id === id)).filter((file): file is ExtraDocItem => !!file && /\.pdf$/i.test(file.name));
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -97,7 +104,11 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      if (viewer) {
+      if (showMerge) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setShowMerge(false);
+      } else if (viewer) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setViewer(null);
@@ -134,6 +145,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
   }, [
     viewer,
+    showMerge,
     renameTarget,
     showFolderMove,
     showTransfer,
@@ -228,6 +240,59 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not share documents.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
+  const moveMergeItem = (index: number, direction: -1 | 1) => {
+    setMergeOrder((prev) => {
+      const next = [...prev];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const mergeSelectedPdfs = async () => {
+    if (mergeOrder.length < 2 || busy) return;
+    const cleanName = mergeName.trim().replace(/\.pdf$/i, '');
+    if (!cleanName) {
+      setError('Please enter a file name for the merged PDF.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const merged = await PDFDocument.create();
+      for (const id of mergeOrder) {
+        const file = data.files.find((item) => item.id === id);
+        if (!file) continue;
+        const record = await getMediaRecord(file.uri);
+        if (!record) throw new Error(`Could not read ${file.name}.`);
+        const source = await PDFDocument.load(await record.blob.arrayBuffer());
+        const pages = await merged.copyPages(source, source.getPageIndices());
+        pages.forEach((page) => merged.addPage(page));
+      }
+      if (merged.getPageCount() === 0) throw new Error('No PDF pages were found to merge.');
+      const bytes = await merged.save();
+      const fileName = `${cleanName}.pdf`;
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const uri = await saveMediaBlob(blob, fileName, 'application/pdf');
+      const newFile: ExtraDocItem = {
+        id: makeExtraDocId(), folderId, name: fileName, uri,
+        source: 'PDF Merge', createdAt: Date.now(),
+      };
+      commit({ ...data, files: [...data.files, newFile] });
+      setShowMerge(false);
+      setMergeOrder([]);
+      flashNotice(`Merged ${mergeOrder.length} PDFs into ${fileName}.`);
+      const outcome = await shareMultipleMediaBlobs([{ blob, fileName, mimeType: 'application/pdf' }], fileName);
+      if (outcome === 'downloaded') flashNotice('Merged PDF saved in Extra Docs and downloaded — ready to share.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not merge the selected PDFs.');
     } finally {
       setBusy(false);
     }
@@ -522,6 +587,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                       dividerBefore: true,
                       onClick: () => void shareFileIds(selected),
                     },
+                    ...(selectedPdfFiles.length >= 2
+                      ? [{
+                          id: 'merge-pdfs',
+                          label: `Merge PDFs (${selectedPdfFiles.length})`,
+                          icon: <FileText className="w-4 h-4" />,
+                          dividerBefore: true,
+                          onClick: () => {
+                            setMergeOrder(selectedPdfFiles.map((file) => file.id));
+                            setMergeName('Merged Documents.pdf');
+                            setShowMerge(true);
+                          },
+                        }]
+                      : []),
                     ...(selected.length === 1
                       ? [
                           {
@@ -913,6 +991,38 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
               >
                 {busy ? 'Working…' : 'Continue'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+
+      {showMerge && (
+        <div className="fixed inset-0 z-[95] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 w-full max-w-md space-y-4 shadow-xl max-h-[85vh] overflow-y-auto">
+            <div>
+              <h3 className="font-bold text-[#0F172A]">Merge PDF Files</h3>
+              <p className="text-xs text-[#667085] mt-1">Reorder files below. Every PDF's pages stay in their original sequence.</p>
+            </div>
+            <input value={mergeName} onChange={(e) => setMergeName(e.target.value)} placeholder="Merged PDF file name" className="w-full border border-[#D0D5DD] rounded-xl px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]" />
+            <div className="space-y-2">
+              {mergeOrder.map((id, index) => {
+                const file = data.files.find((item) => item.id === id);
+                if (!file) return null;
+                return (
+                  <div key={id} className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] p-2.5">
+                    <span className="w-6 text-center text-xs font-bold text-[#0F766E]">{index + 1}</span>
+                    <FileText className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <span className="min-w-0 flex-1 text-xs font-semibold text-[#0F172A] truncate">{file.name}</span>
+                    <button type="button" aria-label="Move PDF up" disabled={index === 0 || busy} onClick={() => moveMergeItem(index, -1)} className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"><ArrowUp className="w-4 h-4" /></button>
+                    <button type="button" aria-label="Move PDF down" disabled={index === mergeOrder.length - 1 || busy} onClick={() => moveMergeItem(index, 1)} className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"><ArrowDown className="w-4 h-4" /></button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={busy} onClick={() => setShowMerge(false)} className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]">Cancel</button>
+              <button type="button" disabled={busy || mergeOrder.length < 2 || !mergeName.trim()} onClick={() => void mergeSelectedPdfs()} className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold disabled:opacity-50">{busy ? 'Merging…' : 'Merge & Share'}</button>
             </div>
           </div>
         </div>
