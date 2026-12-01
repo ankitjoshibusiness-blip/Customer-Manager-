@@ -423,28 +423,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   };
 
 
-  const handleSharePhotosAsJpg = async () => {
-    if (selectedPhotos.length === 0 || mediaActionBusy) return;
-    setMediaActionBusy(true);
-    try {
-      const items = [];
-      for (const uri of selectedPhotos) {
-        const record = await getMediaRecord(uri);
-        if (!record) continue;
-        const converted = await convertImageBlobToJpeg(record.blob);
-        const baseName = (record.name || 'Photo').replace(/\\.[^.]+$/, '');
-        items.push({ blob: converted.blob, fileName: `${baseName}.jpg`, mimeType: 'image/jpeg' });
-      }
-      if (items.length === 0) throw new Error('Selected photos could not be loaded.');
-      const outcome = await shareMultipleMediaBlobs(items, `${customer.name} Photos (JPG)`);
-      if (outcome === 'downloaded') flashMediaToast('JPG files saved to device — ready to share.');
-    } catch (error) {
-      flashMediaToast(error instanceof Error ? error.message : 'Could not share photos as JPG.');
-    } finally {
-      setMediaActionBusy(false);
-    }
-  };
-
   const handleSharePhotosAsPdf = async () => {
     if (selectedPhotos.length === 0 || mediaActionBusy) return;
     setMediaActionBusy(true);
@@ -1142,14 +1120,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold disabled:opacity-50"
                       >
                         {mediaActionBusy ? 'Preparing…' : 'As PDF'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={mediaActionBusy}
-                        onClick={() => void handleSharePhotosAsJpg()}
-                        className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold disabled:opacity-50"
-                      >
-                        As JPG
                       </button>
                     </>
                   )}
