@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileText,
+  FileEdit,
   Folder,
   FolderPlus,
   Move,
@@ -44,6 +45,7 @@ import {
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { DocumentViewerModal } from './MediaViewers';
+import { PdfEditorModal } from './PdfEditorModal';
 
 interface Props {
   customers: Customer[];
@@ -75,6 +77,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [viewer, setViewer] = useState<{ url: string; mimeType: string; name: string } | null>(null);
+  const [editingPdf, setEditingPdf] = useState<{ file: ExtraDocItem; blob: Blob } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const longPress = useLongPressController();
 
@@ -367,6 +370,46 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const openFile = async (file: ExtraDocItem) => {
     const resolved = await resolveMediaUrl(file.uri);
     if (resolved) setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name });
+  };
+
+  const openPdfEditor = async (file: ExtraDocItem) => {
+    try {
+      const record = await getMediaRecord(file.uri);
+      if (!record || (record.mimeType !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
+        setError('આ PDF ફાઇલ ખોલી શકાતી નથી.');
+        return;
+      }
+      setEditingPdf({ file, blob: record.blob });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'PDF editor ખોલી શકાયો નથી.');
+    }
+  };
+
+  const saveEditedPdf = async (blob: Blob, name: string, mode: 'original' | 'new') => {
+    if (!editingPdf) return;
+    const oldFile = editingPdf.file;
+    const newUri = await saveMediaBlob(blob, name, 'application/pdf');
+    if (mode === 'original') {
+      const next = {
+        ...data,
+        files: data.files.map((item) => item.id === oldFile.id ? { ...item, uri: newUri, name } : item),
+      };
+      commit(next);
+      await deleteMediaRecord(oldFile.uri);
+      flashNotice('PDF updated successfully.');
+    } else {
+      const copy: ExtraDocItem = {
+        ...oldFile,
+        id: makeExtraDocId(),
+        uri: newUri,
+        name: name.replace(/\.pdf$/i, '') + ' (Edited).pdf',
+        source: 'PDF Editor',
+        createdAt: Date.now(),
+      };
+      commit({ ...data, files: [...data.files, copy] });
+      flashNotice('Edited PDF saved as a new file.');
+    }
+    setEditingPdf(null);
   };
 
   const deleteFolder = (id: string) => {
@@ -682,6 +725,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
                   <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
                 </div>
+                {!isSelected && file.name.toLowerCase().endsWith('.pdf') && (
+                  <FileActionMenu
+                    ariaLabel={`Actions for ${file.name}`}
+                    actions={[
+                      {
+                        id: 'edit-pdf',
+                        label: 'Edit PDF',
+                        icon: <FileEdit className="w-4 h-4" />,
+                        onClick: () => void openPdfEditor(file),
+                      },
+                    ]}
+                  />
+                )}
               </div>
             </div>
           );
@@ -900,6 +956,14 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
           mimeType={viewer.mimeType}
           name={viewer.name}
           onClose={() => setViewer(null)}
+        />
+      )}
+      {editingPdf && (
+        <PdfEditorModal
+          blob={editingPdf.blob}
+          fileName={editingPdf.file.name}
+          onClose={() => setEditingPdf(null)}
+          onSave={saveEditedPdf}
         />
       )}
     </div>
