@@ -1686,19 +1686,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                             </p>
                           </div>
                         </button>
-                        {!modalSelectionActive && file.name.toLowerCase().endsWith('.pdf') && (
-                          <FileActionMenu
-                            ariaLabel={`PDF actions for ${file.name}`}
-                            actions={[
-                              {
-                                id: 'edit-pdf',
-                                label: 'Edit PDF',
-                                icon: <FileEdit className="w-4 h-4" />,
-                                onClick: () => void openPdfEditor(file, activeBucketType, activeDocKey, idx),
-                              },
-                            ]}
-                          />
-                        )}
                       </div>
                     );
                   })}
