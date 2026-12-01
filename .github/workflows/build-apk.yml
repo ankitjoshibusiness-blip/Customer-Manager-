@@ -65,6 +65,63 @@ jobs:
           mkdir source
           unzip -q CustomerManager_AndroidStudio.zip -d source
 
+      - name: Set cube mark as the Android app launcher logo
+        run: |
+          set -e
+          python3 -m pip install --quiet pillow
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          python3 - "$PROJECT_DIR/app/src/main/res" <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageDraw
+          import sys
+
+          res = Path(sys.argv[1])
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          def make_icon(size):
+              scale = size / 512
+              image = Image.new("RGBA", (size, size), "#0F766E")
+              draw = ImageDraw.Draw(image)
+              def pts(values):
+                  return [(round(x * scale), round(y * scale)) for x, y in values]
+
+              # Recreate the cube mark used in the app's homepage header.
+              top = [(256, 78), (410, 164), (256, 252), (102, 164)]
+              left = [(102, 164), (256, 252), (256, 432), (102, 344)]
+              right = [(410, 164), (256, 252), (256, 432), (410, 344)]
+              draw.polygon(pts(top), fill="#CCFBF1")
+              draw.polygon(pts(left), fill="#99F6E4")
+              draw.polygon(pts(right), fill="#5EEAD4")
+              line = "#F0FDFA"
+              width = max(2, round(13 * scale))
+              draw.line(pts([(256,78),(410,164),(410,344),(256,432),(102,344),(102,164),(256,78)]), fill=line, width=width, joint="curve")
+              draw.line(pts([(102,164),(256,252),(410,164)]), fill="#0F766E", width=max(2, round(9 * scale)), joint="curve")
+              draw.line(pts([(256,252),(256,432)]), fill="#0F766E", width=max(2, round(9 * scale)))
+              return image
+
+          for folder, size in sizes.items():
+              target = res / folder
+              target.mkdir(parents=True, exist_ok=True)
+              icon = make_icon(size)
+              icon.save(target / "ic_launcher.png", format="PNG")
+              icon.save(target / "ic_launcher_round.png", format="PNG")
+
+          # Remove adaptive XML wrappers so Android consistently uses the new
+          # cube PNGs rather than the old foreground artwork.
+          adaptive = res / "mipmap-anydpi-v26"
+          if adaptive.exists():
+              for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  (adaptive / name).unlink(missing_ok=True)
+          print("Cube launcher icons generated for all Android densities.")
+          PY
+
       - name: Inspect native startup source for crash diagnosis
         run: |
           SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
