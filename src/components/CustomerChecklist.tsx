@@ -61,7 +61,7 @@ import {
 interface CustomerChecklistProps {
   customer: Customer;
   onCustomerUpdate: (updated: Customer) => Promise<void>;
-  onOpenDocumentPreview: (uri: string, mimeType: string, name: string) => void;
+  onOpenDocumentPreview: (url: string, mimeType: string, name: string, mediaUri: string) => void;
 }
 
 type BucketType = 'person' | 'property' | 'other';
@@ -364,7 +364,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const openStoredDocument = async (file: UploadedDocFile) => {
     const resolved = await resolveMediaUrl(file.uri);
     if (resolved) {
-      onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name);
+      onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name, file.uri);
     } else {
       flashNotice('Could not open this document file.');
     }
