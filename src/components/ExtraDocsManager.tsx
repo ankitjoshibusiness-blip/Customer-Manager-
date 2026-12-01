@@ -279,7 +279,9 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       if (merged.getPageCount() === 0) throw new Error('No PDF pages were found to merge.');
       const bytes = await merged.save();
       const fileName = `${cleanName}.pdf`;
-      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const outputBuffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(outputBuffer).set(bytes);
+      const blob = new Blob([outputBuffer], { type: 'application/pdf' });
       const uri = await saveMediaBlob(blob, fileName, 'application/pdf');
       const newFile: ExtraDocItem = {
         id: makeExtraDocId(), folderId, name: fileName, uri,
