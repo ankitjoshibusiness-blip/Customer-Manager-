@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Highlighter, ImagePlus, Minus,
-  Pen, RotateCw, Save, Search, Type, Undo2, Redo2, ZoomIn
+  Menu, MoreVertical, Pen, RotateCw, Save, Search, Type, Undo2, Redo2, ZoomIn, FilePlus2, Scissors, Layers
 } from 'lucide-react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -49,6 +49,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [showSearch, setShowSearch] = useState(false);
   const [showExtract, setShowExtract] = useState(false);
   const [extractPages, setExtractPages] = useState<number[]>([]);
+  const [showEditMenu, setShowEditMenu] = useState(false);
+  const [showPageMenu, setShowPageMenu] = useState(false);
+  const [arrangeMode, setArrangeMode] = useState(false);
   const touchDragPage = useRef<number | null>(null);
   const [dragPage, setDragPage] = useState<number | null>(null);
   const lastPageTap = useRef<{ pageNo: number; time: number } | null>(null);
@@ -57,6 +60,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mergeInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -276,6 +280,39 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     } finally { setSaving(false); }
   };
 
+  const mergeSelectedFiles = async (files: FileList | null) => {
+    if (!files?.length || !bytes || saving) return;
+    setSaving(true); setError(''); setNotice('');
+    try {
+      const output = await PDFDocument.create();
+      const current = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
+      const currentPages = await output.copyPages(current, pageOrder.filter(n => !deletedPages.includes(n)).map(n => n - 1));
+      currentPages.forEach((p, index) => {
+        const originalNo = pageOrder.filter(n => !deletedPages.includes(n))[index];
+        const turn = rotation[originalNo] || 0;
+        if (turn) p.setRotation(degrees(turn));
+        output.addPage(p);
+      });
+      for (const file of Array.from(files)) {
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) continue;
+        const input = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
+        const pages = await output.copyPages(input, input.getPageIndices());
+        pages.forEach(p => output.addPage(p));
+      }
+      if (output.getPageCount() <= currentPages.length) throw new Error('Merge કરવા માટે બીજી PDF ફાઇલ પસંદ કરો.');
+      const saved = await output.save();
+      const outBytes = new Uint8Array(saved.length); outBytes.set(saved);
+      const baseName = fileName.replace(/\\.pdf$/i, '');
+      await onSave(new Blob([outBytes.buffer], { type: 'application/pdf' }), baseName + '_merged.pdf', 'new');
+      setNotice('PDF ફાઇલો Merge થઈને નવી PDF સેવ થઈ ગઈ.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'PDF Merge થઈ શક્યું નથી.');
+    } finally {
+      setSaving(false);
+      if (mergeInputRef.current) mergeInputRef.current.value = '';
+    }
+  };
+
   const currentOrderIndex = pageOrder.indexOf(page);
   const moveCurrentPage = (direction: -1 | 1) => {
     const targetIndex = currentOrderIndex + direction;
@@ -318,45 +355,58 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
 
   return (
     <div className="fixed inset-0 z-[110] bg-[#101828] text-white flex flex-col">
-      <header className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-white/10 bg-[#0F172A]">
+      <header className="h-14 shrink-0 flex items-center gap-2 px-3 border-b border-white/10 bg-[#0F172A] relative">
         <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/10" aria-label="Close PDF editor"><ArrowLeft size={20}/></button>
+        <button onClick={() => { setShowEditMenu(v => !v); setShowPageMenu(false); }} className="p-2 rounded-lg hover:bg-white/10" aria-label="PDF editing tools" title="Editing tools"><Menu size={21}/></button>
+        <button onClick={() => { setShowPageMenu(v => !v); setShowEditMenu(false); }} className="p-2 rounded-lg hover:bg-white/10" aria-label="PDF page actions" title="Arrange, merge and extract"><MoreVertical size={21}/></button>
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold truncate">{fileName}</p><p className="text-[10px] text-white/55">PDF Editor · {pageCount} pages</p></div>
-        <button onClick={undo} disabled={!history.length} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Undo"><Undo2 size={18}/></button>
-        <button onClick={redo} disabled={!redoHistory.length} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Redo"><Redo2 size={18}/></button>
-        <button onClick={editSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30" title="Edit selected"><Type size={17}/></button>
-        <button onClick={deleteSelected} disabled={!selectedObject} className="p-2 rounded-lg hover:bg-red-500/20 text-red-200 disabled:opacity-30" title="Delete selected">✕</button>
-        <button onClick={() => { setExtractPages(pageOrder.filter((n) => !deletedPages.includes(n))); setShowExtract(true); }} className="px-2.5 py-2 rounded-lg bg-white/10 text-xs">Extract Pages</button>
-        <button onClick={() => setShowSearch((v) => !v)} className="p-2 rounded-lg hover:bg-white/10" title="Search"><Search size={18}/></button>
         <button onClick={() => void savePdf('new')} disabled={saving || loading} className="px-3 py-2 rounded-lg bg-[#0F766E] text-xs font-bold disabled:opacity-50"><Save size={15} className="inline mr-1"/>Save as New</button>
       </header>
+      {showEditMenu && <div className="absolute z-[115] top-14 left-14 w-[min(340px,calc(100vw-5rem))] max-h-[78vh] overflow-y-auto rounded-xl border border-white/15 bg-[#172033] p-3 shadow-2xl">
+        <div className="flex items-center justify-between mb-2"><p className="text-xs font-bold text-white/80">PDF EDIT TOOLS</p><button onClick={() => setShowEditMenu(false)} className="text-xs text-white/60 px-2 py-1">Close ✕</button></div>
+        <div className="grid grid-cols-2 gap-2">
+          {([['hand','Select',null],['pen','Pen',Pen],['highlight','Highlight',Highlighter],['text','Text',Type],['signature','Signature',Check]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => { setTool(id); setShowEditMenu(false); }} className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 ${tool===id?'bg-[#0F766E] text-white':'bg-white/5 text-white/80'}`}>{Icon && <Icon size={15}/ >}{label}</button>)}
+          <button onClick={() => { fileInputRef.current?.click(); setShowEditMenu(false); }} className="px-3 py-2 rounded-lg text-xs bg-white/5 flex items-center gap-2"><ImagePlus size={15}/>Add Image</button>
+          <button onClick={undo} disabled={!history.length} className="px-3 py-2 rounded-lg text-xs bg-white/5 disabled:opacity-30 flex items-center gap-2"><Undo2 size={15}/>Undo</button>
+          <button onClick={redo} disabled={!redoHistory.length} className="px-3 py-2 rounded-lg text-xs bg-white/5 disabled:opacity-30 flex items-center gap-2"><Redo2 size={15}/>Redo</button>
+          <button onClick={editSelected} disabled={!selectedObject} className="px-3 py-2 rounded-lg text-xs bg-white/5 disabled:opacity-30 flex items-center gap-2"><Type size={15}/>Edit Selected</button>
+          <button onClick={deleteSelected} disabled={!selectedObject} className="px-3 py-2 rounded-lg text-xs bg-red-500/15 text-red-200 disabled:opacity-30">✕ Delete Selected</button>
+          <button onClick={() => { setShowSearch(v => !v); setShowEditMenu(false); }} className="px-3 py-2 rounded-lg text-xs bg-white/5 flex items-center gap-2"><Search size={15}/>Search PDF</button>
+        </div>
+        <div className="mt-3 border-t border-white/10 pt-3">
+          <p className="text-[11px] text-white/60 mb-2">Color</p>
+          <div className="flex items-center gap-3">{palette.map(c=><button key={c} onClick={()=>setColor(c)} className={`w-7 h-7 rounded-full border-2 ${color===c?'border-white':'border-white/20'}`} style={{background:c}} aria-label={`Color ${c}`}/>)}</div>
+          <div className="grid grid-cols-2 gap-3 mt-3">
+            <label className="text-[11px] text-white/65">Font
+              <select aria-label="Text font" value={textFont} onChange={e=>{const value=e.target.value as TextMark['font'];setTextFont(value);if(selectedObject?.kind==='text'){pushHistory();setTexts(prev=>prev.map(t=>t.id===selectedObject.id?{...t,font:value}:t));}}} className="mt-1 w-full rounded bg-white text-slate-900 px-2 py-2 text-xs"><option value="Helvetica">Sans</option><option value="HelveticaBold">Sans Bold</option><option value="TimesRoman">Serif</option><option value="TimesRomanBold">Serif Bold</option><option value="Courier">Monospace</option><option value="CourierBold">Mono Bold</option></select>
+            </label>
+            <label className="text-[11px] text-white/65">Pen Width
+              <input aria-label="Pen width" type="range" min="1" max="8" step="0.5" value={penWidth} onChange={e=>setPenWidth(Number(e.target.value))} className="mt-3 w-full accent-teal-500"/>
+            </label>
+          </div>
+          <div className="flex items-center gap-3 mt-3">
+            <button onClick={()=>setZoom(v=>Math.max(.6,v-.15))} className="px-3 py-2 rounded-lg bg-white/5 text-xs">− Zoom</button>
+            <span className="text-xs">{Math.round(zoom*100)}%</span>
+            <button onClick={()=>setZoom(v=>Math.min(2.2,v+.15))} className="px-3 py-2 rounded-lg bg-white/5 text-xs">+ Zoom</button>
+          </div>
+        </div>
+      </div>}
+      {showPageMenu && <div className="absolute z-[115] top-14 left-24 w-[min(290px,calc(100vw-7rem))] rounded-xl border border-white/15 bg-[#172033] p-3 shadow-2xl">
+        <div className="flex items-center justify-between mb-2"><p className="text-xs font-bold text-white/80">PAGE ACTIONS</p><button onClick={()=>setShowPageMenu(false)} className="text-xs text-white/60 px-2 py-1">Close ✕</button></div>
+        <button onClick={()=>{setArrangeMode(v=>!v);setShowPageMenu(false);setNotice(arrangeMode?'Page arrangement mode off.':'Page arrangement mode on: drag page number boxes to reorder.');}} className={`w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 flex items-center gap-2 ${arrangeMode?'bg-teal-700':'bg-white/5'}`}><Layers size={16}/> {arrangeMode?'Finish Arrange Pages':'Arrange Pages (Drag & Drop)'}</button>
+        <button onClick={()=>{mergeInputRef.current?.click();setShowPageMenu(false);}} className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-white/5 flex items-center gap-2"><FilePlus2 size={16}/>Merge PDF with another file</button>
+        <button onClick={()=>{setExtractPages(pageOrder.filter(n=>!deletedPages.includes(n)));setShowExtract(true);setShowPageMenu(false);}} className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-white/5 flex items-center gap-2"><Scissors size={16}/>Extract Pages</button>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button onClick={()=>{moveCurrentPage(-1);setShowPageMenu(false);}} disabled={currentOrderIndex<=0} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowUp size={14} className="inline mr-1"/>Move Up</button>
+          <button onClick={()=>{moveCurrentPage(1);setShowPageMenu(false);}} disabled={currentOrderIndex<0||currentOrderIndex>=pageOrder.length-1} className="px-2 py-2 rounded-lg bg-white/5 text-xs disabled:opacity-30"><ArrowDown size={14} className="inline mr-1"/>Move Down</button>
+          <button onClick={()=>{rotateCurrentPage();setShowPageMenu(false);}} className="px-2 py-2 rounded-lg bg-white/5 text-xs"><RotateCw size={14} className="inline mr-1"/>Rotate</button>
+          <button onClick={()=>{deleteCurrentPage();setShowPageMenu(false);}} className="px-2 py-2 rounded-lg bg-red-500/15 text-red-200 text-xs">Delete Page</button>
+        </div>
+      </div>}
       {showSearch && <div className="px-3 py-2 bg-[#1E293B]"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search PDF text (coming in next phase)" className="w-full rounded-lg px-3 py-2 text-sm text-[#0F172A]"/></div>}
-      <div className="flex items-center gap-1.5 px-2 py-2 bg-[#1E293B] overflow-x-auto">
-        {([
-          ['hand','Select',null],['pen','Pen',Pen],['highlight','Highlight',Highlighter],['text','Text',Type],['signature','Signature',Check]
-        ] as const).map(([id,label,Icon]) => <button key={id} onClick={() => setTool(id)} className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${tool===id?'bg-[#0F766E] text-white':'bg-white/5 text-white/75'}`}>{Icon && <Icon size={15}/ >}{label}</button>)}
-        <button onClick={() => fileInputRef.current?.click()} className="shrink-0 px-3 py-2 rounded-lg text-xs bg-white/5 flex items-center gap-1.5"><ImagePlus size={15}/>Image</button>
-        <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e)=>void onImageSelected(e.target.files?.[0])}/>
-        <span className="w-px h-6 bg-white/15 mx-1"/>
-        <button onClick={() => moveCurrentPage(-1)} disabled={currentOrderIndex <= 0} className="p-2 rounded-lg bg-white/5 disabled:opacity-30" title="Move page earlier"><ArrowUp size={17}/></button>
-        <button onClick={() => moveCurrentPage(1)} disabled={currentOrderIndex < 0 || currentOrderIndex >= pageOrder.length - 1} className="p-2 rounded-lg bg-white/5 disabled:opacity-30" title="Move page later"><ArrowDown size={17}/></button>
-        <button onClick={rotateCurrentPage} className="p-2 rounded-lg bg-white/5" title="Rotate page"><RotateCw size={17}/></button>
-        <button onClick={deleteCurrentPage} className="px-2.5 py-2 rounded-lg bg-red-500/15 text-red-200 text-xs">Delete page</button>
-        <button onClick={()=>setZoom((v)=>Math.max(0.6,v-0.15))} className="p-2 rounded-lg bg-white/5"><Minus size={17}/></button>
-        <span className="text-xs min-w-10 text-center">{Math.round(zoom*100)}%</span>
-        <button onClick={()=>setZoom((v)=>Math.min(2.2,v+0.15))} className="p-2 rounded-lg bg-white/5"><ZoomIn size={17}/></button>
-      </div>
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-[#0B1220]">
-        <span className="text-[11px] text-white/60">Color</span>
-        {palette.map((c)=><button key={c} onClick={()=>setColor(c)} className={`w-5 h-5 rounded-full border-2 ${color===c?'border-white':'border-white/20'}`} style={{background:c}} aria-label={`Color ${c}`}/>)}
-        <label className="ml-2 flex items-center gap-1 text-[10px] text-white/60">Font
-          <select aria-label="Text font" value={textFont} onChange={(e)=>{ const value=e.target.value as TextMark['font']; setTextFont(value); if(selectedObject?.kind==='text'){ pushHistory(); setTexts(prev=>prev.map(t=>t.id===selectedObject.id?{...t,font:value}:t)); } }} className="max-w-28 rounded bg-white text-slate-900 px-1 py-1 text-[10px]"><option value="Helvetica">Sans</option><option value="HelveticaBold">Sans Bold</option><option value="TimesRoman">Serif</option><option value="TimesRomanBold">Serif Bold</option><option value="Courier">Monospace</option><option value="CourierBold">Mono Bold</option></select>
-        </label>
-        <label className="ml-2 flex items-center gap-1 text-[10px] text-white/60">Width
-          <input aria-label="Pen width" type="range" min="1" max="8" step="0.5" value={penWidth} onChange={(e) => setPenWidth(Number(e.target.value))} className="w-16 accent-teal-500"/>
-        </label>
-        <span className="ml-auto text-[11px] text-white/60">Page {page} / {pageCount}</span>
-      </div>
-      <div className="flex gap-1.5 overflow-x-auto px-2 py-2 bg-[#172033] shrink-0">{pageOrder.map((pageNo, index) => <button key={pageNo} type="button" data-pdf-page={pageNo} draggable={!showExtract} onClick={() => { if (showExtract) { if (deletedPages.includes(pageNo)) return; const now = Date.now(); const previous = lastPageTap.current; if (previous && previous.pageNo === pageNo && now - previous.time <= 350) { lastPageTap.current = null; setExtractPages(prev => prev.includes(pageNo) ? prev.filter(n => n !== pageNo) : [...prev, pageNo]); return; } lastPageTap.current = { pageNo, time: now }; setPage(pageNo); return; } setPage(pageNo); }} onDragStart={(e) => { if (showExtract) { e.preventDefault(); return; } setDragPage(pageNo); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(pageNo)); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const from = Number(e.dataTransfer.getData('text/plain')) || dragPage; if (from) reorderPages(from, pageNo); setDragPage(null); }} onDragEnd={() => setDragPage(null)} onTouchStart={() => { if (!showExtract) touchDragPage.current = pageNo; }} onTouchEnd={(e) => { if (showExtract) return; const from = touchDragPage.current; touchDragPage.current = null; const touch = e.changedTouches[0]; const target = touch ? document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-pdf-page]') as HTMLElement | null : null; const to = Number(target?.dataset.pdfPage); if (from && to) reorderPages(from, to); }} className={`shrink-0 min-w-10 px-2 py-1.5 rounded text-[11px] border ${extractPages.includes(pageNo) ? 'border-emerald-300 bg-emerald-700 text-white ring-2 ring-emerald-300/40' : page === pageNo ? 'border-teal-400 bg-teal-700/50' : 'border-transparent bg-white/10'} ${dragPage === pageNo ? 'opacity-40' : ''} `} title={showExtract ? 'Tap: preview · Double-tap: select/deselect' : 'Tap to view · Drag to reorder'}>{index + 1}{extractPages.includes(pageNo) ? ' ✓' : deletedPages.includes(pageNo) ? ' ×' : ''}</button>)}</div>
+      <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e)=>void onImageSelected(e.target.files?.[0])}/>
+      <input ref={mergeInputRef} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={(e)=>void mergeSelectedFiles(e.target.files)}/>
+      <div className="flex gap-1.5 overflow-x-auto px-2 py-2 bg-[#172033] shrink-0">{pageOrder.map((pageNo, index) => <button key={pageNo} type="button" data-pdf-page={pageNo} draggable={arrangeMode && !showExtract} onClick={() => { if (showExtract) { if (deletedPages.includes(pageNo)) return; const now = Date.now(); const previous = lastPageTap.current; if (previous && previous.pageNo === pageNo && now - previous.time <= 350) { lastPageTap.current = null; setExtractPages(prev => prev.includes(pageNo) ? prev.filter(n => n !== pageNo) : [...prev, pageNo]); return; } lastPageTap.current = { pageNo, time: now }; setPage(pageNo); return; } setPage(pageNo); }} onDragStart={(e) => { if (!arrangeMode || showExtract) { e.preventDefault(); return; } setDragPage(pageNo); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(pageNo)); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const from = Number(e.dataTransfer.getData('text/plain')) || dragPage; if (from) reorderPages(from, pageNo); setDragPage(null); }} onDragEnd={() => setDragPage(null)} onTouchStart={() => { if (arrangeMode && !showExtract) touchDragPage.current = pageNo; }} onTouchEnd={(e) => { if (showExtract) return; const from = touchDragPage.current; touchDragPage.current = null; const touch = e.changedTouches[0]; const target = touch ? document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-pdf-page]') as HTMLElement | null : null; const to = Number(target?.dataset.pdfPage); if (from && to) reorderPages(from, to); }} className={`shrink-0 min-w-10 px-2 py-1.5 rounded text-[11px] border ${extractPages.includes(pageNo) ? 'border-emerald-300 bg-emerald-700 text-white ring-2 ring-emerald-300/40' : page === pageNo ? 'border-teal-400 bg-teal-700/50' : 'border-transparent bg-white/10'} ${dragPage === pageNo ? 'opacity-40' : ''} `} title={showExtract ? 'Tap: preview · Double-tap: select/deselect' : arrangeMode ? 'Drag to reorder pages' : 'Tap to view pages'}>{index + 1}{extractPages.includes(pageNo) ? ' ✓' : deletedPages.includes(pageNo) ? ' ×' : ''}</button>)}</div>
       <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start">
         {loading && <p className="text-xs text-white/70">Loading PDF page…</p>}
         {error && <p className="text-xs text-red-200 bg-red-950/50 p-3 rounded-lg">{error}</p>}
