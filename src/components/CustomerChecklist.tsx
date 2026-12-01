@@ -14,6 +14,7 @@ import {
   ChevronUp,
   CloudUpload,
   FileText,
+  FileEdit,
   Landmark,
   Pencil,
   Plus,
@@ -40,6 +41,7 @@ import {
 } from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { AadhaarMaskModal } from './AadhaarMaskModal';
+import { PdfEditorModal } from './PdfEditorModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
 import {
@@ -155,6 +157,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [renameTarget, setRenameTarget] = useState<RenameDocTarget | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [aadhaarMaskFile, setAadhaarMaskFile] = useState<{ url: string; name: string } | null>(null);
+  const [editingPdf, setEditingPdf] = useState<{ file: UploadedDocFile; bucketType: BucketType; docKey: string; fileIndex: number; blob: Blob } | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [sharingUri, setSharingUri] = useState<string | null>(null);
 
@@ -178,6 +181,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         event.preventDefault();
         event.stopImmediatePropagation();
         setRenameTarget(null);
+      } else if (editingPdf) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setEditingPdf(null);
       } else if (aadhaarMaskFile) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -217,6 +224,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     scannerOpen,
     renameTarget,
     aadhaarMaskFile,
+    editingPdf,
     actionOpen,
     modalSelectionMode,
     selectedModalIndices.length,
@@ -455,6 +463,40 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       ...customer,
       applicationDetails: JSON.stringify(nextDetails),
     });
+  };
+
+  const openPdfEditor = async (file: UploadedDocFile, bucketType: BucketType, docKey: string, fileIndex: number) => {
+    try {
+      const record = await getMediaRecord(file.uri);
+      if (!record || (record.mimeType !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
+        flashNotice('PDF ફાઇલ ખોલી શકાતી નથી.');
+        return;
+      }
+      setEditingPdf({ file, bucketType, docKey, fileIndex, blob: record.blob });
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'PDF Editor ખોલી શકાયો નથી.');
+    }
+  };
+
+  const saveEditedPdf = async (blob: Blob, name: string, mode: 'original' | 'new') => {
+    if (!editingPdf) return;
+    const current = editingPdf;
+    const newUri = await saveMediaBlob(blob, name, 'application/pdf');
+    try {
+      await saveBucketUpdate(current.bucketType, (bucket) => {
+        const files = getBucketFiles(bucket, current.docKey);
+        const nextFiles = mode === 'original'
+          ? files.map((item, index) => index === current.fileIndex ? { ...item, uri: newUri, name, source: 'PDF Editor' } : item)
+          : [...files, { uri: newUri, name: name.replace(/\\.pdf$/i, '') + ' (Edited).pdf', source: 'PDF Editor' }];
+        return { ...bucket, [current.docKey]: true, [`files_${current.docKey}`]: nextFiles };
+      });
+      if (mode === 'original') await deleteMediaRecord(current.file.uri);
+      setEditingPdf(null);
+      flashNotice(mode === 'original' ? 'PDF મૂળ ફાઇલમાં સેવ થયું.' : 'નવી Edited PDF સેવ થઈ.');
+    } catch (error) {
+      await deleteMediaRecord(newUri);
+      throw error;
+    }
   };
 
   const openTransferDialog = (source: TransferSource, mode: 'copy' | 'move') => {
@@ -1644,6 +1686,19 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                             </p>
                           </div>
                         </button>
+                        {!modalSelectionActive && file.name.toLowerCase().endsWith('.pdf') && (
+                          <FileActionMenu
+                            ariaLabel={`PDF actions for ${file.name}`}
+                            actions={[
+                              {
+                                id: 'edit-pdf',
+                                label: 'Edit PDF',
+                                icon: <FileEdit className="w-4 h-4" />,
+                                onClick: () => void openPdfEditor(file, activeBucketType, activeDocKey, idx),
+                              },
+                            ]}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -1804,6 +1859,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             setAadhaarMaskFile(null);
             flashNotice('Masked Aadhaar saved — tap View or Share below.');
           }}
+        />
+      )}
+      {editingPdf && (
+        <PdfEditorModal
+          blob={editingPdf.blob}
+          fileName={editingPdf.file.name}
+          onClose={() => setEditingPdf(null)}
+          onSave={saveEditedPdf}
         />
       )}
 
