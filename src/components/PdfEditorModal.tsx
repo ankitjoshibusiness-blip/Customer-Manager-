@@ -95,7 +95,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       const pdfPage = await pdf.getPage(page);
       const base = pdfPage.getViewport({ scale: 1 });
       const availableWidth = Math.max(260, Math.min(window.innerWidth - 24, 920));
-      const scale = Math.min(2.2, (availableWidth / base.width) * zoom);
+      const scale = Math.min(3.2, (availableWidth / base.width) * zoom);
       const viewport = pdfPage.getViewport({ scale, rotation: rotation[page] || 0 });
       const canvas = canvasRef.current;
       const context = canvas.getContext('2d');
@@ -187,6 +187,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     const context = canvas?.getContext('2d');
     if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
   };
+
+  useEffect(() => { if (showSignatureDialog) clearSignature(); }, [showSignatureDialog]);
 
   const applySignature = () => {
     const canvas = signatureCanvasRef.current;
@@ -437,7 +439,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           <div className="flex items-center gap-3 mt-3">
             <button onClick={()=>setZoom(v=>Math.max(.6,v-.15))} className="px-3 py-2 rounded-lg bg-white/5 text-xs">− Zoom</button>
             <span className="text-xs">{Math.round(zoom*100)}%</span>
-            <button onClick={()=>setZoom(v=>Math.min(2.2,v+.15))} className="px-3 py-2 rounded-lg bg-white/5 text-xs">+ Zoom</button>
+            <button onClick={()=>setZoom(v=>Math.min(3.2,v+.15))} className="px-3 py-2 rounded-lg bg-white/5 text-xs">+ Zoom</button>
           </div>
         </div>
       </div>}
