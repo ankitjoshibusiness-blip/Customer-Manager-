@@ -163,7 +163,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         const { width, height } = target.getSize();
         const canvas = canvasRef.current;
         const canvasWidth = canvas?.width || 1;
-        const canvasHeight = canvas?.height || 1;
         strokes.filter((s) => s.page === pageNo).forEach((stroke) => {
           for (let i = 1; i < stroke.points.length; i += 1) {
             const a = stroke.points[i - 1]; const b = stroke.points[i];
@@ -207,7 +206,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         }
       }
       const output = await pdf.save();
-      const result = new Blob([output], { type: 'application/pdf' });
+      const outputBytes = new Uint8Array(output.length);
+      outputBytes.set(output);
+      const result = new Blob([outputBytes.buffer], { type: 'application/pdf' });
       const cleanName = fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`;
       await onSave(result, cleanName, mode);
       setNotice(mode === 'original' ? 'Original PDF updated.' : 'A new PDF copy was saved.');
@@ -270,6 +271,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       <div className="flex items-center gap-2 px-3 py-1.5 bg-[#0B1220]">
         <span className="text-[11px] text-white/60">Color</span>
         {palette.map((c)=><button key={c} onClick={()=>setColor(c)} className={`w-5 h-5 rounded-full border-2 ${color===c?'border-white':'border-white/20'}`} style={{background:c}} aria-label={`Color ${c}`}/>)}
+        <label className="ml-2 flex items-center gap-1 text-[10px] text-white/60">Width
+          <input aria-label="Pen width" type="range" min="1" max="8" step="0.5" value={penWidth} onChange={(e) => setPenWidth(Number(e.target.value))} className="w-16 accent-teal-500"/>
+        </label>
         <span className="ml-auto text-[11px] text-white/60">Page {page} / {pageCount}</span>
       </div>
       <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start">
