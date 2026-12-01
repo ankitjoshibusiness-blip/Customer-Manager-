@@ -50,7 +50,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [insertImage, setInsertImage] = useState<{ bytes: Uint8Array; type: 'png' | 'jpg' } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -145,14 +144,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const undo = () => {
     const previous = history[history.length - 1];
     if (!previous) return;
-    setRedoHistory((prev) => [...prev, { strokes, texts, rotation, deleted: deletedPages }]);
+    setRedoHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
     setStrokes(previous.strokes); setTexts(previous.texts); setImages(previous.images || []); setRotation(previous.rotation); setDeletedPages(previous.deleted);
     setHistory((prev) => prev.slice(0, -1));
   };
   const redo = () => {
     const next = redoHistory[redoHistory.length - 1];
     if (!next) return;
-    setHistory((prev) => [...prev, { strokes, texts, rotation, deleted: deletedPages }]);
+    setHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
     setStrokes(next.strokes); setTexts(next.texts); setImages(next.images || []); setRotation(next.rotation); setDeletedPages(next.deleted);
     setRedoHistory((prev) => prev.slice(0, -1));
   };
@@ -252,6 +251,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); if (!rect) return;
     const item = kind === 'text' ? texts.find(t => t.id === id) : images.find(im => im.id === id); if (!item) return;
     pushHistory(); setSelectedObject({ kind, id });
+    event.currentTarget.setPointerCapture(event.pointerId);
     objectDragRef.current = { kind, id, startX: event.clientX, startY: event.clientY, originX: item.x, originY: item.y, originSize: kind === 'text' ? (item as TextMark).size : undefined, originWidth: kind === 'image' ? (item as ImageMark).width : undefined, originHeight: kind === 'image' ? (item as ImageMark).height : undefined, resize };
   };
   const editSelected = () => { if (!selectedObject) return; if (selectedObject.kind === 'text') { const item=texts.find(t=>t.id===selectedObject.id); if(!item)return; const value=window.prompt('લખાણમાં ફેરફાર કરો',item.text); if(value===null)return; pushHistory(); setTexts(prev=>prev.map(t=>t.id===item.id?{...t,text:value}:t)); } else { const item=images.find(im=>im.id===selectedObject.id); if(!item)return; const value=window.prompt('Image width percentage (10-90)',String(Math.round(item.width*100))); if(value===null)return; const n=Math.max(10,Math.min(90,Number(value)||25)); pushHistory(); setImages(prev=>prev.map(im=>im.id===item.id?{...im,width:n/100,height:n/100}:im)); } };
