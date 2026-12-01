@@ -474,13 +474,17 @@ jobs:
           if not package:
               raise SystemExit("Could not find Kotlin package declaration")
           imports = [
+              "import android.content.ClipData",
               "import android.content.ContentValues",
+              "import android.content.Intent",
+              "import android.net.Uri",
               "import android.os.Build",
               "import android.os.Environment",
               "import android.provider.MediaStore",
               "import android.util.Base64",
               "import android.widget.Toast",
               "import java.io.File",
+              "import org.json.JSONArray",
           ]
           for item in imports:
               if item not in source:
@@ -569,13 +573,103 @@ jobs:
                                       type = mime
                                       putExtra(Intent.EXTRA_STREAM, uri)
                                       putExtra(Intent.EXTRA_SUBJECT, safeName)
+                                      clipData = ClipData.newUri(contentResolver, safeName, uri)
                                       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                   }
-                                  startActivity(Intent.createChooser(shareIntent, "Share document"))
+                                  startActivity(Intent.createChooser(shareIntent, "Share via"))
                               }
                               true
                           } else {
                               saveBase64File(base64, safeName, mime)
+                          }
+                      } catch (error: Exception) {
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Share failed: " + (error.message ?: "Unknown error"), Toast.LENGTH_LONG).show()
+                          }
+                          false
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun shareMultipleBase64Files(filesJson: String): Boolean {
+                      return try {
+                          val items = JSONArray(filesJson)
+                          if (items.length() == 0) return false
+                          if (items.length() == 1) {
+                              val first = items.getJSONObject(0)
+                              return shareBase64File(
+                                  first.optString("base64", ""),
+                                  first.optString("name", "Document.pdf"),
+                                  first.optString("mime", "application/octet-stream")
+                              )
+                          }
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val uris = ArrayList<Uri>()
+                              val mimes = mutableSetOf<String>()
+                              var clip: ClipData? = null
+                              for (i in 0 until items.length()) {
+                                  val obj = items.getJSONObject(i)
+                                  val safeName = obj.optString("name", "File_${i + 1}")
+                                      .substringAfterLast('/').substringAfterLast('\\\\')
+                                      .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                      .ifBlank { "File_${i + 1}" }
+                                  val mime = obj.optString("mime", "application/octet-stream").ifBlank { "application/octet-stream" }
+                                  val bytes = Base64.decode(obj.optString("base64", ""), Base64.DEFAULT)
+                                  val values = ContentValues().apply {
+                                      put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                                      put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                      put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Customer Manager")
+                                      put(MediaStore.MediaColumns.IS_PENDING, 1)
+                                  }
+                                  val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                      ?: continue
+                                  try {
+                                      contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                          ?: throw IllegalStateException("Could not write file")
+                                      val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                                      contentResolver.update(uri, ready, null, null)
+                                      uris.add(uri)
+                                      mimes.add(mime)
+                                      if (clip == null) {
+                                          clip = ClipData.newUri(contentResolver, safeName, uri)
+                                      } else {
+                                          clip.addItem(ClipData.Item(uri))
+                                      }
+                                  } catch (_: Exception) {
+                                      contentResolver.delete(uri, null, null)
+                                  }
+                              }
+                              if (uris.isEmpty()) return false
+                              val commonType = when {
+                                  mimes.size == 1 -> mimes.first()
+                                  mimes.all { it.startsWith("image/") } -> "image/*"
+                                  mimes.all { it.startsWith("video/") } -> "video/*"
+                                  else -> "*/*"
+                              }
+                              runOnUiThread {
+                                  val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                      type = commonType
+                                      putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                      clipData = clip
+                                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                  }
+                                  startActivity(Intent.createChooser(shareIntent, "Share files via"))
+                              }
+                              true
+                          } else {
+                              var ok = true
+                              for (i in 0 until items.length()) {
+                                  val obj = items.getJSONObject(i)
+                                  if (!saveBase64File(
+                                          obj.optString("base64", ""),
+                                          obj.optString("name", "File_${i + 1}"),
+                                          obj.optString("mime", "application/octet-stream")
+                                      )
+                                  ) {
+                                      ok = false
+                                  }
+                              }
+                              ok
                           }
                       } catch (error: Exception) {
                           runOnUiThread {

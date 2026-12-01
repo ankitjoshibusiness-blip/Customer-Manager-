@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Briefcase,
   Camera,
+  CheckSquare,
   Copy,
   Download,
   Eye,
@@ -14,9 +15,11 @@ import {
   CloudUpload,
   FileText,
   Landmark,
+  Pencil,
   Plus,
   Share2,
   ShieldCheck,
+  Square,
   Trash2,
   User,
   Users,
@@ -28,17 +31,51 @@ import type {
   Customer,
   UploadedDocFile,
 } from '../types/customer';
-import { deleteMediaRecord, getMediaRecord, resolveMediaUrl, saveMediaBlob } from '../services/db';
+import {
+  deleteMediaRecord,
+  getMediaRecord,
+  renameMediaRecord,
+  resolveMediaUrl,
+  saveMediaBlob,
+} from '../services/db';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { AadhaarMaskModal } from './AadhaarMaskModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
-import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
+import {
+  downloadDocumentBlob,
+  shareDocumentBlob,
+  shareMultipleMediaBlobs,
+  type ShareableMediaItem,
+} from '../utils/documentShare';
+import { FileActionMenu, RenameModal, type FileMenuAction } from './FileActionMenu';
+import {
+  normalizeRenamedFilename,
+  toggleSelectAllItems,
+  toggleSelectionItem,
+  useLongPressController,
+} from '../utils/fileActions';
 
 interface CustomerChecklistProps {
   customer: Customer;
   onCustomerUpdate: (updated: Customer) => Promise<void>;
   onOpenDocumentPreview: (uri: string, mimeType: string, name: string) => void;
+}
+
+type BucketType = 'person' | 'property' | 'other';
+
+interface TransferSource {
+  bucketType: BucketType;
+  docKey: string;
+  docTitle: string;
+  indices: number[];
+}
+
+interface RenameDocTarget {
+  bucketType: BucketType;
+  docKey: string;
+  fileIndex: number;
+  currentName: string;
 }
 
 const PROPERTY_DOCS = [
@@ -100,20 +137,27 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [manageMode, setManageMode] = useState(false);
   const [activeDocTitle, setActiveDocTitle] = useState('');
   const [activeDocKey, setActiveDocKey] = useState('');
-  const [activeBucketType, setActiveBucketType] = useState<'person' | 'property' | 'other'>('person');
+  const [activeBucketType, setActiveBucketType] = useState<BucketType>('person');
   const [busyUpload, setBusyUpload] = useState(false);
   const [actionError, setActionError] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  // Selection, rename & transfer state
+  const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [selectedModalIndices, setSelectedModalIndices] = useState<number[]>([]);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [transferIndex, setTransferIndex] = useState<number | null>(null);
+  const [transferSource, setTransferSource] = useState<TransferSource | null>(null);
   const [transferTarget, setTransferTarget] = useState('');
   const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
+  const [renameTarget, setRenameTarget] = useState<RenameDocTarget | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const [aadhaarMaskFile, setAadhaarMaskFile] = useState<{ url: string; name: string } | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [sharingUri, setSharingUri] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const aadhaarImportSideRef = useRef<'front' | 'back' | 'pdf' | null>(null);
+  const slotLongPress = useLongPressController(420);
+  const modalLongPress = useLongPressController(420);
 
   const flashNotice = (message: string) => {
     setStatusNotice(message);
@@ -127,22 +171,34 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     const handleAndroidBack = (event: Event) => {
       if (scannerOpen) {
         return; // The scanner modal handles Back at the higher visual layer.
+      } else if (renameTarget) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setRenameTarget(null);
       } else if (aadhaarMaskFile) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setAadhaarMaskFile(null);
-      } else if (actionOpen) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setActionOpen(false);
       } else if (transferOpen) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setTransferOpen(false);
+      } else if (actionOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (selectedModalIndices.length > 0) {
+          setSelectedModalIndices([]);
+        } else {
+          setActionOpen(false);
+        }
       } else if (showAddDialog) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setShowAddDialog(false);
+      } else if (selectedSlots.length > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setSelectedSlots([]);
       } else if (categoryIndex >= 0) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -151,7 +207,17 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [scannerOpen, aadhaarMaskFile, actionOpen, showAddDialog, transferOpen, categoryIndex]);
+  }, [
+    scannerOpen,
+    renameTarget,
+    aadhaarMaskFile,
+    actionOpen,
+    selectedModalIndices.length,
+    showAddDialog,
+    transferOpen,
+    selectedSlots.length,
+    categoryIndex,
+  ]);
 
   const personCategories = useMemo(
     () => [
@@ -183,7 +249,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
   const checklistRoot = details.documentChecklist || {};
 
-  const getBucket = (bucketType: 'person' | 'property' | 'other'): ChecklistBucket => {
+  const getBucketName = (bucketType: BucketType): string => {
+    if (bucketType === 'other') return 'otherDocuments';
+    if (bucketType === 'property') return 'propertyDocuments';
+    return `person_${selectedPerson}`;
+  };
+
+  const getBucket = (bucketType: BucketType): ChecklistBucket => {
     if (bucketType === 'other') {
       return checklistRoot.otherDocuments || checklistRoot.otherDocuments_0 || {};
     }
@@ -206,8 +278,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
   const additionalOtherDocs: string[] = useMemo(() => {
     const bucket = checklistRoot.otherDocuments || checklistRoot.otherDocuments_0 || {};
-    const arr =
-      bucket.customDocuments || bucket.customCat_4 || bucket.customOther || [];
+    const arr = bucket.customDocuments || bucket.customCat_4 || bucket.customOther || [];
     return Array.isArray(arr) ? (arr as string[]).filter(Boolean) : [];
   }, [checklistRoot]);
 
@@ -230,20 +301,47 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       const categories = [
         ['Identity', ['Aadhaar Card', 'PAN Card']],
         ['Banking', ['Bank Passbook', 'Bank Statement', 'Cheque', 'ITR']],
-        ['Occupation', [(workTypes[personIndex] || '').toLowerCase().includes('business') ? 'Business Documents' : 'Salary Slip']],
+        [
+          'Occupation',
+          [
+            (workTypes[personIndex] || '').toLowerCase().includes('business')
+              ? 'Business Documents'
+              : 'Salary Slip',
+          ],
+        ],
       ] as Array<[string, string[]]>;
       const bucketName = `person_${personIndex}`;
       const bucket = (checklistRoot[bucketName] || {}) as ChecklistBucket;
-      categories.forEach(([categoryName, docs], categoryIndex) => {
-        docs.forEach((doc) => targets.push({ bucketName, key: `cat_${categoryIndex}_${doc}`, label: `${person} · ${categoryName} · ${doc}` }));
-        const custom = bucket[`customCat_${categoryIndex}`];
-        if (Array.isArray(custom)) (custom as string[]).forEach((doc) => targets.push({ bucketName, key: `custom_${categoryIndex}_${doc}`, label: `${person} · ${categoryName} · ${doc}` }));
+      categories.forEach(([categoryName, docs], catIdx) => {
+        docs.forEach((doc) =>
+          targets.push({
+            bucketName,
+            key: `cat_${catIdx}_${doc}`,
+            label: `${person} · ${categoryName} · ${doc}`,
+          })
+        );
+        const custom = bucket[`customCat_${catIdx}`];
+        if (Array.isArray(custom)) {
+          (custom as string[]).forEach((doc) =>
+            targets.push({
+              bucketName,
+              key: `custom_${catIdx}_${doc}`,
+              label: `${person} · ${categoryName} · ${doc}`,
+            })
+          );
+        }
       });
     });
-    PROPERTY_DOCS.forEach((doc) => targets.push({ bucketName: 'propertyDocuments', key: `property_${doc}`, label: `Property · ${doc}` }));
+    PROPERTY_DOCS.forEach((doc) =>
+      targets.push({ bucketName: 'propertyDocuments', key: `property_${doc}`, label: `Property · ${doc}` })
+    );
     const otherBucket = (checklistRoot.otherDocuments || checklistRoot.otherDocuments_0 || {}) as ChecklistBucket;
-    const otherNames = Array.isArray(otherBucket.customDocuments) ? otherBucket.customDocuments as string[] : additionalOtherDocs;
-    otherNames.forEach((doc) => targets.push({ bucketName: 'otherDocuments', key: `custom_${doc}`, label: `Other · ${doc}` }));
+    const otherNames = Array.isArray(otherBucket.customDocuments)
+      ? (otherBucket.customDocuments as string[])
+      : additionalOtherDocs;
+    otherNames.forEach((doc) =>
+      targets.push({ bucketName: 'otherDocuments', key: `custom_${doc}`, label: `Other · ${doc}` })
+    );
     return targets;
   }, [people, workTypes, checklistRoot, additionalOtherDocs]);
 
@@ -276,7 +374,37 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const downloadStoredDocument = async (file: UploadedDocFile) => {
+  const shareMultipleDocuments = async (files: UploadedDocFile[], title: string) => {
+    if (sharingUri || files.length === 0) return;
+    setSharingUri('__multi__');
+    try {
+      const items: ShareableMediaItem[] = [];
+      for (const file of files) {
+        const record = await getMediaRecord(file.uri);
+        if (record) {
+          items.push({
+            blob: record.blob,
+            fileName: file.name || record.name,
+            mimeType: record.mimeType,
+          });
+        }
+      }
+      if (items.length === 0) {
+        flashNotice('Could not load selected document files.');
+        return;
+      }
+      const outcome = await shareMultipleMediaBlobs(items, title);
+      if (outcome === 'downloaded') {
+        flashNotice('Saved to device — ready to share.');
+      }
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not share selected documents.');
+    } finally {
+      setSharingUri(null);
+    }
+  };
+
+  const downloadStoredDocument = async (file: UploadedDocFile, label = 'Document downloaded.') => {
     if (sharingUri) return;
     setSharingUri(file.uri);
     try {
@@ -286,7 +414,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         return;
       }
       await downloadDocumentBlob(record.blob, file.name || record.name, record.mimeType);
-      flashNotice('Masked Aadhaar downloaded.');
+      flashNotice(label);
     } catch (error) {
       flashNotice(error instanceof Error ? error.message : 'Could not download this document.');
     } finally {
@@ -294,81 +422,18 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const openDocumentFromTile = async (key: string, bucketType: 'person' | 'property' | 'other') => {
+  const openDocumentFromTile = async (key: string, bucketType: BucketType) => {
     const files = getBucketFiles(getBucket(bucketType), key);
     const first = files[0];
     if (!first) return;
     await openStoredDocument(first);
   };
 
-  const handleTransferToFolder = async () => {
-    if (transferIndex === null || !transferTarget) return;
-    const sourceFiles = getBucketFiles(getBucket(activeBucketType), activeDocKey);
-    const sourceFile = sourceFiles[transferIndex];
-    if (!sourceFile) return;
-    if (transferTarget.startsWith('__extraDocs::')) {
-      setBusyUpload(true);
-      try {
-        const folderValue = transferTarget.slice('__extraDocs::'.length);
-        const folderId = folderValue === '__root__' ? null : folderValue;
-        const extraData = getExtraDocsData();
-        const uri = transferMode === 'copy' ? await duplicateMedia(sourceFile.uri, sourceFile.name) : sourceFile.uri;
-        saveExtraDocsData({
-          ...extraData,
-          files: [...extraData.files, { id: makeExtraDocId(), folderId, name: sourceFile.name, uri, source: `From ${customer.name}`, createdAt: Date.now() }],
-        });
-        if (transferMode === 'move') {
-          const remaining = sourceFiles.filter((_, index) => index !== transferIndex);
-          await saveBucketUpdate(activeBucketType, (bucket) => ({ ...bucket, [activeDocKey]: remaining.length > 0, [`files_${activeDocKey}`]: remaining }));
-        }
-        setTransferOpen(false); setTransferIndex(null); setTransferTarget('');
-      } catch (error) {
-        setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
-      } finally { setBusyUpload(false); }
-      return;
-    }
-    const target = documentTargets.find((item) => `${item.bucketName}::${item.key}` === transferTarget);
-    if (!target || (target.key === activeDocKey && target.bucketName === (activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments'))) return;
-    setBusyUpload(true);
-    try {
-      const sourceBucketName = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
-      const root = { ...(details.documentChecklist || {}) };
-      const sourceBucket = { ...((root[sourceBucketName] || getBucket(activeBucketType)) as ChecklistBucket) };
-      const destinationBucket = target.bucketName === sourceBucketName
-        ? sourceBucket
-        : { ...((root[target.bucketName] || {}) as ChecklistBucket) };
-      const movedUri = transferMode === 'copy' ? await duplicateMedia(sourceFile.uri, sourceFile.name) : sourceFile.uri;
-      const destinationFiles = getBucketFiles(destinationBucket, target.key);
-      destinationBucket[`files_${target.key}`] = [...destinationFiles, { ...sourceFile, uri: movedUri, source: transferMode === 'copy' ? `Copied from ${activeDocTitle}` : `Moved from ${activeDocTitle}` }];
-      destinationBucket[target.key] = true;
-      if (transferMode === 'move') {
-        const remaining = sourceFiles.filter((_, index) => index !== transferIndex);
-        sourceBucket[`files_${activeDocKey}`] = remaining;
-        sourceBucket[activeDocKey] = remaining.length > 0;
-      }
-      root[sourceBucketName] = sourceBucket;
-      root[target.bucketName] = destinationBucket;
-      await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify({ ...details, documentChecklist: root }) });
-      setTransferOpen(false);
-      setTransferIndex(null);
-      setTransferTarget('');
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
-    } finally {
-      setBusyUpload(false);
-    }
-  };
-
   const saveBucketUpdate = async (
-    bucketType: 'person' | 'property' | 'other',
+    bucketType: BucketType,
     updater: (bucket: ChecklistBucket) => ChecklistBucket
   ) => {
-    const bucketName =
-      bucketType === 'other'
-        ? 'otherDocuments'
-        : bucketType === 'property'
-          ? 'propertyDocuments'
-          : `person_${selectedPerson}`;
+    const bucketName = getBucketName(bucketType);
     const currentBucket = { ...getBucket(bucketType) };
     const nextBucket = updater(currentBucket);
     const nextDetails: ApplicationDetails = {
@@ -384,11 +449,163 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     });
   };
 
-  const openActions = (title: string, key: string, bucketType: 'person' | 'property' | 'other', manage = false) => {
+  const openTransferDialog = (source: TransferSource, mode: 'copy' | 'move') => {
+    if (source.indices.length === 0) return;
+    setTransferSource(source);
+    setTransferMode(mode);
+    setTransferTarget('');
+    setTransferOpen(true);
+  };
+
+  const handleTransferToFolder = async () => {
+    if (!transferSource || transferSource.indices.length === 0 || !transferTarget) return;
+    const { bucketType, docKey, docTitle, indices } = transferSource;
+    const sourceFiles = getBucketFiles(getBucket(bucketType), docKey);
+    const selectedSet = new Set(indices);
+    const movingFiles = sourceFiles.filter((_, idx) => selectedSet.has(idx));
+    if (movingFiles.length === 0) return;
+
+    if (transferTarget.startsWith('__extraDocs::')) {
+      setBusyUpload(true);
+      try {
+        const folderValue = transferTarget.slice('__extraDocs::'.length);
+        const folderId = folderValue === '__root__' ? null : folderValue;
+        const extraData = getExtraDocsData();
+        const appended = [];
+        for (const sourceFile of movingFiles) {
+          const uri =
+            transferMode === 'copy'
+              ? await duplicateMedia(sourceFile.uri, sourceFile.name)
+              : sourceFile.uri;
+          appended.push({
+            id: makeExtraDocId(),
+            folderId,
+            name: sourceFile.name,
+            uri,
+            source: `From ${customer.name}`,
+            createdAt: Date.now(),
+          });
+        }
+        saveExtraDocsData({
+          ...extraData,
+          files: [...extraData.files, ...appended],
+        });
+        if (transferMode === 'move') {
+          const remaining = sourceFiles.filter((_, idx) => !selectedSet.has(idx));
+          await saveBucketUpdate(bucketType, (bucket) => ({
+            ...bucket,
+            [docKey]: remaining.length > 0,
+            [`files_${docKey}`]: remaining,
+          }));
+        }
+        setTransferOpen(false);
+        setTransferSource(null);
+        setTransferTarget('');
+        setSelectedModalIndices([]);
+        flashNotice(
+          transferMode === 'copy'
+            ? `Copied ${movingFiles.length} file(s) to Extra Docs.`
+            : `Moved ${movingFiles.length} file(s) to Extra Docs.`
+        );
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
+      } finally {
+        setBusyUpload(false);
+      }
+      return;
+    }
+
+    const sourceBucketName = getBucketName(bucketType);
+    const target = documentTargets.find((item) => `${item.bucketName}::${item.key}` === transferTarget);
+    if (!target || (target.key === docKey && target.bucketName === sourceBucketName)) return;
+
+    setBusyUpload(true);
+    try {
+      const root = { ...(details.documentChecklist || {}) };
+      const sourceBucket = { ...((root[sourceBucketName] || getBucket(bucketType)) as ChecklistBucket) };
+      const destinationBucket =
+        target.bucketName === sourceBucketName
+          ? sourceBucket
+          : { ...((root[target.bucketName] || {}) as ChecklistBucket) };
+      const destinationFiles = getBucketFiles(destinationBucket, target.key);
+      const nextEntries: UploadedDocFile[] = [];
+      for (const sourceFile of movingFiles) {
+        const movedUri =
+          transferMode === 'copy'
+            ? await duplicateMedia(sourceFile.uri, sourceFile.name)
+            : sourceFile.uri;
+        nextEntries.push({
+          ...sourceFile,
+          uri: movedUri,
+          source: transferMode === 'copy' ? `Copied from ${docTitle}` : `Moved from ${docTitle}`,
+        });
+      }
+      destinationBucket[`files_${target.key}`] = [...destinationFiles, ...nextEntries];
+      destinationBucket[target.key] = true;
+      if (transferMode === 'move') {
+        const remaining = sourceFiles.filter((_, idx) => !selectedSet.has(idx));
+        sourceBucket[`files_${docKey}`] = remaining;
+        sourceBucket[docKey] = remaining.length > 0;
+      }
+      root[sourceBucketName] = sourceBucket;
+      root[target.bucketName] = destinationBucket;
+      await onCustomerUpdate({
+        ...customer,
+        applicationDetails: JSON.stringify({ ...details, documentChecklist: root }),
+      });
+      setTransferOpen(false);
+      setTransferSource(null);
+      setTransferTarget('');
+      setSelectedModalIndices([]);
+      flashNotice(
+        transferMode === 'copy'
+          ? `Copied ${movingFiles.length} file(s).`
+          : `Moved ${movingFiles.length} file(s).`
+      );
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not transfer document.');
+    } finally {
+      setBusyUpload(false);
+    }
+  };
+
+  const handleRenameSubmit = async (requestedName: string) => {
+    if (!renameTarget) return;
+    setRenaming(true);
+    try {
+      const { bucketType, docKey, fileIndex, currentName } = renameTarget;
+      const normalized = normalizeRenamedFilename(currentName, requestedName);
+      const files = getBucketFiles(getBucket(bucketType), docKey);
+      const target = files[fileIndex];
+      if (!target) {
+        setRenameTarget(null);
+        return;
+      }
+      await renameMediaRecord(target.uri, normalized);
+      await saveBucketUpdate(bucketType, (bucket) => {
+        const current = getBucketFiles(bucket, docKey);
+        return {
+          ...bucket,
+          [`files_${docKey}`]: current.map((item, idx) =>
+            idx === fileIndex ? { ...item, name: normalized } : item
+          ),
+        };
+      });
+      setRenameTarget(null);
+      flashNotice(`Renamed to ${normalized}`);
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not rename document.');
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const openActions = (title: string, key: string, bucketType: BucketType, manage = false) => {
     setActiveDocTitle(title);
     setActiveDocKey(key);
     setActiveBucketType(bucketType);
     setManageMode(manage);
+    setSelectedModalIndices([]);
     setActionError('');
     setActionOpen(true);
   };
@@ -400,13 +617,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     setActionError('');
     try {
       const added: UploadedDocFile[] = [];
-      const aadhaarSide = aadhaarImportSideRef.current;
       for (const file of Array.from(fileList)) {
         const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
-        const sideLabel = aadhaarSide === 'front' ? 'Front Side - ' : aadhaarSide === 'back' ? 'Back Side - ' : '';
-        added.push({ uri, name: `${sideLabel}${file.name}`, source: aadhaarSide ? `Aadhaar ${aadhaarSide === 'pdf' ? 'PDF' : aadhaarSide === 'front' ? 'Front' : 'Back'}` : 'Imported' });
+        added.push({ uri, name: file.name, source: 'Imported' });
       }
-      aadhaarImportSideRef.current = null;
       await saveBucketUpdate(activeBucketType, (bucket) => {
         const existing = getBucketFiles(bucket, activeDocKey);
         return {
@@ -420,7 +634,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       setActionError(err instanceof Error ? err.message : 'Failed to import document');
     } finally {
       e.target.value = '';
-      aadhaarImportSideRef.current = null;
       setBusyUpload(false);
     }
   };
@@ -450,7 +663,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const handleDeleteAllFilesForDoc = async (key: string, bucketType: 'person' | 'property' | 'other') => {
+  const handleDeleteAllFilesForDoc = async (key: string, bucketType: BucketType) => {
     const bucket = getBucket(bucketType);
     const files = getBucketFiles(bucket, key);
     for (const f of files) {
@@ -463,20 +676,23 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }));
   };
 
-  const handleDeleteSingleFile = async (indexToRemove: number) => {
-    const bucket = getBucket(activeBucketType);
-    const files = getBucketFiles(bucket, activeDocKey);
-    const target = files[indexToRemove];
-    if (target) await deleteMediaRecord(target.uri);
-    const nextFiles = files.filter((_, i) => i !== indexToRemove);
-    await saveBucketUpdate(activeBucketType, (b) => ({
+  const handleDeleteIndices = async (bucketType: BucketType, docKey: string, indices: number[]) => {
+    const removeSet = new Set(indices);
+    const bucket = getBucket(bucketType);
+    const files = getBucketFiles(bucket, docKey);
+    for (let i = 0; i < files.length; i += 1) {
+      if (removeSet.has(i)) {
+        await deleteMediaRecord(files[i].uri);
+      }
+    }
+    const nextFiles = files.filter((_, i) => !removeSet.has(i));
+    await saveBucketUpdate(bucketType, (b) => ({
       ...b,
-      [activeDocKey]: nextFiles.length > 0,
-      [`files_${activeDocKey}`]: nextFiles,
+      [docKey]: nextFiles.length > 0,
+      [`files_${docKey}`]: nextFiles,
     }));
+    setSelectedModalIndices([]);
   };
-
-
 
   const handleAddCustomDocument = async () => {
     const trimmed = newDocName.trim();
@@ -502,8 +718,120 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     setShowAddDialog(false);
   };
 
+  // Multi-select helpers for checklist slots (hold-to-select on uploaded ChecklistRows)
+  const parseSlotId = (slotId: string): { bucketType: BucketType; key: string } => {
+    const idx = slotId.indexOf('::');
+    return {
+      bucketType: slotId.slice(0, idx) as BucketType,
+      key: slotId.slice(idx + 2),
+    };
+  };
+
+  const getSelectedSlotFiles = (): UploadedDocFile[] => {
+    const out: UploadedDocFile[] = [];
+    for (const slotId of selectedSlots) {
+      const { bucketType, key } = parseSlotId(slotId);
+      out.push(...getBucketFiles(getBucket(bucketType), key));
+    }
+    return out;
+  };
+
+  const handleDeleteSelectedSlots = async () => {
+    if (selectedSlots.length === 0) return;
+    const root = { ...(details.documentChecklist || {}) };
+    for (const slotId of selectedSlots) {
+      const { bucketType, key } = parseSlotId(slotId);
+      const bucketName = getBucketName(bucketType);
+      const bucket = { ...((root[bucketName] || getBucket(bucketType)) as ChecklistBucket) };
+      const files = getBucketFiles(bucket, key);
+      for (const file of files) {
+        await deleteMediaRecord(file.uri);
+      }
+      bucket[key] = false;
+      bucket[`files_${key}`] = [];
+      root[bucketName] = bucket;
+    }
+    await onCustomerUpdate({
+      ...customer,
+      applicationDetails: JSON.stringify({ ...details, documentChecklist: root }),
+    });
+    setSelectedSlots([]);
+    flashNotice('Selected documents deleted.');
+  };
+
+  const buildSlotMenuActions = (
+    title: string,
+    key: string,
+    bucketType: BucketType,
+    files: UploadedDocFile[]
+  ): FileMenuAction[] => {
+    const slotId = `${bucketType}::${key}`;
+    const allIndices = files.map((_, idx) => idx);
+    return [
+      {
+        id: 'manage',
+        label: 'Manage / Upload more',
+        icon: <FolderOpen className="w-4 h-4" />,
+        onClick: () => openActions(title, key, bucketType, true),
+      },
+      {
+        id: 'select',
+        label: selectedSlots.includes(slotId) ? 'Deselect' : 'Select',
+        icon: <CheckSquare className="w-4 h-4" />,
+        onClick: () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+      },
+      {
+        id: 'share',
+        label: files.length > 1 ? `Share (${files.length} files)` : 'Share',
+        icon: <Share2 className="w-4 h-4" />,
+        onClick: () => void shareMultipleDocuments(files, title),
+        disabled: Boolean(sharingUri),
+      },
+      {
+        id: 'rename',
+        label: 'Rename',
+        icon: <Pencil className="w-4 h-4" />,
+        onClick: () =>
+          setRenameTarget({
+            bucketType,
+            docKey: key,
+            fileIndex: 0,
+            currentName: files[0].name,
+          }),
+      },
+      {
+        id: 'copy',
+        label: 'Copy',
+        icon: <Copy className="w-4 h-4" />,
+        onClick: () => openTransferDialog({ bucketType, docKey: key, docTitle: title, indices: allIndices }, 'copy'),
+      },
+      {
+        id: 'move',
+        label: 'Move',
+        icon: <Move className="w-4 h-4" />,
+        onClick: () => openTransferDialog({ bucketType, docKey: key, docTitle: title, indices: allIndices }, 'move'),
+      },
+      {
+        id: 'download',
+        label: 'Download',
+        icon: <Download className="w-4 h-4" />,
+        onClick: () => void downloadStoredDocument(files[0]),
+      },
+      {
+        id: 'delete',
+        label: 'Delete',
+        icon: <Trash2 className="w-4 h-4" />,
+        onClick: () => void handleDeleteAllFilesForDoc(key, bucketType),
+        danger: true,
+        dividerBefore: true,
+      },
+    ];
+  };
+
   const activeBucket = getBucket(activeBucketType);
   const activeFiles = getBucketFiles(activeBucket, activeDocKey);
+  const slotSelectionActive = selectedSlots.length > 0;
+  const modalSelectionActive = selectedModalIndices.length > 0;
 
   return (
     <div className="space-y-4">
@@ -526,10 +854,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             onClick={() => {
               setSelectedPerson(idx);
               setCategoryIndex(-1);
+              setSelectedSlots([]);
             }}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
               selectedPerson === idx
-                ? 'bg-[#EDE5FF] text-[#553C8B] border-[#CDBBFA]'
+                ? 'bg-[#0F172A] text-white border-[#0F172A]'
                 : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
             }`}
           >
@@ -538,6 +867,55 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
           </button>
         ))}
       </div>
+
+      {statusNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-semibold text-[#047857]"
+        >
+          {statusNotice}
+        </div>
+      )}
+
+      {/* Multi-Select Action Bar for Checklist Documents */}
+      {slotSelectionActive && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2">
+          <span className="text-xs font-bold text-[#0F172A] tabular-nums">
+            {selectedSlots.length} selected
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(sharingUri)}
+              onClick={() =>
+                void shareMultipleDocuments(
+                  getSelectedSlotFiles(),
+                  `${customer.name} Documents`
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDeleteSelectedSlots()}
+              className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedSlots([])}
+              className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Required Documents Header */}
       <div className="flex items-center justify-between pt-1">
@@ -569,7 +947,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     <button
                       key={cat.title}
                       type="button"
-                      onClick={() => setCategoryIndex(idx)}
+                      onClick={() => {
+                        setSelectedSlots([]);
+                        setCategoryIndex(idx);
+                      }}
                       className="text-left bg-white rounded-xl border border-[#E4E7EC] p-3.5 hover:border-[#0F766E]/50 hover:bg-[#F8FAFC] transition-colors flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between">
@@ -608,33 +989,49 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {PROPERTY_DOCS.map((doc) => {
                   const key = `property_${doc}`;
-                  const bucket = getBucket('property');
-                  const uploadedCount = getBucketFiles(bucket, key).length;
+                  const slotId = `property::${key}`;
+                  const files = getBucketFiles(getBucket('property'), key);
+                  const isSelected = selectedSlots.includes(slotId);
+                  const lp = slotLongPress.bind(
+                    () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                    files.length > 0
+                  );
                   return (
                     <ChecklistRow
                       key={key}
                       title={doc}
-                      uploadedCount={uploadedCount}
+                      uploadedCount={files.length}
+                      selectionActive={slotSelectionActive}
+                      selected={isSelected}
+                      longPress={lp}
+                      menuActions={files.length > 0 ? buildSlotMenuActions(doc, key, 'property', files) : []}
                       onAdd={() => openActions(doc, key, 'property', false)}
-                      onManage={() => openActions(doc, key, 'property', true)}
+                      onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
                       onView={() => void openDocumentFromTile(key, 'property')}
-                      onDelete={() => handleDeleteAllFilesForDoc(key, 'property')}
                     />
                   );
                 })}
                 {additionalOtherDocs.map((doc) => {
                   const key = `custom_${doc}`;
-                  const bucket = getBucket('other');
-                  const uploadedCount = getBucketFiles(bucket, key).length;
+                  const slotId = `other::${key}`;
+                  const files = getBucketFiles(getBucket('other'), key);
+                  const isSelected = selectedSlots.includes(slotId);
+                  const lp = slotLongPress.bind(
+                    () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                    files.length > 0
+                  );
                   return (
                     <ChecklistRow
                       key={key}
                       title={doc}
-                      uploadedCount={uploadedCount}
+                      uploadedCount={files.length}
+                      selectionActive={slotSelectionActive}
+                      selected={isSelected}
+                      longPress={lp}
+                      menuActions={files.length > 0 ? buildSlotMenuActions(doc, key, 'other', files) : []}
                       onAdd={() => openActions(doc, key, 'other', false)}
-                      onManage={() => openActions(doc, key, 'other', true)}
+                      onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
                       onView={() => void openDocumentFromTile(key, 'other')}
-                      onDelete={() => handleDeleteAllFilesForDoc(key, 'other')}
                     />
                   );
                 })}
@@ -665,7 +1062,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setCategoryIndex(-1)}
+                        onClick={() => {
+                          setSelectedSlots([]);
+                          setCategoryIndex(-1);
+                        }}
                         className="px-2.5 py-1 rounded-lg border border-[#E4E7EC] bg-white text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
                       >
                         Back
@@ -680,24 +1080,25 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     </span>
                   </div>
 
-                  {statusNotice && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-semibold text-[#047857]"
-                    >
-                      {statusNotice}
-                    </div>
-                  )}
-
                   <div className="space-y-2.5">
                     {cat.docs.map((doc) => {
                       const key = `cat_${categoryIndex}_${doc}`;
+                      const slotId = `person::${key}`;
                       const docFiles = getBucketFiles(bucket, key);
                       const uploadedCount = docFiles.length;
                       const isAadhaar = /aadhaar|aadhar/i.test(doc);
                       const { latestMasked, primaryOriginal } = isAadhaar
                         ? partitionAadhaarFiles(docFiles)
                         : { latestMasked: null, primaryOriginal: docFiles[0] ?? null };
+                      const latestMaskedIndex = latestMasked
+                        ? docFiles.findIndex((f) => f.uri === latestMasked.uri)
+                        : -1;
+                      const isSelected = selectedSlots.includes(slotId);
+                      const lp = slotLongPress.bind(
+                        () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                        uploadedCount > 0
+                      );
+
                       return (
                         <div key={key} className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -705,10 +1106,19 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                               <ChecklistRow
                                 title={doc}
                                 uploadedCount={uploadedCount}
+                                selectionActive={slotSelectionActive}
+                                selected={isSelected}
+                                longPress={lp}
+                                menuActions={
+                                  uploadedCount > 0
+                                    ? buildSlotMenuActions(doc, key, 'person', docFiles)
+                                    : []
+                                }
                                 onAdd={() => openActions(doc, key, 'person', false)}
-                                onManage={() => openActions(doc, key, 'person', true)}
+                                onToggleSelect={() =>
+                                  setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
+                                }
                                 onView={() => void openDocumentFromTile(key, 'person')}
-                                onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
                               />
                             </div>
                             {isAadhaar && (
@@ -729,7 +1139,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                   setAadhaarMaskFile({ url: resolved.url, name: primaryOriginal.name });
                                 }}
                                 className="shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                                title={primaryOriginal ? 'Create or update masked Aadhaar copy' : 'Upload Aadhaar first'}
+                                title={
+                                  primaryOriginal
+                                    ? 'Create or update masked Aadhaar copy'
+                                    : 'Upload Aadhaar first'
+                                }
                               >
                                 {latestMasked ? 'Re-mask' : 'Mask Aadhaar'}
                               </button>
@@ -767,16 +1181,75 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                   <Share2 className="w-3.5 h-3.5" />
                                   <span>{sharingUri === latestMasked.uri ? 'Sharing…' : 'Share'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={sharingUri === latestMasked.uri}
-                                  onClick={() => void downloadStoredDocument(latestMasked)}
-                                  aria-label="Download masked Aadhaar"
-                                  title="Download masked Aadhaar PDF"
-                                  className="p-1.5 rounded-lg bg-white border border-[#A7F3D0] text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-50 transition-colors"
-                                >
-                                  <Download className="w-4 h-4" />
-                                </button>
+                                {latestMaskedIndex >= 0 && (
+                                  <FileActionMenu
+                                    ariaLabel="More actions for masked Aadhaar"
+                                    buttonClassName="p-1.5 rounded-lg bg-white border border-[#A7F3D0] text-[#0F766E] hover:bg-[#F0FDFA] transition-colors"
+                                    actions={[
+                                      {
+                                        id: 'rename',
+                                        label: 'Rename',
+                                        icon: <Pencil className="w-4 h-4" />,
+                                        onClick: () =>
+                                          setRenameTarget({
+                                            bucketType: 'person',
+                                            docKey: key,
+                                            fileIndex: latestMaskedIndex,
+                                            currentName: latestMasked.name,
+                                          }),
+                                      },
+                                      {
+                                        id: 'copy',
+                                        label: 'Copy',
+                                        icon: <Copy className="w-4 h-4" />,
+                                        onClick: () =>
+                                          openTransferDialog(
+                                            {
+                                              bucketType: 'person',
+                                              docKey: key,
+                                              docTitle: doc,
+                                              indices: [latestMaskedIndex],
+                                            },
+                                            'copy'
+                                          ),
+                                      },
+                                      {
+                                        id: 'move',
+                                        label: 'Move',
+                                        icon: <Move className="w-4 h-4" />,
+                                        onClick: () =>
+                                          openTransferDialog(
+                                            {
+                                              bucketType: 'person',
+                                              docKey: key,
+                                              docTitle: doc,
+                                              indices: [latestMaskedIndex],
+                                            },
+                                            'move'
+                                          ),
+                                      },
+                                      {
+                                        id: 'download',
+                                        label: 'Download',
+                                        icon: <Download className="w-4 h-4" />,
+                                        onClick: () =>
+                                          void downloadStoredDocument(
+                                            latestMasked,
+                                            'Masked Aadhaar downloaded.'
+                                          ),
+                                      },
+                                      {
+                                        id: 'delete',
+                                        label: 'Delete',
+                                        icon: <Trash2 className="w-4 h-4" />,
+                                        onClick: () =>
+                                          void handleDeleteIndices('person', key, [latestMaskedIndex]),
+                                        danger: true,
+                                        dividerBefore: true,
+                                      },
+                                    ]}
+                                  />
+                                )}
                               </div>
                             </div>
                           )}
@@ -785,16 +1258,29 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     })}
                     {customDocs.map((doc) => {
                       const key = `custom_${categoryIndex}_${doc}`;
-                      const uploadedCount = getBucketFiles(bucket, key).length;
+                      const slotId = `person::${key}`;
+                      const files = getBucketFiles(bucket, key);
+                      const isSelected = selectedSlots.includes(slotId);
+                      const lp = slotLongPress.bind(
+                        () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                        files.length > 0
+                      );
                       return (
                         <ChecklistRow
                           key={key}
                           title={doc}
-                          uploadedCount={uploadedCount}
+                          uploadedCount={files.length}
+                          selectionActive={slotSelectionActive}
+                          selected={isSelected}
+                          longPress={lp}
+                          menuActions={
+                            files.length > 0 ? buildSlotMenuActions(doc, key, 'person', files) : []
+                          }
                           onAdd={() => openActions(doc, key, 'person', false)}
-                          onManage={() => openActions(doc, key, 'person', true)}
+                          onToggleSelect={() =>
+                            setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
+                          }
                           onView={() => openActions(doc, key, 'person', true)}
-                          onDelete={() => handleDeleteAllFilesForDoc(key, 'person')}
                         />
                       );
                     })}
@@ -823,8 +1309,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,image/*"
         multiple
+        accept="application/pdf,image/*"
         onChange={handleImportFiles}
         className="hidden"
       />
@@ -832,7 +1318,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       {/* Document Actions Modal */}
       {actionOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-lg p-6 space-y-5">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-lg p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h4 className="text-lg font-bold text-[#0F172A]">
@@ -840,13 +1326,17 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 </h4>
                 <p className="text-xs text-[#667085]">
                   {manageMode
-                    ? `${activeFiles.length} uploaded file(s)`
+                    ? `${activeFiles.length} uploaded file(s) · Hold any file to select`
                     : 'Upload PDFs/images or scan pages to PDF'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setActionOpen(false)}
+                onClick={() => {
+                  setSelectedModalIndices([]);
+                  setActionOpen(false);
+                }}
+                aria-label="Close document modal"
                 className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
               >
                 <X className="w-5 h-5" />
@@ -860,52 +1350,18 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             )}
 
             {!manageMode && (
-              <div className="space-y-3">
-                {/aadhaar|aadhar/i.test(activeDocTitle) ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {([
-                      ['front', 'Front Side', 'Choose Aadhaar front photo'],
-                      ['back', 'Back Side', 'Choose Aadhaar back photo'],
-                      ['pdf', 'Single PDF', 'Add one complete PDF file'],
-                    ] as const).map(([side, title, subtitle]) => (
-                      <button
-                        key={side}
-                        type="button"
-                        disabled={busyUpload}
-                        onClick={() => {
-                          aadhaarImportSideRef.current = side;
-                          const input = fileInputRef.current;
-                          if (input) {
-                            input.accept = side === 'pdf' ? 'application/pdf,.pdf' : 'image/*';
-                            input.multiple = false;
-                            input.click();
-                          }
-                        }}
-                        className="p-3 rounded-xl bg-[#F3EEFF] border border-[#DDD0FF] hover:bg-[#EDE5FF] hover:border-[#A78BFA] flex flex-col items-center gap-1.5 text-center transition-colors disabled:opacity-50"
-                      >
-                        <CloudUpload className="w-6 h-6 text-[#8060C8]" />
-                        <span className="font-bold text-sm text-[#39285F]">{title}</span>
-                        <span className="text-[10px] text-[#75658F]">{subtitle}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={busyUpload}
-                      onClick={() => {
-                        aadhaarImportSideRef.current = null;
-                        const input = fileInputRef.current;
-                        if (input) { input.accept = 'application/pdf,image/*'; input.multiple = true; input.click(); }
-                      }}
-                      className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
-                    >
-                      <CloudUpload className="w-7 h-7 text-[#0F766E]" />
-                      <span className="font-bold text-sm text-[#0F172A]">Import</span>
-                      <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
-                    </button>
-                    <button
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={busyUpload}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+                >
+                  <CloudUpload className="w-7 h-7 text-[#0F766E]" />
+                  <span className="font-bold text-sm text-[#0F172A]">Import</span>
+                  <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
+                </button>
+                <button
                   type="button"
                   disabled={busyUpload}
                   onClick={() => setScannerOpen(true)}
@@ -915,8 +1371,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   <span className="font-bold text-sm text-[#0F172A]">Google Scanner</span>
                   <span className="text-[11px] text-[#667085]">Auto detect and save as PDF</span>
                 </button>
-                  </div>
-                )}
               </div>
             )}
 
@@ -940,98 +1394,253 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 )}
               </div>
 
+              {modalSelectionActive && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#0F172A] tabular-nums">
+                      {selectedModalIndices.length} selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedModalIndices((prev) =>
+                          toggleSelectAllItems(
+                            activeFiles.map((_, idx) => idx),
+                            prev
+                          )
+                        )
+                      }
+                      className="text-[11px] font-semibold text-[#0F766E] hover:underline"
+                    >
+                      {selectedModalIndices.length === activeFiles.length ? 'Clear all' : 'Select all'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingUri)}
+                      onClick={() =>
+                        void shareMultipleDocuments(
+                          selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
+                          activeDocTitle
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share</span>
+                    </button>
+                    <FileActionMenu
+                      ariaLabel="More bulk file actions"
+                      buttonClassName="p-1.5 rounded-lg bg-white border border-[#CCFBF1] text-[#0F766E] hover:bg-[#F0FDFA]"
+                      actions={[
+                        {
+                          id: 'bulk-copy',
+                          label: 'Copy selected',
+                          icon: <Copy className="w-4 h-4" />,
+                          onClick: () =>
+                            openTransferDialog(
+                              {
+                                bucketType: activeBucketType,
+                                docKey: activeDocKey,
+                                docTitle: activeDocTitle,
+                                indices: selectedModalIndices,
+                              },
+                              'copy'
+                            ),
+                        },
+                        {
+                          id: 'bulk-move',
+                          label: 'Move selected',
+                          icon: <Move className="w-4 h-4" />,
+                          onClick: () =>
+                            openTransferDialog(
+                              {
+                                bucketType: activeBucketType,
+                                docKey: activeDocKey,
+                                docTitle: activeDocTitle,
+                                indices: selectedModalIndices,
+                              },
+                              'move'
+                            ),
+                        },
+                        {
+                          id: 'bulk-delete',
+                          label: 'Delete selected',
+                          icon: <Trash2 className="w-4 h-4" />,
+                          onClick: () =>
+                            void handleDeleteIndices(activeBucketType, activeDocKey, selectedModalIndices),
+                          danger: true,
+                          dividerBefore: true,
+                        },
+                      ]}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedModalIndices([])}
+                      className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {activeFiles.length === 0 ? (
                 <p className="text-xs text-[#667085] py-2">No documents uploaded yet.</p>
               ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto">
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
                   {activeFiles.map((file, idx) => {
                     const maskedFile = isMaskedAadhaarFile(file);
+                    const isAadhaarDoc = /aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey);
+                    const isSelected = selectedModalIndices.includes(idx);
+                    const lp = modalLongPress.bind(() =>
+                      setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx))
+                    );
+
+                    const fileActions: FileMenuAction[] = [
+                      {
+                        id: 'select',
+                        label: isSelected ? 'Deselect' : 'Select',
+                        icon: <CheckSquare className="w-4 h-4" />,
+                        onClick: () =>
+                          setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx)),
+                      },
+                      {
+                        id: 'share',
+                        label: 'Share',
+                        icon: <Share2 className="w-4 h-4" />,
+                        onClick: () => void shareStoredDocument(file),
+                        disabled: sharingUri === file.uri,
+                      },
+                      {
+                        id: 'rename',
+                        label: 'Rename',
+                        icon: <Pencil className="w-4 h-4" />,
+                        onClick: () =>
+                          setRenameTarget({
+                            bucketType: activeBucketType,
+                            docKey: activeDocKey,
+                            fileIndex: idx,
+                            currentName: file.name,
+                          }),
+                      },
+                      {
+                        id: 'copy',
+                        label: 'Copy',
+                        icon: <Copy className="w-4 h-4" />,
+                        onClick: () =>
+                          openTransferDialog(
+                            {
+                              bucketType: activeBucketType,
+                              docKey: activeDocKey,
+                              docTitle: activeDocTitle,
+                              indices: [idx],
+                            },
+                            'copy'
+                          ),
+                      },
+                      {
+                        id: 'move',
+                        label: 'Move',
+                        icon: <Move className="w-4 h-4" />,
+                        onClick: () =>
+                          openTransferDialog(
+                            {
+                              bucketType: activeBucketType,
+                              docKey: activeDocKey,
+                              docTitle: activeDocTitle,
+                              indices: [idx],
+                            },
+                            'move'
+                          ),
+                      },
+                      {
+                        id: 'download',
+                        label: 'Download',
+                        icon: <Download className="w-4 h-4" />,
+                        onClick: () => void downloadStoredDocument(file),
+                      },
+                    ];
+
+                    if (isAadhaarDoc && !maskedFile) {
+                      fileActions.push({
+                        id: 'mask',
+                        label: 'Mask Aadhaar',
+                        icon: <ShieldCheck className="w-4 h-4" />,
+                        onClick: async () => {
+                          const resolved = await resolveMediaUrl(file.uri);
+                          if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
+                          else setActionError('Could not open this Aadhaar file for masking.');
+                        },
+                      });
+                    }
+
+                    fileActions.push({
+                      id: 'delete',
+                      label: 'Delete',
+                      icon: <Trash2 className="w-4 h-4" />,
+                      onClick: () => void handleDeleteIndices(activeBucketType, activeDocKey, [idx]),
+                      danger: true,
+                      dividerBefore: true,
+                    });
+
                     return (
                       <div
                         key={`${file.uri}-${idx}`}
-                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border ${
-                          maskedFile
-                            ? 'bg-[#ECFDF5]/60 border-[#A7F3D0]'
-                            : 'bg-[#F8FAFC] border-[#E4E7EC]'
+                        onPointerDown={lp.onPointerDown}
+                        onPointerMove={lp.onPointerMove}
+                        onPointerUp={lp.onPointerUp}
+                        onPointerCancel={lp.onPointerCancel}
+                        onPointerLeave={lp.onPointerLeave}
+                        onContextMenu={lp.onContextMenu}
+                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors select-none ${
+                          isSelected
+                            ? 'bg-[#F0FDFA] border-[#0F766E]'
+                            : maskedFile
+                              ? 'bg-[#ECFDF5]/60 border-[#A7F3D0]'
+                              : 'bg-[#F8FAFC] border-[#E4E7EC]'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {maskedFile ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (lp.consumeClick()) return;
+                            if (modalSelectionActive) {
+                              setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx));
+                            } else {
+                              void openStoredDocument(file);
+                            }
+                          }}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                          title={modalSelectionActive ? 'Toggle selection' : 'Open document'}
+                        >
+                          {modalSelectionActive ? (
+                            isSelected ? (
+                              <CheckSquare className="w-5 h-5 text-[#0F766E] shrink-0" />
+                            ) : (
+                              <Square className="w-5 h-5 text-[#98A2B3] shrink-0" />
+                            )
+                          ) : maskedFile ? (
                             <ShieldCheck className="w-5 h-5 text-[#047857] shrink-0" />
                           ) : (
                             <FileText className="w-5 h-5 text-[#0F766E] shrink-0" />
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void openStoredDocument(file)}
-                            className="min-w-0 text-left"
-                            title="Open document"
-                          >
+                          <div className="min-w-0">
                             <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
-                            <p className={`text-[10px] ${maskedFile ? 'text-[#047857] font-semibold' : 'text-[#667085]'}`}>
+                            <p
+                              className={`text-[10px] ${
+                                maskedFile ? 'text-[#047857] font-semibold' : 'text-[#667085]'
+                              }`}
+                            >
                               {file.source}
                             </p>
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void openStoredDocument(file)}
-                            className="p-1.5 rounded-lg text-[#0F172A] hover:bg-white"
-                            title="View document"
-                            aria-label={`View ${file.name}`}
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={sharingUri === file.uri}
-                            onClick={() => void shareStoredDocument(file)}
-                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-50"
-                            title="Share document"
-                            aria-label={`Share ${file.name}`}
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
-                          {/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) && !maskedFile && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const resolved = await resolveMediaUrl(file.uri);
-                                if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
-                                else setActionError('Could not open this Aadhaar file for masking.');
-                              }}
-                              className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] hover:bg-[#CCFBF1]/60"
-                              title="Create a masked Aadhaar copy"
-                            >
-                              Mask
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('copy'); setTransferOpen(true); }}
-                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
-                            title="Copy to another folder"
-                          >
-                            <Copy className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { setTransferIndex(idx); setTransferTarget(''); setTransferMode('move'); setTransferOpen(true); }}
-                            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
-                            title="Move to another folder"
-                          >
-                            <Move className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSingleFile(idx)}
-                            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                          </div>
+                        </button>
+                        <FileActionMenu
+                          ariaLabel={`More options for ${file.name}`}
+                          actions={fileActions}
+                        />
                       </div>
                     );
                   })}
@@ -1074,39 +1683,103 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
           </div>
         </div>
       )}
-      {transferOpen && (
+
+      {/* Copy / Move Document Dialog */}
+      {transferOpen && transferSource && (
         <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5">
-            <h3 className="text-base font-bold text-[#0F172A]">Copy / Move Document</h3>
-            <p className="text-xs text-[#667085]">Choose any other document folder for this customer.</p>
-            <select value={transferTarget} onChange={(e) => setTransferTarget(e.target.value)} className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]">
+            <h3 className="text-base font-bold text-[#0F172A]">
+              {transferMode === 'copy' ? 'Copy' : 'Move'}{' '}
+              {transferSource.indices.length > 1
+                ? `${transferSource.indices.length} Documents`
+                : 'Document'}
+            </h3>
+            <p className="text-xs text-[#667085]">
+              Choose any destination folder for this customer or Extra Documents.
+            </p>
+            <select
+              value={transferTarget}
+              onChange={(e) => setTransferTarget(e.target.value)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+            >
               <option value="">Select destination folder</option>
               <optgroup label="Customer document folders">
                 {documentTargets.map((item) => {
                   const value = `${item.bucketName}::${item.key}`;
-                  const currentBucket = activeBucketType === 'person' ? `person_${selectedPerson}` : activeBucketType === 'property' ? 'propertyDocuments' : 'otherDocuments';
-                  return value !== `${currentBucket}::${activeDocKey}` ? <option key={value} value={value}>{item.label}</option> : null;
+                  const sourceBucket = getBucketName(transferSource.bucketType);
+                  return value !== `${sourceBucket}::${transferSource.docKey}` ? (
+                    <option key={value} value={value}>
+                      {item.label}
+                    </option>
+                  ) : null;
                 })}
               </optgroup>
               <optgroup label="Extra Documents">
                 <option value="__extraDocs::__root__">Extra Documents · All Documents</option>
                 {getExtraDocsData().folders.map((folder) => (
-                  <option key={folder.id} value={`__extraDocs::${folder.id}`}>Extra Documents · {folder.name}</option>
+                  <option key={folder.id} value={`__extraDocs::${folder.id}`}>
+                    Extra Documents · {folder.name}
+                  </option>
                 ))}
               </optgroup>
             </select>
             <div className="flex gap-2">
-              <button type="button" onClick={() => setTransferMode('copy')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${transferMode === 'copy' ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]' : 'border-[#E4E7EC] text-[#475467]'}`}>Copy</button>
-              <button type="button" onClick={() => setTransferMode('move')} className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${transferMode === 'move' ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]' : 'border-[#E4E7EC] text-[#475467]'}`}>Move</button>
+              <button
+                type="button"
+                onClick={() => setTransferMode('copy')}
+                className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                  transferMode === 'copy'
+                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E4E7EC] text-[#475467]'
+                }`}
+              >
+                Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setTransferMode('move')}
+                className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                  transferMode === 'move'
+                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E4E7EC] text-[#475467]'
+                }`}
+              >
+                Move
+              </button>
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setTransferOpen(false)} className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]">Cancel</button>
-              <button type="button" disabled={!transferTarget || busyUpload} onClick={() => void handleTransferToFolder()} className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{busyUpload ? 'Working…' : 'Continue'}</button>
+              <button
+                type="button"
+                onClick={() => setTransferOpen(false)}
+                className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!transferTarget || busyUpload}
+                onClick={() => void handleTransferToFolder()}
+                className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {busyUpload ? 'Working…' : 'Continue'}
+              </button>
             </div>
           </div>
         </div>
       )}
-      {/* Interactive Document Scanner Modal */}
+
+      {/* Rename Document Modal */}
+      {renameTarget && (
+        <RenameModal
+          title="Rename document"
+          currentName={renameTarget.currentName}
+          busy={renaming}
+          onCancel={() => setRenameTarget(null)}
+          onSave={handleRenameSubmit}
+        />
+      )}
+
+      {/* Interactive Aadhaar Masking Modal */}
       {aadhaarMaskFile && (
         <AadhaarMaskModal
           fileUrl={aadhaarMaskFile.url}
@@ -1119,7 +1792,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               return {
                 ...bucket,
                 [activeDocKey]: true,
-                [`files_${activeDocKey}`]: [...existing, { uri, name: fileName, source: 'Masked Aadhaar' }],
+                [`files_${activeDocKey}`]: [
+                  ...existing,
+                  { uri, name: fileName, source: 'Masked Aadhaar' },
+                ],
               };
             });
             setAadhaarMaskFile(null);
@@ -1128,6 +1804,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         />
       )}
 
+      {/* Interactive Document Scanner Modal */}
       {scannerOpen && (
         <DocumentScannerModal
           docTitle={activeDocTitle}
@@ -1142,63 +1819,87 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 interface ChecklistRowProps {
   title: string;
   uploadedCount: number;
+  selectionActive: boolean;
+  selected: boolean;
+  longPress: ReturnType<ReturnType<typeof useLongPressController>['bind']>;
+  menuActions: FileMenuAction[];
   onView: () => void;
-  onManage: () => void;
-  onDelete: () => void;
+  onToggleSelect: () => void;
   onAdd: () => void;
 }
 
 const ChecklistRow: React.FC<ChecklistRowProps> = ({
   title,
   uploadedCount,
+  selectionActive,
+  selected,
+  longPress,
+  menuActions,
   onView,
-  onManage,
-  onDelete,
+  onToggleSelect,
   onAdd,
 }) => (
-  <div className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#CBD5E1] px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors">
+  <div
+    onPointerDown={longPress.onPointerDown}
+    onPointerMove={longPress.onPointerMove}
+    onPointerUp={longPress.onPointerUp}
+    onPointerCancel={longPress.onPointerCancel}
+    onPointerLeave={longPress.onPointerLeave}
+    onContextMenu={longPress.onContextMenu}
+    className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors select-none ${
+      selected
+        ? 'bg-[#F0FDFA] border-[#0F766E]'
+        : 'bg-white border-[#E4E7EC] hover:border-[#CBD5E1]'
+    }`}
+  >
     <button
       type="button"
-      onClick={uploadedCount > 0 ? onView : onAdd}
+      onClick={() => {
+        if (longPress.consumeClick()) return;
+        if (uploadedCount === 0) {
+          onAdd();
+        } else if (selectionActive) {
+          onToggleSelect();
+        } else {
+          onView();
+        }
+      }}
       className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-      title={uploadedCount > 0 ? 'Open document' : 'Add document'}
+      title={uploadedCount > 0 ? 'Open document (hold to select)' : 'Add document'}
     >
       <div
         className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-          uploadedCount > 0 ? 'bg-[#ECFDF5] text-[#047857]' : 'bg-[#F0FDFA] text-[#0F766E]'
+          selected
+            ? 'bg-[#0F766E] text-white'
+            : uploadedCount > 0
+              ? 'bg-[#ECFDF5] text-[#047857]'
+              : 'bg-[#F0FDFA] text-[#0F766E]'
         }`}
       >
-        <FileText className="w-4 h-4" />
+        {selectionActive && uploadedCount > 0 ? (
+          selected ? (
+            <CheckSquare className="w-4 h-4" />
+          ) : (
+            <Square className="w-4 h-4" />
+          )
+        ) : (
+          <FileText className="w-4 h-4" />
+        )}
       </div>
       <div className="min-w-0">
         <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
-        <p className={`text-[11px] ${uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'}`}>
+        <p
+          className={`text-[11px] ${
+            uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'
+          }`}
+        >
           {uploadedCount > 0 ? `${uploadedCount} file(s) uploaded` : 'Awaiting document'}
         </p>
       </div>
     </button>
     <div className="flex items-center gap-1 shrink-0">
       {uploadedCount > 0 ? (
-        <>
-          <button
-            type="button"
-            onClick={onManage}
-            className="p-1.5 rounded-lg text-[#0F766E] hover:bg-[#F0FDFA]"
-            title="Manage / share uploaded files"
-            aria-label={`Manage files for ${title}`}
-          >
-            <FolderOpen className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
-            title="Delete uploaded document"
-            aria-label={`Delete ${title}`}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </>
+        <FileActionMenu ariaLabel={`More options for ${title}`} actions={menuActions} />
       ) : (
         <button
           type="button"

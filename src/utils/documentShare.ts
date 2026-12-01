@@ -1,8 +1,39 @@
+import JSZip from 'jszip';
+
 export type ShareOrDownloadResult = 'shared' | 'downloaded' | 'cancelled';
+
+export interface ShareableMediaItem {
+  blob: Blob;
+  fileName: string;
+  mimeType?: string;
+}
+
+declare global {
+  interface Window {
+    AndroidFileDownloader?: {
+      saveBase64File: (base64: string, fileName: string, mimeType: string) => boolean;
+      shareBase64File?: (base64: string, fileName: string, mimeType: string) => boolean;
+      shareMultipleBase64Files?: (filesJson: string) => boolean;
+    };
+  }
+}
 
 function sanitizeDocumentFileName(name: string, fallback = 'Document.pdf'): string {
   const cleaned = (name || fallback).replace(/[\\/:*?"<>|]/g, '_').trim();
   return cleaned || fallback;
+}
+
+function inferMimeType(blob: Blob, fileName: string, mimeType?: string): string {
+  if (mimeType) return mimeType;
+  if (blob.type) return blob.type;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  return 'application/octet-stream';
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -23,8 +54,7 @@ export async function downloadDocumentBlob(
   mimeType?: string
 ): Promise<void> {
   const safeName = sanitizeDocumentFileName(fileName);
-  const resolvedMime =
-    mimeType || blob.type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+  const resolvedMime = inferMimeType(blob, safeName, mimeType);
 
   if (window.AndroidFileDownloader?.saveBase64File) {
     const base64 = await blobToBase64(blob);
@@ -51,25 +81,59 @@ export async function shareDocumentBlob(
   fileName: string,
   mimeType?: string
 ): Promise<ShareOrDownloadResult> {
-  const safeName = sanitizeDocumentFileName(fileName);
-  const resolvedMime =
-    mimeType || blob.type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+  return shareMultipleMediaBlobs([{ blob, fileName, mimeType }]);
+}
 
-  if (window.AndroidFileDownloader?.shareBase64File) {
-    const base64 = await blobToBase64(blob);
-    const shared = window.AndroidFileDownloader.shareBase64File(base64, safeName, resolvedMime);
+export async function shareMultipleMediaBlobs(
+  items: ShareableMediaItem[],
+  shareTitle?: string
+): Promise<ShareOrDownloadResult> {
+  if (items.length === 0) return 'cancelled';
+
+  const normalized = items.map((item, idx) => {
+    const safeName = sanitizeDocumentFileName(item.fileName, `File_${idx + 1}`);
+    const resolvedMime = inferMimeType(item.blob, safeName, item.mimeType);
+    return { blob: item.blob, safeName, resolvedMime };
+  });
+
+  // 1. Native Android Share Sheet (WhatsApp, Gmail, Drive, Telegram, Bluetooth, all installed apps)
+  if (normalized.length === 1 && window.AndroidFileDownloader?.shareBase64File) {
+    const one = normalized[0];
+    const base64 = await blobToBase64(one.blob);
+    const shared = window.AndroidFileDownloader.shareBase64File(
+      base64,
+      one.safeName,
+      one.resolvedMime
+    );
+    if (shared) return 'shared';
+  } else if (normalized.length > 1 && window.AndroidFileDownloader?.shareMultipleBase64Files) {
+    const payload = await Promise.all(
+      normalized.map(async (item) => ({
+        base64: await blobToBase64(item.blob),
+        name: item.safeName,
+        mime: item.resolvedMime,
+      }))
+    );
+    const shared = window.AndroidFileDownloader.shareMultipleBase64Files(JSON.stringify(payload));
     if (shared) return 'shared';
   }
 
-  if (typeof File !== 'undefined' && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+  // 2. Web Share API with files (opens native OS Share Sheet with WhatsApp & installed apps on mobile browsers)
+  if (
+    typeof File !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function'
+  ) {
     try {
-      const file = new File([blob], safeName, { type: resolvedMime });
+      const files = normalized.map(
+        (item) => new File([item.blob], item.safeName, { type: item.resolvedMime })
+      );
       const canShareFiles =
-        typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+        typeof navigator.canShare !== 'function' || navigator.canShare({ files });
       if (canShareFiles) {
         await navigator.share({
-          files: [file],
-          title: safeName,
+          files,
+          title: shareTitle || (files.length === 1 ? files[0].name : `${files.length} files`),
         });
         return 'shared';
       }
@@ -77,10 +141,22 @@ export async function shareDocumentBlob(
       if (error instanceof DOMException && error.name === 'AbortError') {
         return 'cancelled';
       }
-      // Fall through to native/browser download so the user can share the saved file
+      // Fall through to download fallback
     }
   }
 
-  await downloadDocumentBlob(blob, safeName, resolvedMime);
+  // 3. Fallback download (single file directly, or ZIP archive for multiple files)
+  if (normalized.length === 1) {
+    const one = normalized[0];
+    await downloadDocumentBlob(one.blob, one.safeName, one.resolvedMime);
+    return 'downloaded';
+  }
+
+  const zip = new JSZip();
+  normalized.forEach((item, index) => {
+    zip.file(`${index + 1}_${item.safeName}`, item.blob);
+  });
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  await downloadDocumentBlob(zipBlob, `SharedFiles_${Date.now()}.zip`, 'application/zip');
   return 'downloaded';
 }

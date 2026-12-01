@@ -211,6 +211,24 @@ export async function deleteMediaRecord(uri: string): Promise<void> {
   db.close();
 }
 
+export async function renameMediaRecord(uri: string, newName: string): Promise<string | null> {
+  const trimmed = newName.trim();
+  if (!trimmed || !uri.startsWith('idb://')) return null;
+  const id = uri.slice('idb://'.length);
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_MEDIA, 'readwrite');
+  const store = tx.objectStore(STORE_MEDIA);
+  const existing = await reqPromise<StoredMediaRecord | undefined>(store.get(id));
+  if (!existing) {
+    db.close();
+    return null;
+  }
+  store.put({ ...existing, name: trimmed });
+  await txPromise(tx);
+  db.close();
+  return trimmed;
+}
+
 export async function resolveMediaUrl(uri: string): Promise<{ url: string; mimeType: string; name: string } | null> {
   if (!uri) return null;
   if (!uri.startsWith('idb://')) {

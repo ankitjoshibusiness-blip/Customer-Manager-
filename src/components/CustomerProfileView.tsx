@@ -6,12 +6,15 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
+  Download,
   FileSpreadsheet,
   Film,
   Grid,
   Image as ImageIcon,
   List,
   MoreVertical,
+  Move,
   Pencil,
   Plus,
   Share2,
@@ -30,9 +33,16 @@ import type {
 import {
   deleteMediaRecord,
   getMediaRecord,
+  renameMediaRecord,
   resolveMediaUrl,
   saveMediaBlob,
 } from '../services/db';
+import {
+  duplicateMedia,
+  getExtraDocsData,
+  makeExtraDocId,
+  saveExtraDocsData,
+} from '../services/extraDocs';
 import { exportCustomerProfilePdf } from '../services/pdfExport';
 import { triggerBlobDownload } from '../services/backup';
 import {
@@ -40,7 +50,18 @@ import {
   getCustomerInitials,
   normalizeCustomerStatus,
 } from '../utils/customerFilter';
+import {
+  downloadDocumentBlob,
+  shareMultipleMediaBlobs,
+} from '../utils/documentShare';
+import {
+  normalizeRenamedFilename,
+  toggleSelectAllItems,
+  toggleSelectionItem,
+  useLongPressController,
+} from '../utils/fileActions';
 import { CustomerChecklist } from './CustomerChecklist';
+import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { GpsCameraModal } from './GpsCameraModal';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
 import {
@@ -51,6 +72,7 @@ import {
 
 interface CustomerProfileViewProps {
   customer: Customer;
+  customers?: Customer[];
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => Promise<void>;
@@ -69,6 +91,7 @@ const VISIBLE_TABS_KEY = 'customer_manager_visible_tabs';
 
 export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   customer,
+  customers = [],
   onBack,
   onEdit,
   onDelete,
@@ -99,9 +122,17 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [selectedPhotos, setSelectedPhotos] = useState<string[]>([]);
   const [selectedVideos, setSelectedVideos] = useState<string[]>([]);
   const [showDeleteMediaConfirm, setShowDeleteMediaConfirm] = useState(false);
+  const [pendingDeleteUris, setPendingDeleteUris] = useState<string[] | null>(null);
+  const [renameMediaTarget, setRenameMediaTarget] = useState<{ uri: string; name: string } | null>(null);
+  const [mediaTransferState, setMediaTransferState] = useState<{
+    uris: string[];
+    mode: 'copy' | 'move';
+  } | null>(null);
+  const [mediaTransferTarget, setMediaTransferTarget] = useState('');
+  const [mediaActionBusy, setMediaActionBusy] = useState(false);
+  const [mediaToast, setMediaToast] = useState('');
   const [showDeleteCustomerConfirm, setShowDeleteCustomerConfirm] = useState(false);
   const [showCustomerActions, setShowCustomerActions] = useState(false);
-  const [mediaActionsOpen, setMediaActionsOpen] = useState(false);
 
   // Camera & photo crop modals
   const [showPhotoCrop, setShowPhotoCrop] = useState(false);
@@ -127,8 +158,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Resolved URLs map for idb:// media
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, { url: string; name: string }>>({});
   const attachInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaLongPressTimerRef = useRef<number | null>(null);
-  const longPressHandledRef = useRef(false);
+  const longPress = useLongPressController();
+
+  const flashMediaToast = (message: string) => {
+    setMediaToast(message);
+    window.setTimeout(() => {
+      setMediaToast((prev) => (prev === message ? '' : prev));
+    }, 3000);
+  };
 
   // Capture the device Back event before the app-level fallback handler.
   useEffect(() => {
@@ -143,10 +180,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       else if (photoViewerState) setPhotoViewerState(null);
       else if (showGpsCamera) setShowGpsCamera(false);
       else if (showPhotoCrop) setShowPhotoCrop(false);
+      else if (renameMediaTarget) setRenameMediaTarget(null);
+      else if (mediaTransferState) setMediaTransferState(null);
       else if (showNavSettings) setShowNavSettings(false);
-      else if (showDeleteMediaConfirm) setShowDeleteMediaConfirm(false);
-      else if (showDeleteCustomerConfirm) setShowDeleteCustomerConfirm(false);
-      else if (selectionMode) {
+      else if (showDeleteMediaConfirm) {
+        setShowDeleteMediaConfirm(false);
+        setPendingDeleteUris(null);
+      } else if (showDeleteCustomerConfirm) setShowDeleteCustomerConfirm(false);
+      else if (selectionMode || selectedPhotos.length > 0 || selectedVideos.length > 0) {
         setSelectionMode(false);
         setSelectedPhotos([]);
         setSelectedVideos([]);
@@ -156,7 +197,24 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [docViewerState, videoViewerUrl, photoViewerState, showGpsCamera, showPhotoCrop, showNavSettings, showDeleteMediaConfirm, showDeleteCustomerConfirm, selectionMode, selectedPersonIdx, profileTab, onBack]);
+  }, [
+    docViewerState,
+    videoViewerUrl,
+    photoViewerState,
+    showGpsCamera,
+    showPhotoCrop,
+    renameMediaTarget,
+    mediaTransferState,
+    showNavSettings,
+    showDeleteMediaConfirm,
+    showDeleteCustomerConfirm,
+    selectionMode,
+    selectedPhotos.length,
+    selectedVideos.length,
+    selectedPersonIdx,
+    profileTab,
+    onBack,
+  ]);
 
   useEffect(() => {
     setNoteDraft(customer.notes);
@@ -167,6 +225,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     setSelectionMode(false);
     setSelectedPhotos([]);
     setSelectedVideos([]);
+    setPendingDeleteUris(null);
+    setRenameMediaTarget(null);
+    setMediaTransferState(null);
   }, [customer.id, profileTab]);
 
   const photoList = useMemo(
@@ -221,33 +282,27 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const activeMediaFiles = mediaSubTab === 0 ? photoList : videoList;
   const activeSelectedMedia = mediaSubTab === 0 ? selectedPhotos : selectedVideos;
 
-  const startMediaLongPress = (uri: string) => {
-    longPressHandledRef.current = false;
-    if (mediaLongPressTimerRef.current !== null) window.clearTimeout(mediaLongPressTimerRef.current);
-    mediaLongPressTimerRef.current = window.setTimeout(() => {
-      longPressHandledRef.current = true;
-      setSelectionMode(true);
-      toggleMediaSelection(uri);
-    }, 450);
-  };
-
-  const cancelMediaLongPress = () => {
-    if (mediaLongPressTimerRef.current !== null) {
-      window.clearTimeout(mediaLongPressTimerRef.current);
-      mediaLongPressTimerRef.current = null;
-    }
-  };
-
   const toggleMediaSelection = (uri: string) => {
     if (mediaSubTab === 0) {
-      setSelectedPhotos((prev) =>
-        prev.includes(uri) ? prev.filter((x) => x !== uri) : [...prev, uri]
-      );
+      setSelectedPhotos((prev) => toggleSelectionItem(prev, uri));
     } else {
-      setSelectedVideos((prev) =>
-        prev.includes(uri) ? prev.filter((x) => x !== uri) : [...prev, uri]
-      );
+      setSelectedVideos((prev) => toggleSelectionItem(prev, uri));
     }
+  };
+
+  const startHoldSelectMedia = (uri: string) => {
+    setSelectionMode(true);
+    if (mediaSubTab === 0) {
+      setSelectedPhotos((prev) => (prev.includes(uri) ? prev : [...prev, uri]));
+    } else {
+      setSelectedVideos((prev) => (prev.includes(uri) ? prev : [...prev, uri]));
+    }
+  };
+
+  const clearMediaSelection = () => {
+    setSelectionMode(false);
+    setSelectedPhotos([]);
+    setSelectedVideos([]);
   };
 
   const handleAttachMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -268,57 +323,169 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     e.target.value = '';
   };
 
-  const handleDownloadSelectedMedia = async () => {
-    if (activeSelectedMedia.length === 0) return;
-    if (activeSelectedMedia.length === 1) {
-      const rec = await getMediaRecord(activeSelectedMedia[0]);
-      if (rec) triggerBlobDownload(rec.blob, rec.name);
+  const handleDownloadMediaUris = async (uris: string[]) => {
+    if (uris.length === 0) return;
+    setMediaActionBusy(true);
+    try {
+      if (uris.length === 1) {
+        const rec = await getMediaRecord(uris[0]);
+        if (rec) {
+          await downloadDocumentBlob(rec.blob, rec.name, rec.mimeType);
+          flashMediaToast('Downloaded to device.');
+        }
+        return;
+      }
+      const zip = new JSZip();
+      for (let i = 0; i < uris.length; i++) {
+        const rec = await getMediaRecord(uris[i]);
+        if (rec) {
+          zip.file(`${i + 1}_${rec.name}`, rec.blob);
+        }
+      }
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      await downloadDocumentBlob(zipBlob, `CustomerMedia_${Date.now()}.zip`, 'application/zip');
+      flashMediaToast(`Downloaded ${uris.length} files.`);
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+  const handleShareMediaUris = async (uris: string[]) => {
+    if (uris.length === 0) return;
+    setMediaActionBusy(true);
+    try {
+      const items = [];
+      for (const uri of uris) {
+        const rec = await getMediaRecord(uri);
+        if (rec) {
+          items.push({ blob: rec.blob, fileName: rec.name, mimeType: rec.mimeType });
+        }
+      }
+      if (items.length === 0) return;
+      const outcome = await shareMultipleMediaBlobs(items, `${customer.name} Media`);
+      if (outcome === 'downloaded') {
+        flashMediaToast('Saved to device — ready to share.');
+      }
+    } catch (error) {
+      flashMediaToast(error instanceof Error ? error.message : 'Could not share selected files.');
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+  const handleRenameMedia = async (requestedName: string) => {
+    if (!renameMediaTarget) return;
+    const normalized = normalizeRenamedFilename(renameMediaTarget.name, requestedName);
+    setMediaActionBusy(true);
+    try {
+      const updated = await renameMediaRecord(renameMediaTarget.uri, normalized);
+      if (updated) {
+        setResolvedUrls((prev) => {
+          const cur = prev[renameMediaTarget.uri];
+          if (!cur) return prev;
+          return { ...prev, [renameMediaTarget.uri]: { ...cur, name: updated } };
+        });
+        flashMediaToast(`Renamed to ${updated}`);
+      }
+      setRenameMediaTarget(null);
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+  const handleTransferMedia = async () => {
+    if (!mediaTransferState || !mediaTransferTarget || mediaTransferState.uris.length === 0) return;
+    setMediaActionBusy(true);
+    try {
+      const { uris, mode } = mediaTransferState;
+      if (mediaTransferTarget.startsWith('__extraDocs::')) {
+        const folderValue = mediaTransferTarget.slice('__extraDocs::'.length);
+        const folderId = folderValue === '__root__' ? null : folderValue;
+        const extraData = getExtraDocsData();
+        const added = [];
+        for (const uri of uris) {
+          const rec = await getMediaRecord(uri);
+          const name = rec?.name || resolvedUrls[uri]?.name || 'Media_file';
+          const targetUri = mode === 'copy' ? await duplicateMedia(uri, name) : uri;
+          added.push({
+            id: makeExtraDocId(),
+            folderId,
+            name,
+            uri: targetUri,
+            source: `From ${customer.name}`,
+            createdAt: Date.now(),
+          });
+        }
+        saveExtraDocsData({ ...extraData, files: [...extraData.files, ...added] });
+      } else if (mediaTransferTarget.startsWith('__customer::')) {
+        const destId = Number(mediaTransferTarget.slice('__customer::'.length));
+        const destCustomer = customers.find((c) => c.id === destId);
+        if (!destCustomer) return;
+        const transferredUris: string[] = [];
+        for (const uri of uris) {
+          const rec = await getMediaRecord(uri);
+          const name = rec?.name || resolvedUrls[uri]?.name || 'Media_file';
+          transferredUris.push(mode === 'copy' ? await duplicateMedia(uri, name) : uri);
+        }
+        if (mediaSubTab === 0) {
+          const destPhotos = destCustomer.photos.split('|').filter(Boolean);
+          await onCustomerUpdate({
+            ...destCustomer,
+            photos: Array.from(new Set([...destPhotos, ...transferredUris])).join('|'),
+          });
+        } else {
+          const destVideos = destCustomer.videos.split('|').filter(Boolean);
+          await onCustomerUpdate({
+            ...destCustomer,
+            videos: Array.from(new Set([...destVideos, ...transferredUris])).join('|'),
+          });
+        }
+      }
+
+      if (mode === 'move') {
+        const removeSet = new Set(uris);
+        if (mediaSubTab === 0) {
+          const remaining = photoList.filter((u) => !removeSet.has(u)).join('|');
+          await onCustomerUpdate({ ...customer, photos: remaining });
+        } else {
+          const remaining = videoList.filter((u) => !removeSet.has(u)).join('|');
+          await onCustomerUpdate({ ...customer, videos: remaining });
+        }
+      }
+
+      flashMediaToast(
+        `${mode === 'copy' ? 'Copied' : 'Moved'} ${uris.length} ${mediaSubTab === 0 ? 'photo(s)' : 'video(s)'}.`
+      );
+      setMediaTransferState(null);
+      setMediaTransferTarget('');
+      clearMediaSelection();
+    } finally {
+      setMediaActionBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteMedia = async () => {
+    const targets = pendingDeleteUris ?? activeSelectedMedia;
+    if (targets.length === 0) {
+      setShowDeleteMediaConfirm(false);
+      setPendingDeleteUris(null);
       return;
     }
-    const zip = new JSZip();
-    for (let i = 0; i < activeSelectedMedia.length; i++) {
-      const rec = await getMediaRecord(activeSelectedMedia[i]);
-      if (rec) {
-        zip.file(`${i + 1}_${rec.name}`, rec.blob);
-      }
-    }
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
-    triggerBlobDownload(zipBlob, `CustomerMedia_${Date.now()}.zip`);
-  };
-
-  const handleShareSelectedMedia = async () => {
-    if (activeSelectedMedia.length === 0) return;
-    const files: File[] = [];
-    for (const uri of activeSelectedMedia) {
-      const rec = await getMediaRecord(uri);
-      if (rec) {
-        files.push(new File([rec.blob], rec.name, { type: rec.mimeType }));
-      }
-    }
-    if (files.length > 0 && navigator.canShare && navigator.canShare({ files })) {
-      try {
-        await navigator.share({
-          files,
-          title: `${customer.name} Media`,
-        });
-        return;
-      } catch {
-        // fallback to download
-      }
-    }
-    await handleDownloadSelectedMedia();
-  };
-
-  const handleDeleteSelectedPhotos = async () => {
-    const toDelete = new Set(selectedPhotos);
+    const toDelete = new Set(targets);
     for (const uri of toDelete) {
       await deleteMediaRecord(uri);
     }
-    const remaining = photoList.filter((u) => !toDelete.has(u)).join('|');
-    await onCustomerUpdate({ ...customer, photos: remaining });
-    setSelectedPhotos([]);
-    setSelectionMode(false);
+    if (mediaSubTab === 0) {
+      const remaining = photoList.filter((u) => !toDelete.has(u)).join('|');
+      await onCustomerUpdate({ ...customer, photos: remaining });
+    } else {
+      const remaining = videoList.filter((u) => !toDelete.has(u)).join('|');
+      await onCustomerUpdate({ ...customer, videos: remaining });
+    }
+    setPendingDeleteUris(null);
+    clearMediaSelection();
     setShowDeleteMediaConfirm(false);
+    flashMediaToast(`Deleted ${targets.length} item(s).`);
   };
 
   const handleSaveNotes = async () => {
@@ -561,7 +728,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   onClick={() => setSelectedPersonIdx(0)}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                     selectedPersonIdx === 0
-                      ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
+                      ? 'bg-[#0F172A] text-white'
                       : 'bg-white border border-[#E4E7EC] text-[#475467] hover:text-[#0F172A]'
                   }`}
                 >
@@ -686,37 +853,80 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   {mediaSubTab === 0 ? 'Customer Photos' : 'Customer Videos'}
                 </h3>
                 <p className="text-xs text-[#667085] font-mono-nums">
-                  {activeMediaFiles.length} item(s) saved
+                  {activeMediaFiles.length} item(s) saved{activeMediaFiles.length > 0 ? ' · Hold any item to select' : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-2 relative">
-                {activeMediaFiles.length > 0 && (
-                  <div className="relative">
-                    <button type="button" onClick={() => setMediaActionsOpen((open) => !open)} aria-label="Media actions" aria-expanded={mediaActionsOpen} className="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]">
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
-                    {mediaActionsOpen && (
-                      <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl">
-                        {!selectionMode && <button type="button" onClick={() => { setSelectionMode(true); setMediaActionsOpen(false); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Select files</button>}
-                        {activeSelectedMedia.length > 0 && <>
-                          <button type="button" onClick={() => { setMediaActionsOpen(false); void handleDownloadSelectedMedia(); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Download selected</button>
-                          <button type="button" onClick={() => { setMediaActionsOpen(false); void handleShareSelectedMedia(); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#344054] hover:bg-[#F7F8FA]">Share selected</button>
-                          {mediaSubTab === 0 && <button type="button" onClick={() => { setMediaActionsOpen(false); setShowDeleteMediaConfirm(true); }} className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]">Delete selected</button>}
-                        </>}
-                      </div>
-                    )}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setGridMode((v) => !v)}
-                  className="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]"
-                  title="Toggle grid or list view"
-                  aria-label="Toggle grid or list view"
-                >
-                  {gridMode ? <List className="w-4 h-4" /> : <Grid className="w-4 h-4" />}
-                </button>
-              </div>
+              <FileActionMenu
+                ariaLabel={`${mediaSubTab === 0 ? 'Photos' : 'Videos'} section menu`}
+                buttonClassName="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]"
+                actions={[
+                  {
+                    id: 'toggle-select',
+                    label: selectionMode || activeSelectedMedia.length > 0 ? 'Exit selection' : 'Select items',
+                    icon: <Check className="w-4 h-4" />,
+                    disabled: activeMediaFiles.length === 0,
+                    onClick: () => {
+                      if (selectionMode || activeSelectedMedia.length > 0) {
+                        clearMediaSelection();
+                      } else {
+                        setSelectionMode(true);
+                      }
+                    },
+                  },
+                  {
+                    id: 'toggle-view',
+                    label: gridMode ? 'List view' : 'Grid view',
+                    icon: gridMode ? <List className="w-4 h-4" /> : <Grid className="w-4 h-4" />,
+                    onClick: () => setGridMode((v) => !v),
+                  },
+                  ...(activeSelectedMedia.length > 0
+                    ? [
+                        {
+                          id: 'bulk-share',
+                          label: `Share (${activeSelectedMedia.length})`,
+                          icon: <Share2 className="w-4 h-4" />,
+                          dividerBefore: true,
+                          onClick: () => void handleShareMediaUris(activeSelectedMedia),
+                        },
+                        {
+                          id: 'bulk-copy',
+                          label: 'Copy selected',
+                          icon: <Copy className="w-4 h-4" />,
+                          onClick: () => {
+                            setMediaTransferTarget('');
+                            setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'copy' });
+                          },
+                        },
+                        {
+                          id: 'bulk-move',
+                          label: 'Move selected',
+                          icon: <Move className="w-4 h-4" />,
+                          onClick: () => {
+                            setMediaTransferTarget('');
+                            setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'move' });
+                          },
+                        },
+                        {
+                          id: 'bulk-download',
+                          label: 'Download selected',
+                          icon: <Download className="w-4 h-4" />,
+                          onClick: () => void handleDownloadMediaUris(activeSelectedMedia),
+                        },
+                        {
+                          id: 'bulk-delete',
+                          label: 'Delete selected',
+                          icon: <Trash2 className="w-4 h-4" />,
+                          danger: true,
+                          dividerBefore: true,
+                          onClick: () => {
+                            setPendingDeleteUris([...activeSelectedMedia]);
+                            setShowDeleteMediaConfirm(true);
+                          },
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -750,10 +960,112 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               className="hidden"
             />
 
+            {mediaToast && (
+              <div
+                role="status"
+                className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-xs font-semibold text-[#047857]"
+              >
+                {mediaToast}
+              </div>
+            )}
+
             {(selectionMode || activeSelectedMedia.length > 0) && (
-              <div className="bg-[#F3EEFF] rounded-xl border border-[#DDD0FF] p-3 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#553C8B]">{activeSelectedMedia.length} {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'} selected</span>
-                <button type="button" onClick={() => { setSelectionMode(false); setSelectedPhotos([]); setSelectedVideos([]); setMediaActionsOpen(false); }} className="px-2.5 py-1.5 text-xs font-semibold text-[#75658F]">Cancel</button>
+              <div className="bg-[#F8FAFC] rounded-xl border border-[#E4E7EC] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[#0F172A]">
+                    {activeSelectedMedia.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = toggleSelectAllItems(activeMediaFiles, activeSelectedMedia);
+                      if (mediaSubTab === 0) setSelectedPhotos(next);
+                      else setSelectedVideos(next);
+                    }}
+                    className="text-xs font-semibold text-[#0F766E] hover:underline"
+                  >
+                    {activeSelectedMedia.length === activeMediaFiles.length ? 'Clear all' : 'Select all'}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeSelectedMedia.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={mediaActionBusy}
+                        onClick={() => void handleShareMediaUris(activeSelectedMedia)}
+                        className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share
+                      </button>
+                      <FileActionMenu
+                        ariaLabel="Selected media actions"
+                        buttonClassName="p-1.5 rounded-lg bg-white border border-[#E4E7EC] text-[#344054] hover:bg-[#F2F4F7]"
+                        actions={[
+                          ...(activeSelectedMedia.length === 1
+                            ? [
+                                {
+                                  id: 'sel-rename',
+                                  label: 'Rename',
+                                  icon: <Pencil className="w-4 h-4" />,
+                                  onClick: () => {
+                                    const uri = activeSelectedMedia[0];
+                                    setRenameMediaTarget({
+                                      uri,
+                                      name: resolvedUrls[uri]?.name || 'Media_file',
+                                    });
+                                  },
+                                },
+                              ]
+                            : []),
+                          {
+                            id: 'sel-copy',
+                            label: 'Copy',
+                            icon: <Copy className="w-4 h-4" />,
+                            onClick: () => {
+                              setMediaTransferTarget('');
+                              setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'copy' });
+                            },
+                          },
+                          {
+                            id: 'sel-move',
+                            label: 'Move',
+                            icon: <Move className="w-4 h-4" />,
+                            onClick: () => {
+                              setMediaTransferTarget('');
+                              setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'move' });
+                            },
+                          },
+                          {
+                            id: 'sel-download',
+                            label: 'Download',
+                            icon: <Download className="w-4 h-4" />,
+                            onClick: () => void handleDownloadMediaUris(activeSelectedMedia),
+                          },
+                          {
+                            id: 'sel-delete',
+                            label: 'Delete',
+                            icon: <Trash2 className="w-4 h-4" />,
+                            danger: true,
+                            dividerBefore: true,
+                            onClick: () => {
+                              setPendingDeleteUris([...activeSelectedMedia]);
+                              setShowDeleteMediaConfirm(true);
+                            },
+                          },
+                        ]}
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={clearMediaSelection}
+                    className="px-2.5 py-1.5 text-xs font-semibold text-[#667085] hover:text-[#0F172A]"
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
             )}
 
@@ -770,19 +1082,20 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {activeMediaFiles.map((uri, idx) => {
                   const resolved = resolvedUrls[uri];
+                  const fileName = resolved?.name || 'Media file';
                   const isSelected = activeSelectedMedia.includes(uri);
+                  const lp = longPress.bind(() => startHoldSelectMedia(uri));
                   return (
                     <div
                       key={uri}
-                      onTouchStart={() => startMediaLongPress(uri)}
-                      onTouchEnd={cancelMediaLongPress}
-                      onTouchMove={cancelMediaLongPress}
-                      onContextMenu={(event) => event.preventDefault()}
+                      onPointerDown={lp.onPointerDown}
+                      onPointerMove={lp.onPointerMove}
+                      onPointerUp={lp.onPointerUp}
+                      onPointerCancel={lp.onPointerCancel}
+                      onPointerLeave={lp.onPointerLeave}
+                      onContextMenu={lp.onContextMenu}
                       onClick={() => {
-                        if (longPressHandledRef.current) {
-                          longPressHandledRef.current = false;
-                          return;
-                        }
+                        if (lp.consumeClick()) return;
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
                         } else if (mediaSubTab === 0) {
@@ -794,13 +1107,18 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           setVideoViewerUrl(resolved.url);
                         }
                       }}
-                      className="bg-white rounded-xl border border-[#E4E7EC] p-2 cursor-pointer hover:border-[#0F766E]/50 transition-colors relative group"
+                      className={`rounded-xl border p-2 cursor-pointer transition-colors relative select-none ${
+                        isSelected
+                          ? 'border-[#0F766E] bg-[#F0FDFA]'
+                          : 'bg-white border-[#E4E7EC] hover:border-[#0F766E]/50'
+                      }`}
                     >
                       <div className="h-32 rounded-lg overflow-hidden bg-[#F2F4F7] relative flex items-center justify-center">
                         {mediaSubTab === 0 && resolved?.url ? (
                           <img
                             src={resolved.url}
-                            alt={resolved.name}
+                            alt={fileName}
+                            draggable={false}
                             className="w-full h-full object-cover"
                           />
                         ) : mediaSubTab === 1 && resolved?.url ? (
@@ -823,30 +1141,94 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           </div>
                         )}
                       </div>
-                      <p className="mt-1.5 text-[11px] font-medium text-[#344054] truncate">
-                        {resolved?.name || 'Media file'}
-                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-1">
+                        <p className="text-[11px] font-medium text-[#344054] truncate flex-1 min-w-0">
+                          {fileName}
+                        </p>
+                        <FileActionMenu
+                          ariaLabel={`Actions for ${fileName}`}
+                          actions={[
+                            {
+                              id: 'select',
+                              label: isSelected ? 'Deselect' : 'Select',
+                              icon: <Check className="w-4 h-4" />,
+                              onClick: () => {
+                                setSelectionMode(true);
+                                toggleMediaSelection(uri);
+                              },
+                            },
+                            {
+                              id: 'share',
+                              label: 'Share',
+                              icon: <Share2 className="w-4 h-4" />,
+                              onClick: () => void handleShareMediaUris([uri]),
+                            },
+                            {
+                              id: 'rename',
+                              label: 'Rename',
+                              icon: <Pencil className="w-4 h-4" />,
+                              onClick: () => setRenameMediaTarget({ uri, name: fileName }),
+                            },
+                            {
+                              id: 'copy',
+                              label: 'Copy',
+                              icon: <Copy className="w-4 h-4" />,
+                              onClick: () => {
+                                setMediaTransferTarget('');
+                                setMediaTransferState({ uris: [uri], mode: 'copy' });
+                              },
+                            },
+                            {
+                              id: 'move',
+                              label: 'Move',
+                              icon: <Move className="w-4 h-4" />,
+                              onClick: () => {
+                                setMediaTransferTarget('');
+                                setMediaTransferState({ uris: [uri], mode: 'move' });
+                              },
+                            },
+                            {
+                              id: 'download',
+                              label: 'Download',
+                              icon: <Download className="w-4 h-4" />,
+                              onClick: () => void handleDownloadMediaUris([uri]),
+                            },
+                            {
+                              id: 'delete',
+                              label: 'Delete',
+                              icon: <Trash2 className="w-4 h-4" />,
+                              danger: true,
+                              dividerBefore: true,
+                              onClick: () => {
+                                setPendingDeleteUris([uri]);
+                                setShowDeleteMediaConfirm(true);
+                              },
+                            },
+                          ]}
+                        />
+                      </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="rounded-xl border border-[#E4E7EC] divide-y divide-[#F2F4F7] overflow-hidden">
+              <div className="rounded-xl border border-[#E4E7EC] divide-y divide-[#F2F4F7]">
                 {activeMediaFiles.map((uri, idx) => {
                   const resolved = resolvedUrls[uri];
+                  const fileName = resolved?.name || 'Media file';
                   const isSelected = activeSelectedMedia.includes(uri);
+                  const lp = longPress.bind(() => startHoldSelectMedia(uri));
                   return (
                     <div
                       key={uri}
-                      onTouchStart={() => startMediaLongPress(uri)}
-                      onTouchEnd={cancelMediaLongPress}
-                      onTouchMove={cancelMediaLongPress}
-                      onContextMenu={(event) => event.preventDefault()}
+                      onPointerDown={lp.onPointerDown}
+                      onPointerMove={lp.onPointerMove}
+                      onPointerUp={lp.onPointerUp}
+                      onPointerCancel={lp.onPointerCancel}
+                      onPointerLeave={lp.onPointerLeave}
+                      onContextMenu={lp.onContextMenu}
                       onClick={() => {
-                        if (longPressHandledRef.current) {
-                          longPressHandledRef.current = false;
-                          return;
-                        }
+                        if (lp.consumeClick()) return;
                         if (selectionMode || activeSelectedMedia.length > 0) {
                           toggleMediaSelection(uri);
                         } else if (mediaSubTab === 0) {
@@ -858,23 +1240,91 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           setVideoViewerUrl(resolved.url);
                         }
                       }}
-                      className="p-3 flex items-center gap-3 cursor-pointer hover:bg-[#F7F8FA]"
+                      className={`p-3 flex items-center gap-3 cursor-pointer select-none transition-colors ${
+                        isSelected ? 'bg-[#F0FDFA]' : 'hover:bg-[#F7F8FA]'
+                      }`}
                     >
-                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#F2F4F7] shrink-0 flex items-center justify-center">
+                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#F2F4F7] shrink-0 flex items-center justify-center relative">
                         {mediaSubTab === 0 && resolved?.url ? (
                           <img
                             src={resolved.url}
-                            alt={resolved.name}
+                            alt={fileName}
+                            draggable={false}
                             className="w-full h-full object-cover"
                           />
                         ) : (
                           <Film className="w-5 h-5 text-[#0F766E]" />
                         )}
+                        {isSelected && (
+                          <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                            <CheckCircle2 className="w-5 h-5 text-[#10B981]" />
+                          </div>
+                        )}
                       </div>
-                      <p className="flex-1 text-xs font-semibold text-[#0F172A] truncate">
-                        {resolved?.name || 'Media file'}
+                      <p className="flex-1 text-xs font-semibold text-[#0F172A] truncate min-w-0">
+                        {fileName}
                       </p>
-                      {isSelected && <Check className="w-4 h-4 text-[#0F766E]" />}
+                      <FileActionMenu
+                        ariaLabel={`Actions for ${fileName}`}
+                        actions={[
+                          {
+                            id: 'select',
+                            label: isSelected ? 'Deselect' : 'Select',
+                            icon: <Check className="w-4 h-4" />,
+                            onClick: () => {
+                              setSelectionMode(true);
+                              toggleMediaSelection(uri);
+                            },
+                          },
+                          {
+                            id: 'share',
+                            label: 'Share',
+                            icon: <Share2 className="w-4 h-4" />,
+                            onClick: () => void handleShareMediaUris([uri]),
+                          },
+                          {
+                            id: 'rename',
+                            label: 'Rename',
+                            icon: <Pencil className="w-4 h-4" />,
+                            onClick: () => setRenameMediaTarget({ uri, name: fileName }),
+                          },
+                          {
+                            id: 'copy',
+                            label: 'Copy',
+                            icon: <Copy className="w-4 h-4" />,
+                            onClick: () => {
+                              setMediaTransferTarget('');
+                              setMediaTransferState({ uris: [uri], mode: 'copy' });
+                            },
+                          },
+                          {
+                            id: 'move',
+                            label: 'Move',
+                            icon: <Move className="w-4 h-4" />,
+                            onClick: () => {
+                              setMediaTransferTarget('');
+                              setMediaTransferState({ uris: [uri], mode: 'move' });
+                            },
+                          },
+                          {
+                            id: 'download',
+                            label: 'Download',
+                            icon: <Download className="w-4 h-4" />,
+                            onClick: () => void handleDownloadMediaUris([uri]),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            icon: <Trash2 className="w-4 h-4" />,
+                            danger: true,
+                            dividerBefore: true,
+                            onClick: () => {
+                              setPendingDeleteUris([uri]);
+                              setShowDeleteMediaConfirm(true);
+                            },
+                          },
+                        ]}
+                      />
                     </div>
                   );
                 })}
@@ -985,28 +1435,128 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         </div>
       )}
 
-      {/* Delete Selected Photos Confirmation */}
+      {/* Delete Selected Media Confirmation (Photos & Videos) */}
       {showDeleteMediaConfirm && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-[#E4E7EC] max-w-sm w-full p-5 space-y-4 shadow-xl">
-            <h4 className="text-base font-bold text-[#0F172A]">Delete selected photos?</h4>
+            <h4 className="text-base font-bold text-[#0F172A]">
+              Delete selected {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'}?
+            </h4>
             <p className="text-sm text-[#475467]">
-              Permanently delete {selectedPhotos.length} selected photo(s) from this customer?
+              Permanently delete {(pendingDeleteUris ?? activeSelectedMedia).length} selected{' '}
+              {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'} from this customer?
             </p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowDeleteMediaConfirm(false)}
+                onClick={() => {
+                  setShowDeleteMediaConfirm(false);
+                  setPendingDeleteUris(null);
+                }}
                 className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA]"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={handleDeleteSelectedPhotos}
+                onClick={() => void handleConfirmDeleteMedia()}
                 className="px-4 py-2 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-semibold"
               >
                 Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Media Modal */}
+      {renameMediaTarget && (
+        <RenameModal
+          title={mediaSubTab === 0 ? 'Rename photo' : 'Rename video'}
+          currentName={renameMediaTarget.name}
+          busy={mediaActionBusy}
+          onCancel={() => setRenameMediaTarget(null)}
+          onSave={handleRenameMedia}
+        />
+      )}
+
+      {/* Copy / Move Media Modal */}
+      {mediaTransferState && (
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5">
+            <h3 className="text-base font-bold text-[#0F172A]">
+              {mediaTransferState.mode === 'copy' ? 'Copy' : 'Move'}{' '}
+              {mediaTransferState.uris.length} {mediaSubTab === 0 ? 'photo(s)' : 'video(s)'}
+            </h3>
+            <p className="text-xs text-[#667085]">
+              Choose Extra Documents or another customer profile.
+            </p>
+            <select
+              aria-label="Media destination"
+              value={mediaTransferTarget}
+              onChange={(e) => setMediaTransferTarget(e.target.value)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+            >
+              <option value="">Select destination</option>
+              <optgroup label="Extra Documents">
+                <option value="__extraDocs::__root__">Extra Documents · All Documents</option>
+                {getExtraDocsData().folders.map((folder) => (
+                  <option key={folder.id} value={`__extraDocs::${folder.id}`}>
+                    Extra Documents · {folder.name}
+                  </option>
+                ))}
+              </optgroup>
+              {customers.filter((c) => c.id !== customer.id).length > 0 && (
+                <optgroup label={`Other Customer ${mediaSubTab === 0 ? 'Photos' : 'Videos'}`}>
+                  {customers
+                    .filter((c) => c.id !== customer.id)
+                    .map((other) => (
+                      <option key={other.id} value={`__customer::${other.id}`}>
+                        {other.name} · {other.mobile}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+            </select>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setMediaTransferState((prev) => (prev ? { ...prev, mode: 'copy' } : null))}
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mediaTransferState.mode === 'copy'
+                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E4E7EC] text-[#475467]'
+                }`}
+              >
+                Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaTransferState((prev) => (prev ? { ...prev, mode: 'move' } : null))}
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mediaTransferState.mode === 'move'
+                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E4E7EC] text-[#475467]'
+                }`}
+              >
+                Move
+              </button>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMediaTransferState(null)}
+                className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!mediaTransferTarget || mediaActionBusy}
+                onClick={() => void handleTransferMedia()}
+                className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {mediaActionBusy ? 'Working…' : 'Continue'}
               </button>
             </div>
           </div>

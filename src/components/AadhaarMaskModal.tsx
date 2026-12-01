@@ -1,8 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
-import { Check, X } from 'lucide-react';
+import { Check, Hand, Pencil, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  IDENTITY_ZOOM_TRANSFORM,
+  applyPanGesture,
+  applyPinchGesture,
+  clampZoomTransform,
+  zoomAroundFocalPoint,
+  type Point2D,
+  type ViewportMetrics,
+  type ZoomTransform,
+} from '../utils/pinchZoom';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -20,6 +30,25 @@ interface MaskRect {
   height: number;
 }
 
+interface PinchSession {
+  pageIndex: number;
+  startTransform: ZoomTransform;
+  startA: Point2D;
+  startB: Point2D;
+  pointerA: number;
+  pointerB: number;
+}
+
+interface PanSession {
+  pageIndex: number;
+  pointerId: number;
+  startTransform: ZoomTransform;
+  startPoint: Point2D;
+}
+
+const MIN_SCALE = 1;
+const MAX_SCALE = 5;
+
 export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   fileUrl,
   fileName,
@@ -28,14 +57,31 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
 }) => {
   const [pages, setPages] = useState<HTMLCanvasElement[]>([]);
   const [masks, setMasks] = useState<Array<MaskRect | null>>([]);
+  const [transforms, setTransforms] = useState<ZoomTransform[]>([]);
+  const [interactionMode, setInteractionMode] = useState<'draw' | 'pan'>('draw');
   const [draft, setDraft] = useState<{ page: number; startX: number; startY: number; x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const stageRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const [zoom, setZoom] = useState(1);
-  const pinchStartRef = useRef<{ distance: number; zoom: number } | null>(null);
-  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+
+  const viewportRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const contentRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const transformsRef = useRef<ZoomTransform[]>([]);
+  const draftRef = useRef<{ page: number; startX: number; startY: number; x: number; y: number } | null>(null);
+  const pointersByPageRef = useRef<Map<number, Map<number, Point2D>>>(new Map());
+  const pinchSessionRef = useRef<PinchSession | null>(null);
+  const panSessionRef = useRef<PanSession | null>(null);
+  const drawPointerRef = useRef<{ pageIndex: number; pointerId: number } | null>(null);
+  const gestureLockPageRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    transformsRef.current = transforms;
+  }, [transforms]);
+
+  const pagePreviewUrls = useMemo(
+    () => pages.map((canvas) => canvas.toDataURL('image/jpeg', 0.9)),
+    [pages]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -76,8 +122,11 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
           rendered.push(canvas);
         }
         if (!cancelled) {
+          const initialTransforms = rendered.map(() => ({ ...IDENTITY_ZOOM_TRANSFORM }));
+          transformsRef.current = initialTransforms;
           setPages(rendered);
           setMasks(rendered.map(() => null));
+          setTransforms(initialTransforms);
         }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Unable to open this Aadhaar file.');
@@ -86,17 +135,248 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       }
     };
     void load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [fileUrl, fileName]);
 
-  const getPoint = (event: React.PointerEvent<HTMLDivElement>, page: number) => {
-    const image = event.currentTarget.querySelector('img');
-    const rect = (image || event.currentTarget).getBoundingClientRect();
-    const canvas = pages[page];
+  const getViewportMetrics = (pageIndex: number): ViewportMetrics => {
+    const viewportEl = viewportRefs.current[pageIndex];
+    const width = viewportEl?.clientWidth || 1;
+    const height = viewportEl?.clientHeight || 1;
     return {
-      x: Math.max(0, Math.min(canvas.width, ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width)),
-      y: Math.max(0, Math.min(canvas.height, ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height)),
+      viewWidth: width,
+      viewHeight: height,
+      contentWidth: width,
+      contentHeight: height,
     };
+  };
+
+  const getViewportLocalPoint = (pageIndex: number, clientX: number, clientY: number): Point2D => {
+    const viewportEl = viewportRefs.current[pageIndex];
+    if (!viewportEl) return { x: 0, y: 0 };
+    const rect = viewportEl.getBoundingClientRect();
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+  };
+
+  const getCanvasPointFromClient = (pageIndex: number, clientX: number, clientY: number): Point2D => {
+    const contentEl = contentRefs.current[pageIndex] || viewportRefs.current[pageIndex];
+    const canvas = pages[pageIndex];
+    if (!contentEl || !canvas) return { x: 0, y: 0 };
+    const rect = contentEl.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(canvas.width, ((clientX - rect.left) / Math.max(1, rect.width)) * canvas.width)),
+      y: Math.max(0, Math.min(canvas.height, ((clientY - rect.top) / Math.max(1, rect.height)) * canvas.height)),
+    };
+  };
+
+  const updatePageTransform = (pageIndex: number, next: ZoomTransform) => {
+    const metrics = getViewportMetrics(pageIndex);
+    const clamped = clampZoomTransform(next, metrics, MIN_SCALE, MAX_SCALE);
+    transformsRef.current = transformsRef.current.map((item, idx) => (idx === pageIndex ? clamped : item));
+    setTransforms((prev) => prev.map((item, idx) => (idx === pageIndex ? clamped : item)));
+  };
+
+  const adjustPageZoom = (pageIndex: number, delta: number, focalPoint?: Point2D) => {
+    const metrics = getViewportMetrics(pageIndex);
+    const current = transformsRef.current[pageIndex] || IDENTITY_ZOOM_TRANSFORM;
+    const focal = focalPoint || { x: metrics.viewWidth / 2, y: metrics.viewHeight / 2 };
+    const next = zoomAroundFocalPoint(
+      current,
+      Number((current.scale + delta).toFixed(2)),
+      focal,
+      metrics,
+      MIN_SCALE,
+      MAX_SCALE
+    );
+    transformsRef.current = transformsRef.current.map((item, idx) => (idx === pageIndex ? next : item));
+    setTransforms((prev) => prev.map((item, idx) => (idx === pageIndex ? next : item)));
+  };
+
+  const resetPageZoom = (pageIndex: number) => {
+    const reset = { ...IDENTITY_ZOOM_TRANSFORM };
+    transformsRef.current = transformsRef.current.map((item, idx) => (idx === pageIndex ? reset : item));
+    setTransforms((prev) => prev.map((item, idx) => (idx === pageIndex ? reset : item)));
+  };
+
+  const getPagePointerMap = (pageIndex: number): Map<number, Point2D> => {
+    let map = pointersByPageRef.current.get(pageIndex);
+    if (!map) {
+      map = new Map<number, Point2D>();
+      pointersByPageRef.current.set(pageIndex, map);
+    }
+    return map;
+  };
+
+  const handleStagePointerDown = (event: React.PointerEvent<HTMLDivElement>, pageIndex: number) => {
+    if (saving) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore synthetic events without active pointer capture
+    }
+
+    const localPt = getViewportLocalPoint(pageIndex, event.clientX, event.clientY);
+    const pointerMap = getPagePointerMap(pageIndex);
+    pointerMap.set(event.pointerId, localPt);
+
+    if (pointerMap.size >= 2) {
+      // Cancel any in-progress 1-finger mask drawing immediately so pinching never draws a stray bar
+      if (draftRef.current?.page === pageIndex) {
+        draftRef.current = null;
+        setDraft(null);
+      }
+      drawPointerRef.current = null;
+      panSessionRef.current = null;
+      gestureLockPageRef.current = pageIndex;
+
+      const entries = Array.from(pointerMap.entries());
+      const [pointerA, startA] = entries[0];
+      const [pointerB, startB] = entries[1];
+      pinchSessionRef.current = {
+        pageIndex,
+        startTransform: transformsRef.current[pageIndex] || IDENTITY_ZOOM_TRANSFORM,
+        startA,
+        startB,
+        pointerA,
+        pointerB,
+      };
+      return;
+    }
+
+    if (gestureLockPageRef.current === pageIndex) return;
+
+    const currentTransform = transformsRef.current[pageIndex] || IDENTITY_ZOOM_TRANSFORM;
+    if (interactionMode === 'pan' && currentTransform.scale > 1.01) {
+      panSessionRef.current = {
+        pageIndex,
+        pointerId: event.pointerId,
+        startTransform: currentTransform,
+        startPoint: localPt,
+      };
+      return;
+    }
+
+    drawPointerRef.current = { pageIndex, pointerId: event.pointerId };
+    const canvasPoint = getCanvasPointFromClient(pageIndex, event.clientX, event.clientY);
+    const nextDraft = {
+      page: pageIndex,
+      startX: canvasPoint.x,
+      startY: canvasPoint.y,
+      x: canvasPoint.x,
+      y: canvasPoint.y,
+    };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+  };
+
+  const handleStagePointerMove = (event: React.PointerEvent<HTMLDivElement>, pageIndex: number) => {
+    const pointerMap = getPagePointerMap(pageIndex);
+    const localPt = getViewportLocalPoint(pageIndex, event.clientX, event.clientY);
+    if (pointerMap.has(event.pointerId)) {
+      pointerMap.set(event.pointerId, localPt);
+    }
+
+    const pinch = pinchSessionRef.current;
+    if (pinch && pinch.pageIndex === pageIndex && pointerMap.size >= 2) {
+      const currentA = pointerMap.get(pinch.pointerA);
+      const currentB = pointerMap.get(pinch.pointerB);
+      if (currentA && currentB) {
+        const metrics = getViewportMetrics(pageIndex);
+        const next = applyPinchGesture(
+          pinch.startTransform,
+          pinch.startA,
+          pinch.startB,
+          currentA,
+          currentB,
+          metrics,
+          MIN_SCALE,
+          MAX_SCALE
+        );
+        updatePageTransform(pageIndex, next);
+      }
+      return;
+    }
+
+    const pan = panSessionRef.current;
+    if (pan && pan.pageIndex === pageIndex && pan.pointerId === event.pointerId) {
+      const metrics = getViewportMetrics(pageIndex);
+      const next = applyPanGesture(
+        pan.startTransform,
+        pan.startPoint,
+        localPt,
+        metrics,
+        MIN_SCALE,
+        MAX_SCALE
+      );
+      updatePageTransform(pageIndex, next);
+      return;
+    }
+
+    const drawPtr = drawPointerRef.current;
+    const activeDraft = draftRef.current;
+    if (
+      drawPtr &&
+      drawPtr.pageIndex === pageIndex &&
+      drawPtr.pointerId === event.pointerId &&
+      activeDraft &&
+      activeDraft.page === pageIndex
+    ) {
+      const canvasPoint = getCanvasPointFromClient(pageIndex, event.clientX, event.clientY);
+      const updated = { ...activeDraft, x: canvasPoint.x, y: canvasPoint.y };
+      draftRef.current = updated;
+      setDraft(updated);
+    }
+  };
+
+  const handleStagePointerEnd = (event: React.PointerEvent<HTMLDivElement>, pageIndex: number) => {
+    const pointerMap = getPagePointerMap(pageIndex);
+    pointerMap.delete(event.pointerId);
+
+    if (pinchSessionRef.current?.pageIndex === pageIndex && pointerMap.size < 2) {
+      pinchSessionRef.current = null;
+    }
+
+    if (panSessionRef.current?.pageIndex === pageIndex && panSessionRef.current.pointerId === event.pointerId) {
+      panSessionRef.current = null;
+    }
+
+    const drawPtr = drawPointerRef.current;
+    const activeDraft = draftRef.current;
+    if (
+      drawPtr &&
+      drawPtr.pageIndex === pageIndex &&
+      drawPtr.pointerId === event.pointerId &&
+      activeDraft &&
+      activeDraft.page === pageIndex
+    ) {
+      const x = Math.min(activeDraft.startX, activeDraft.x);
+      const y = Math.min(activeDraft.startY, activeDraft.y);
+      const width = Math.abs(activeDraft.x - activeDraft.startX);
+      const height = Math.abs(activeDraft.y - activeDraft.startY);
+      if (width >= 4 && height >= 4) {
+        setMasks((previous) => previous.map((item, i) => (i === pageIndex ? { x, y, width, height } : item)));
+      }
+      draftRef.current = null;
+      setDraft(null);
+      drawPointerRef.current = null;
+    }
+
+    if (pointerMap.size === 0 && gestureLockPageRef.current === pageIndex) {
+      gestureLockPageRef.current = null;
+    }
+  };
+
+  const handleStageWheel = (event: React.WheelEvent<HTMLDivElement>, pageIndex: number) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const localPt = getViewportLocalPoint(pageIndex, event.clientX, event.clientY);
+    const delta = event.deltaY < 0 ? 0.25 : -0.25;
+    adjustPageZoom(pageIndex, delta, localPt);
   };
 
   const saveMaskedCopy = async () => {
@@ -138,102 +418,194 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-3">
-      <div className="w-full max-w-2xl max-h-[92vh] overflow-hidden rounded-2xl bg-white border border-[#E4E7EC] shadow-2xl flex flex-col">
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-[#E4E7EC]">
-          <div>
+    <div className="fixed inset-0 z-[100] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-2.5 sm:p-3">
+      <div className="w-full max-w-2xl max-h-[94vh] overflow-hidden rounded-2xl bg-white border border-[#E4E7EC] shadow-2xl flex flex-col">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E4E7EC]">
+          <div className="min-w-0">
             <h3 className="text-base font-bold text-[#0F172A]">Mask Aadhaar Number</h3>
-            <p className="text-[11px] text-[#667085]">દરેક પેજ પર પહેલા 8 અંક ઉપર કાળો પટ્ટો દોરો; છેલ્લા 4 અંક ખુલ્લા રાખો.</p>
+            <p className="text-[11px] text-[#667085]">
+              2 આંગળીથી Pinch Zoom / Move કરો · 1 આંગળીથી પહેલા 8 અંક પર કાળો પટ્ટો દોરો.
+            </p>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]" aria-label="Close masking">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] shrink-0"
+            aria-label="Close masking"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        <div className="flex items-center justify-between gap-2 px-4 py-2 bg-[#F8FAFC] border-b border-[#E4E7EC]">
+          <div className="inline-flex rounded-lg border border-[#E4E7EC] bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setInteractionMode('draw')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                interactionMode === 'draw'
+                  ? 'bg-[#0F766E] text-white'
+                  : 'text-[#475467] hover:text-[#0F172A]'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Draw Mask</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInteractionMode('pan')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                interactionMode === 'pan'
+                  ? 'bg-[#0F766E] text-white'
+                  : 'text-[#475467] hover:text-[#0F172A]'
+              }`}
+            >
+              <Hand className="w-3.5 h-3.5" />
+              <span>Move</span>
+            </button>
+          </div>
+          <span className="text-[11px] text-[#667085]">Pinch anywhere to zoom</span>
+        </div>
+
         <div className="p-4 overflow-y-auto space-y-4">
           {loading ? <p className="text-sm text-[#667085] text-center py-10">Aadhaar file loading…</p> : null}
           {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B91C1C]">{error}</p>}
-          {!loading && pages.map((page, index) => (
-            <div key={index} className="space-y-1.5">
-              <p className="text-xs font-semibold text-[#475467]">Page {index + 1} of {pages.length} — Drag over first 8 digits</p>
-              <div
-                ref={(node) => { stageRefs.current[index] = node; }}
-                className="relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-auto bg-[#F8FAFC] overscroll-contain"
-                onPointerDown={(event) => {
-                  if (saving) return;
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-                  if (activePointersRef.current.size >= 2) {
-                    const points = Array.from(activePointersRef.current.values());
-                    const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-                    pinchStartRef.current = { distance, zoom };
-                    setDraft(null);
-                    return;
-                  }
-                  const point = getPoint(event, index);
-                  setDraft({ page: index, startX: point.x, startY: point.y, x: point.x, y: point.y });
-                }}
-                onPointerMove={(event) => {
-                  if (!activePointersRef.current.has(event.pointerId)) return;
-                  activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-                  if (activePointersRef.current.size >= 2 && pinchStartRef.current) {
-                    const points = Array.from(activePointersRef.current.values());
-                    const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-                    setZoom(Math.min(3, Math.max(1, pinchStartRef.current.zoom * distance / Math.max(1, pinchStartRef.current.distance))));
-                    return;
-                  }
-                  if (!draft || draft.page !== index) return;
-                  const point = getPoint(event, index);
-                  setDraft({ ...draft, x: point.x, y: point.y });
-                }}
-                onPointerUp={(event) => {
-                  activePointersRef.current.delete(event.pointerId);
-                  if (activePointersRef.current.size < 2) pinchStartRef.current = null;
-                  if (!draft || draft.page !== index) return;
-                  const x = Math.min(draft.startX, draft.x);
-                  const y = Math.min(draft.startY, draft.y);
-                  const width = Math.abs(draft.x - draft.startX);
-                  const height = Math.abs(draft.y - draft.startY);
-                  if (width >= 4 && height >= 4) setMasks((previous) => previous.map((item, i) => i === index ? { x, y, width, height } : item));
-                  setDraft(null);
-                }}
-                onPointerCancel={(event) => {
-                  activePointersRef.current.delete(event.pointerId);
-                  pinchStartRef.current = null;
-                  setDraft(null);
-                }}
-              >
-                <div style={{ width: `${zoom * 100}%`, position: 'relative' }}>
-                <img src={page.toDataURL('image/jpeg', 0.9)} alt={`Aadhaar page ${index + 1}`} className="block w-full h-auto pointer-events-none" />
-                {masks[index] && (
-                  <div className="absolute bg-black pointer-events-none" style={{
-                    left: `${(masks[index]!.x / page.width) * 100}%`,
-                    top: `${(masks[index]!.y / page.height) * 100}%`,
-                    width: `${(masks[index]!.width / page.width) * 100}%`,
-                    height: `${(masks[index]!.height / page.height) * 100}%`,
-                  }} />
-                )}
-                {draft?.page === index && (
-                  <div className="absolute border-2 border-[#EF4444] bg-black/80 pointer-events-none" style={{
-                    left: `${(Math.min(draft.startX, draft.x) / page.width) * 100}%`,
-                    top: `${(Math.min(draft.startY, draft.y) / page.height) * 100}%`,
-                    width: `${(Math.abs(draft.x - draft.startX) / page.width) * 100}%`,
-                    height: `${(Math.abs(draft.y - draft.startY) / page.height) * 100}%`,
-                  }} />
-                )}
+          {!loading &&
+            pages.map((page, index) => {
+              const transform = transforms[index] || IDENTITY_ZOOM_TRANSFORM;
+              const zoomPct = Math.round(transform.scale * 100);
+              return (
+                <div key={index} className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#475467]">
+                      Page {index + 1} of {pages.length}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => adjustPageZoom(index, -0.5)}
+                        disabled={transform.scale <= MIN_SCALE}
+                        aria-label={`Zoom out page ${index + 1}`}
+                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <span
+                        data-testid={`aadhaar-zoom-${index}`}
+                        className="min-w-11 text-center text-[11px] font-bold font-mono-nums text-[#0F172A]"
+                      >
+                        {zoomPct}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => adjustPageZoom(index, 0.5)}
+                        disabled={transform.scale >= MAX_SCALE}
+                        aria-label={`Zoom in page ${index + 1}`}
+                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      {transform.scale > 1.01 && (
+                        <button
+                          type="button"
+                          onClick={() => resetPageZoom(index)}
+                          aria-label={`Reset zoom page ${index + 1}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E4E7EC] bg-white text-[11px] font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    ref={(node) => {
+                      viewportRefs.current[index] = node;
+                    }}
+                    data-testid={`aadhaar-stage-${index}`}
+                    data-scale={transform.scale}
+                    data-tx={transform.tx}
+                    data-ty={transform.ty}
+                    className={`relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-hidden bg-[#F8FAFC] ${
+                      interactionMode === 'pan' && transform.scale > 1.01 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+                    }`}
+                    onPointerDown={(event) => handleStagePointerDown(event, index)}
+                    onPointerMove={(event) => handleStagePointerMove(event, index)}
+                    onPointerUp={(event) => handleStagePointerEnd(event, index)}
+                    onPointerCancel={(event) => handleStagePointerEnd(event, index)}
+                    onWheel={(event) => handleStageWheel(event, index)}
+                  >
+                    <div
+                      ref={(node) => {
+                        contentRefs.current[index] = node;
+                      }}
+                      className="relative w-full will-change-transform"
+                      style={{
+                        transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+                        transformOrigin: '0 0',
+                      }}
+                    >
+                      <img
+                        src={pagePreviewUrls[index]}
+                        alt={`Aadhaar page ${index + 1}`}
+                        draggable={false}
+                        className="block w-full h-auto pointer-events-none select-none"
+                      />
+                      {masks[index] && (
+                        <div
+                          className="absolute bg-black pointer-events-none"
+                          style={{
+                            left: `${(masks[index]!.x / page.width) * 100}%`,
+                            top: `${(masks[index]!.y / page.height) * 100}%`,
+                            width: `${(masks[index]!.width / page.width) * 100}%`,
+                            height: `${(masks[index]!.height / page.height) * 100}%`,
+                          }}
+                        />
+                      )}
+                      {draft?.page === index && (
+                        <div
+                          className="absolute border-2 border-[#EF4444] bg-black/80 pointer-events-none"
+                          style={{
+                            left: `${(Math.min(draft.startX, draft.x) / page.width) * 100}%`,
+                            top: `${(Math.min(draft.startY, draft.y) / page.height) * 100}%`,
+                            width: `${(Math.abs(draft.x - draft.startX) / page.width) * 100}%`,
+                            height: `${(Math.abs(draft.y - draft.startY) / page.height) * 100}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMasks((previous) => previous.map((item, i) => (i === index ? null : item)))}
+                      className="text-[11px] font-semibold text-[#0F766E] hover:underline"
+                    >
+                      Clear page mask
+                    </button>
+                    {masks[index] && (
+                      <span className="text-[11px] font-semibold text-[#047857]">Mask applied</span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] text-[#667085]">Pinch to zoom · {Math.round(zoom * 100)}%</span>
-                <button type="button" onClick={() => setZoom(1)} className="text-[10px] font-semibold text-[#0F766E]">Reset zoom</button>
-              </div>
-              <button type="button" onClick={() => setMasks((previous) => previous.map((item, i) => i === index ? null : item))} className="text-[11px] font-semibold text-[#0F766E] hover:underline">Clear page mask</button>
-            </div>
-          ))}
+              );
+            })}
         </div>
+
         <div className="flex items-center justify-between gap-3 border-t border-[#E4E7EC] p-4">
-          <span className="text-[11px] text-[#667085] font-mono-nums">{masks.filter(Boolean).length}/{pages.length} pages masked</span>
-          <button type="button" disabled={loading || saving || pages.length === 0} onClick={saveMaskedCopy} className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 transition-colors">
-            <Check className="w-4 h-4" />{saving ? 'Saving…' : 'Save Masked Copy'}
+          <span className="text-[11px] text-[#667085] font-mono-nums">
+            {masks.filter(Boolean).length}/{pages.length} pages masked
+          </span>
+          <button
+            type="button"
+            disabled={loading || saving || pages.length === 0}
+            onClick={saveMaskedCopy}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 transition-colors"
+          >
+            <Check className="w-4 h-4" />
+            {saving ? 'Saving…' : 'Save Masked Copy'}
           </button>
         </div>
       </div>

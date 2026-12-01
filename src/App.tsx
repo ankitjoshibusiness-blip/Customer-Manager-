@@ -373,6 +373,7 @@ export function App() {
         ) : selectedCustomer ? (
           <CustomerProfileView
             customer={selectedCustomer}
+            customers={customers}
             onBack={() => setSelectedId(null)}
             onEdit={() => {
               setEditingCustomer(selectedCustomer);
