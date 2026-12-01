@@ -47,7 +47,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
-  const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; images: ImageMark[]; rotation: Record<number, number>; deleted: number[] }>>([]);
+  const [history, setHistory] = useState<Array<{ strokes: Stroke[]; texts: TextMark[]; images: ImageMark[]; rotation: Record<number, number>; deleted: number[]; order: number[] }>>([]);
   const [redoHistory, setRedoHistory] = useState<typeof history>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef<number | null>(null);
@@ -96,7 +96,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   useEffect(() => { void renderPage(); }, [renderPage]);
 
   const pushHistory = () => {
-    setHistory((prev) => [...prev.slice(-39), { strokes, texts, images, rotation, deleted: deletedPages }]);
+    setHistory((prev) => [...prev.slice(-39), { strokes, texts, images, rotation, deleted: deletedPages, order: pageOrder }]);
     setRedoHistory([]);
   };
 
@@ -152,14 +152,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     const previous = history[history.length - 1];
     if (!previous) return;
     setRedoHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
-    setStrokes(previous.strokes); setTexts(previous.texts); setImages(previous.images || []); setRotation(previous.rotation); setDeletedPages(previous.deleted);
+    setStrokes(previous.strokes); setTexts(previous.texts); setImages(previous.images || []); setRotation(previous.rotation); setDeletedPages(previous.deleted); setPageOrder(previous.order || pageOrder);
     setHistory((prev) => prev.slice(0, -1));
   };
   const redo = () => {
     const next = redoHistory[redoHistory.length - 1];
     if (!next) return;
     setHistory((prev) => [...prev, { strokes, texts, images, rotation, deleted: deletedPages }]);
-    setStrokes(next.strokes); setTexts(next.texts); setImages(next.images || []); setRotation(next.rotation); setDeletedPages(next.deleted);
+    setStrokes(next.strokes); setTexts(next.texts); setImages(next.images || []); setRotation(next.rotation); setDeletedPages(next.deleted); setPageOrder(next.order || pageOrder);
     setRedoHistory((prev) => prev.slice(0, -1));
   };
 
@@ -167,16 +167,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     if (!bytes || saving) return;
     setSaving(true); setError(''); setNotice('');
     try {
-      const pdf = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
+      const sourcePdf = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
+      const pdf = await PDFDocument.create();
+      const originalPageNumbers = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
+      if (!originalPageNumbers.length) throw new Error('PDFમાં ઓછામાં ઓછું એક પેજ રાખવું જરૂરી છે.');
+      const copiedPages = await pdf.copyPages(sourcePdf, originalPageNumbers.map((pageNo) => pageNo - 1));
+      copiedPages.forEach((copiedPage) => pdf.addPage(copiedPage));
       const fontCache = new Map<string, any>();
       const getFont = async (name: TextMark['font']) => { if (!fontCache.has(name)) fontCache.set(name, await pdf.embedFont(StandardFonts[name])); return fontCache.get(name); };
-      const pages = pdf.getPages();
-      for (let index = pages.length - 1; index >= 0; index -= 1) {
-        if (deletedPages.includes(index + 1)) pdf.removePage(index);
-      }
       const remaining = pdf.getPages();
-      const originalPageNumbers = Array.from({ length: pageCount }, (_, index) => index + 1)
-        .filter((pageNo) => !deletedPages.includes(pageNo));
       for (let index = 0; index < remaining.length; index += 1) {
         const pageNo = originalPageNumbers[index];
         const target = remaining[index];
