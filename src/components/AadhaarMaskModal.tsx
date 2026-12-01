@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
-import { Check, Hand, Pencil, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Hand, Pencil, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   IDENTITY_ZOOM_TRANSFORM,
   applyPanGesture,
@@ -13,6 +13,12 @@ import {
   type ViewportMetrics,
   type ZoomTransform,
 } from '../utils/pinchZoom';
+import {
+  computeRotationAngleFromCenter,
+  normalizeAngleDeg,
+  translateMaskWithinBounds,
+  type MaskRect,
+} from '../utils/maskTransform';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -21,13 +27,6 @@ interface AadhaarMaskModalProps {
   fileName: string;
   onClose: () => void;
   onSave: (blob: Blob, fileName: string) => Promise<void>;
-}
-
-interface MaskRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 interface PinchSession {
@@ -46,6 +45,18 @@ interface PanSession {
   startPoint: Point2D;
 }
 
+interface RotateSession {
+  pageIndex: number;
+  pointerId: number;
+}
+
+interface MoveMaskSession {
+  pageIndex: number;
+  pointerId: number;
+  startMask: MaskRect;
+  startCanvasPoint: Point2D;
+}
+
 const MIN_SCALE = 1;
 const MAX_SCALE = 5;
 
@@ -59,6 +70,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   const [masks, setMasks] = useState<Array<MaskRect | null>>([]);
   const [transforms, setTransforms] = useState<ZoomTransform[]>([]);
   const [interactionMode, setInteractionMode] = useState<'draw' | 'pan'>('draw');
+  const [rotatingPage, setRotatingPage] = useState<number | null>(null);
   const [draft, setDraft] = useState<{ page: number; startX: number; startY: number; x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -67,16 +79,23 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   const viewportRefs = useRef<Array<HTMLDivElement | null>>([]);
   const contentRefs = useRef<Array<HTMLDivElement | null>>([]);
   const transformsRef = useRef<ZoomTransform[]>([]);
+  const masksRef = useRef<Array<MaskRect | null>>([]);
   const draftRef = useRef<{ page: number; startX: number; startY: number; x: number; y: number } | null>(null);
   const pointersByPageRef = useRef<Map<number, Map<number, Point2D>>>(new Map());
   const pinchSessionRef = useRef<PinchSession | null>(null);
   const panSessionRef = useRef<PanSession | null>(null);
+  const rotateSessionRef = useRef<RotateSession | null>(null);
+  const moveMaskSessionRef = useRef<MoveMaskSession | null>(null);
   const drawPointerRef = useRef<{ pageIndex: number; pointerId: number } | null>(null);
   const gestureLockPageRef = useRef<number | null>(null);
 
   useEffect(() => {
     transformsRef.current = transforms;
   }, [transforms]);
+
+  useEffect(() => {
+    masksRef.current = masks;
+  }, [masks]);
 
   const pagePreviewUrls = useMemo(
     () => pages.map((canvas) => canvas.toDataURL('image/jpeg', 0.9)),
@@ -123,9 +142,11 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
         }
         if (!cancelled) {
           const initialTransforms = rendered.map(() => ({ ...IDENTITY_ZOOM_TRANSFORM }));
+          const initialMasks = rendered.map(() => null);
           transformsRef.current = initialTransforms;
+          masksRef.current = initialMasks;
           setPages(rendered);
-          setMasks(rendered.map(() => null));
+          setMasks(initialMasks);
           setTransforms(initialTransforms);
         }
       } catch (e) {
@@ -173,6 +194,23 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     };
   };
 
+  const getUnclampedCanvasPoint = (pageIndex: number, clientX: number, clientY: number): Point2D => {
+    const contentEl = contentRefs.current[pageIndex] || viewportRefs.current[pageIndex];
+    const canvas = pages[pageIndex];
+    if (!contentEl || !canvas) return { x: 0, y: 0 };
+    const rect = contentEl.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
+      y: ((clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
+    };
+  };
+
+  const updateMask = (pageIndex: number, updater: (prev: MaskRect | null) => MaskRect | null) => {
+    const next = masksRef.current.map((item, i) => (i === pageIndex ? updater(item) : item));
+    masksRef.current = next;
+    setMasks(next);
+  };
+
   const updatePageTransform = (pageIndex: number, next: ZoomTransform) => {
     const metrics = getViewportMetrics(pageIndex);
     const clamped = clampZoomTransform(next, metrics, MIN_SCALE, MAX_SCALE);
@@ -214,6 +252,10 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   const handleStagePointerDown = (event: React.PointerEvent<HTMLDivElement>, pageIndex: number) => {
     if (saving) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+    const targetEl = event.target as HTMLElement | null;
+    const handleType = targetEl?.closest('[data-mask-handle]')?.getAttribute('data-mask-handle');
+
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -225,13 +267,16 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     pointerMap.set(event.pointerId, localPt);
 
     if (pointerMap.size >= 2) {
-      // Cancel any in-progress 1-finger mask drawing immediately so pinching never draws a stray bar
+      // Cancel any in-progress 1-finger mask draw / rotate / move so pinching is always clean
       if (draftRef.current?.page === pageIndex) {
         draftRef.current = null;
         setDraft(null);
       }
       drawPointerRef.current = null;
       panSessionRef.current = null;
+      rotateSessionRef.current = null;
+      moveMaskSessionRef.current = null;
+      setRotatingPage(null);
       gestureLockPageRef.current = pageIndex;
 
       const entries = Array.from(pointerMap.entries());
@@ -250,6 +295,26 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
 
     if (gestureLockPageRef.current === pageIndex) return;
 
+    // 1. Rotation Handle Drag
+    if (handleType === 'rotate' && masksRef.current[pageIndex]) {
+      rotateSessionRef.current = { pageIndex, pointerId: event.pointerId };
+      setRotatingPage(pageIndex);
+      return;
+    }
+
+    // 2. Reposition existing black patto by dragging its body (in draw mode)
+    if (handleType === 'move' && interactionMode === 'draw' && masksRef.current[pageIndex]) {
+      const startCanvasPoint = getCanvasPointFromClient(pageIndex, event.clientX, event.clientY);
+      moveMaskSessionRef.current = {
+        pageIndex,
+        pointerId: event.pointerId,
+        startMask: { ...masksRef.current[pageIndex]! },
+        startCanvasPoint,
+      };
+      return;
+    }
+
+    // 3. 1-finger Pan mode when zoomed in
     const currentTransform = transformsRef.current[pageIndex] || IDENTITY_ZOOM_TRANSFORM;
     if (interactionMode === 'pan' && currentTransform.scale > 1.01) {
       panSessionRef.current = {
@@ -261,6 +326,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       return;
     }
 
+    // 4. Draw a new black patto
     drawPointerRef.current = { pageIndex, pointerId: event.pointerId };
     const canvasPoint = getCanvasPointFromClient(pageIndex, event.clientX, event.clientY);
     const nextDraft = {
@@ -281,6 +347,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       pointerMap.set(event.pointerId, localPt);
     }
 
+    // Priority 1: 2-finger pinch zoom + pan
     const pinch = pinchSessionRef.current;
     if (pinch && pinch.pageIndex === pageIndex && pointerMap.size >= 2) {
       const currentA = pointerMap.get(pinch.pointerA);
@@ -302,6 +369,43 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       return;
     }
 
+    // Priority 2: Rotating the black patto around its center
+    const rotate = rotateSessionRef.current;
+    if (rotate && rotate.pageIndex === pageIndex && rotate.pointerId === event.pointerId) {
+      const currentMask = masksRef.current[pageIndex];
+      if (currentMask) {
+        const pointerCanvas = getUnclampedCanvasPoint(pageIndex, event.clientX, event.clientY);
+        const center = {
+          x: currentMask.x + currentMask.width / 2,
+          y: currentMask.y + currentMask.height / 2,
+        };
+        const nextAngle = computeRotationAngleFromCenter(center, pointerCanvas, 3);
+        updateMask(pageIndex, (prev) => (prev ? { ...prev, angle: nextAngle } : prev));
+      }
+      return;
+    }
+
+    // Priority 3: Repositioning the black patto smoothly
+    const moveMask = moveMaskSessionRef.current;
+    if (moveMask && moveMask.pageIndex === pageIndex && moveMask.pointerId === event.pointerId) {
+      const canvas = pages[pageIndex];
+      if (canvas) {
+        const currCanvasPt = getCanvasPointFromClient(pageIndex, event.clientX, event.clientY);
+        const dx = currCanvasPt.x - moveMask.startCanvasPoint.x;
+        const dy = currCanvasPt.y - moveMask.startCanvasPoint.y;
+        const translated = translateMaskWithinBounds(
+          moveMask.startMask,
+          dx,
+          dy,
+          canvas.width,
+          canvas.height
+        );
+        updateMask(pageIndex, () => translated);
+      }
+      return;
+    }
+
+    // Priority 4: 1-finger viewport pan
     const pan = panSessionRef.current;
     if (pan && pan.pageIndex === pageIndex && pan.pointerId === event.pointerId) {
       const metrics = getViewportMetrics(pageIndex);
@@ -317,6 +421,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       return;
     }
 
+    // Priority 5: Drawing new black patto
     const drawPtr = drawPointerRef.current;
     const activeDraft = draftRef.current;
     if (
@@ -341,6 +446,15 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       pinchSessionRef.current = null;
     }
 
+    if (rotateSessionRef.current?.pageIndex === pageIndex && rotateSessionRef.current.pointerId === event.pointerId) {
+      rotateSessionRef.current = null;
+      setRotatingPage(null);
+    }
+
+    if (moveMaskSessionRef.current?.pageIndex === pageIndex && moveMaskSessionRef.current.pointerId === event.pointerId) {
+      moveMaskSessionRef.current = null;
+    }
+
     if (panSessionRef.current?.pageIndex === pageIndex && panSessionRef.current.pointerId === event.pointerId) {
       panSessionRef.current = null;
     }
@@ -359,7 +473,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
       const width = Math.abs(activeDraft.x - activeDraft.startX);
       const height = Math.abs(activeDraft.y - activeDraft.startY);
       if (width >= 4 && height >= 4) {
-        setMasks((previous) => previous.map((item, i) => (i === pageIndex ? { x, y, width, height } : item)));
+        updateMask(pageIndex, () => ({ x, y, width, height, angle: 0 }));
       }
       draftRef.current = null;
       setDraft(null);
@@ -377,6 +491,16 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     const localPt = getViewportLocalPoint(pageIndex, event.clientX, event.clientY);
     const delta = event.deltaY < 0 ? 0.25 : -0.25;
     adjustPageZoom(pageIndex, delta, localPt);
+  };
+
+  const nudgeMaskAngle = (pageIndex: number, deltaDeg: number) => {
+    updateMask(pageIndex, (prev) =>
+      prev ? { ...prev, angle: normalizeAngleDeg(prev.angle + deltaDeg) } : prev
+    );
+  };
+
+  const resetMaskAngle = (pageIndex: number) => {
+    updateMask(pageIndex, (prev) => (prev ? { ...prev, angle: 0 } : prev));
   };
 
   const saveMaskedCopy = async () => {
@@ -397,8 +521,15 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Could not create the masked Aadhaar page.');
         context.drawImage(page, 0, 0);
+
+        // Bake the rotated black patto accurately around its center
+        context.save();
+        context.translate(mask.x + mask.width / 2, mask.y + mask.height / 2);
+        context.rotate((mask.angle * Math.PI) / 180);
         context.fillStyle = '#000000';
-        context.fillRect(mask.x, mask.y, mask.width, mask.height);
+        context.fillRect(-mask.width / 2, -mask.height / 2, mask.width, mask.height);
+        context.restore();
+
         const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
         if (output === undefined) {
           output = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], compress: true });
@@ -418,19 +549,19 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-2.5 sm:p-3">
-      <div className="w-full max-w-2xl max-h-[94vh] overflow-hidden rounded-2xl bg-white border border-[#E4E7EC] shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-[100] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-2.5 sm:p-3 animate-modal-backdrop">
+      <div className="w-full max-w-2xl max-h-[94vh] overflow-hidden rounded-2xl bg-white border border-[#E4E7EC] shadow-2xl flex flex-col animate-modal-pop">
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E4E7EC]">
           <div className="min-w-0">
             <h3 className="text-base font-bold text-[#0F172A]">Mask Aadhaar Number</h3>
             <p className="text-[11px] text-[#667085]">
-              2 આંગળીથી Pinch Zoom / Move કરો · 1 આંગળીથી પહેલા 8 અંક પર કાળો પટ્ટો દોરો.
+              2 આંગળીથી Pinch Zoom કરો · કાળો પટ્ટો દોરીને ઉપરના handle થી rotate અથવા drag કરો.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] shrink-0"
+            className="p-2 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] shrink-0 transition-colors"
             aria-label="Close masking"
           >
             <X className="w-5 h-5" />
@@ -442,9 +573,9 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
             <button
               type="button"
               onClick={() => setInteractionMode('draw')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-all duration-200 ${
                 interactionMode === 'draw'
-                  ? 'bg-[#0F766E] text-white'
+                  ? 'bg-[#0F766E] text-white shadow-sm'
                   : 'text-[#475467] hover:text-[#0F172A]'
               }`}
             >
@@ -454,9 +585,9 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
             <button
               type="button"
               onClick={() => setInteractionMode('pan')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-all duration-200 ${
                 interactionMode === 'pan'
-                  ? 'bg-[#0F766E] text-white'
+                  ? 'bg-[#0F766E] text-white shadow-sm'
                   : 'text-[#475467] hover:text-[#0F172A]'
               }`}
             >
@@ -469,11 +600,13 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
 
         <div className="p-4 overflow-y-auto space-y-4">
           {loading ? <p className="text-sm text-[#667085] text-center py-10">Aadhaar file loading…</p> : null}
-          {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B91C1C]">{error}</p>}
+          {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B91C1C] animate-switch-pop">{error}</p>}
           {!loading &&
             pages.map((page, index) => {
               const transform = transforms[index] || IDENTITY_ZOOM_TRANSFORM;
               const zoomPct = Math.round(transform.scale * 100);
+              const currentMask = masks[index];
+              const inverseHandleScale = 1 / Math.max(1, transform.scale);
               return (
                 <div key={index} className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -486,7 +619,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                         onClick={() => adjustPageZoom(index, -0.5)}
                         disabled={transform.scale <= MIN_SCALE}
                         aria-label={`Zoom out page ${index + 1}`}
-                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40"
+                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40 transition-colors"
                       >
                         <ZoomOut className="w-3.5 h-3.5" />
                       </button>
@@ -501,7 +634,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                         onClick={() => adjustPageZoom(index, 0.5)}
                         disabled={transform.scale >= MAX_SCALE}
                         aria-label={`Zoom in page ${index + 1}`}
-                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40"
+                        className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC] disabled:opacity-40 transition-colors"
                       >
                         <ZoomIn className="w-3.5 h-3.5" />
                       </button>
@@ -510,7 +643,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                           type="button"
                           onClick={() => resetPageZoom(index)}
                           aria-label={`Reset zoom page ${index + 1}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E4E7EC] bg-white text-[11px] font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E4E7EC] bg-white text-[11px] font-semibold text-[#0F766E] hover:bg-[#F0FDFA] transition-colors animate-switch-pop"
                         >
                           <RotateCcw className="w-3 h-3" />
                           <span>Reset</span>
@@ -527,8 +660,11 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                     data-scale={transform.scale}
                     data-tx={transform.tx}
                     data-ty={transform.ty}
+                    data-mask-angle={currentMask ? currentMask.angle : ''}
                     className={`relative mx-auto w-full touch-none select-none border border-[#E4E7EC] rounded-xl overflow-hidden bg-[#F8FAFC] ${
-                      interactionMode === 'pan' && transform.scale > 1.01 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+                      interactionMode === 'pan' && transform.scale > 1.01
+                        ? 'cursor-grab active:cursor-grabbing'
+                        : 'cursor-crosshair'
                     }`}
                     onPointerDown={(event) => handleStagePointerDown(event, index)}
                     onPointerMove={(event) => handleStagePointerMove(event, index)}
@@ -552,16 +688,57 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                         draggable={false}
                         className="block w-full h-auto pointer-events-none select-none"
                       />
-                      {masks[index] && (
+                      {currentMask && (
                         <div
-                          className="absolute bg-black pointer-events-none"
+                          data-testid={`aadhaar-mask-bar-${index}`}
+                          data-mask-handle="move"
+                          className={`absolute bg-black ${
+                            interactionMode === 'draw' ? 'cursor-move ring-1 ring-[#0F766E]/80' : 'pointer-events-none'
+                          }`}
                           style={{
-                            left: `${(masks[index]!.x / page.width) * 100}%`,
-                            top: `${(masks[index]!.y / page.height) * 100}%`,
-                            width: `${(masks[index]!.width / page.width) * 100}%`,
-                            height: `${(masks[index]!.height / page.height) * 100}%`,
+                            left: `${(currentMask.x / page.width) * 100}%`,
+                            top: `${(currentMask.y / page.height) * 100}%`,
+                            width: `${(currentMask.width / page.width) * 100}%`,
+                            height: `${(currentMask.height / page.height) * 100}%`,
+                            transform: `rotate(${currentMask.angle}deg)`,
+                            transformOrigin: 'center center',
                           }}
-                        />
+                        >
+                          {/* Top-center Rotation Handle attached to the black patto */}
+                          <div
+                            className="absolute left-1/2 bottom-full flex flex-col items-center"
+                            style={{
+                              transform: `translateX(-50%) scale(${inverseHandleScale})`,
+                              transformOrigin: 'bottom center',
+                            }}
+                          >
+                            {(rotatingPage === index || currentMask.angle !== 0) && (
+                              <span
+                                data-testid={`mask-angle-badge-${index}`}
+                                style={{ transform: `rotate(${-currentMask.angle}deg)` }}
+                                className="mb-1.5 rounded-full bg-[#0F172A] px-2 py-0.5 text-[10px] font-bold font-mono-nums text-white shadow-md whitespace-nowrap pointer-events-none"
+                              >
+                                {Math.round(currentMask.angle)}°
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              data-mask-handle="rotate"
+                              data-testid={`mask-rotate-handle-${index}`}
+                              aria-label={`Rotate mask on page ${index + 1}`}
+                              title="Drag to rotate black mask"
+                              onClick={(e) => e.stopPropagation()}
+                              className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-md touch-none cursor-grab active:cursor-grabbing transition-colors ${
+                                rotatingPage === index
+                                  ? 'bg-[#0F766E] border-white text-white scale-110'
+                                  : 'bg-white border-[#0F766E] text-[#0F766E] hover:bg-[#F0FDFA]'
+                              }`}
+                            >
+                              <RotateCw className="w-3.5 h-3.5 pointer-events-none" />
+                            </button>
+                            <div className="w-0.5 h-3 bg-[#0F766E] pointer-events-none" />
+                          </div>
+                        </div>
                       )}
                       {draft?.page === index && (
                         <div
@@ -577,16 +754,45 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => setMasks((previous) => previous.map((item, i) => (i === index ? null : item)))}
+                      onClick={() => updateMask(index, () => null)}
                       className="text-[11px] font-semibold text-[#0F766E] hover:underline"
                     >
                       Clear page mask
                     </button>
-                    {masks[index] && (
-                      <span className="text-[11px] font-semibold text-[#047857]">Mask applied</span>
+                    {currentMask && (
+                      <div className="flex items-center gap-1.5 animate-switch-pop">
+                        <span className="text-[11px] font-semibold text-[#475467] font-mono-nums">
+                          Angle: {Math.round(currentMask.angle)}°
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => nudgeMaskAngle(index, -5)}
+                          aria-label={`Rotate mask left page ${index + 1}`}
+                          className="px-1.5 py-0.5 rounded-md border border-[#E4E7EC] bg-white text-[10px] font-bold text-[#475467] hover:bg-[#F8FAFC]"
+                        >
+                          -5°
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgeMaskAngle(index, 5)}
+                          aria-label={`Rotate mask right page ${index + 1}`}
+                          className="px-1.5 py-0.5 rounded-md border border-[#E4E7EC] bg-white text-[10px] font-bold text-[#475467] hover:bg-[#F8FAFC]"
+                        >
+                          +5°
+                        </button>
+                        {currentMask.angle !== 0 && (
+                          <button
+                            type="button"
+                            onClick={() => resetMaskAngle(index)}
+                            className="px-1.5 py-0.5 rounded-md bg-[#F0FDFA] text-[10px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60"
+                          >
+                            0°
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -602,7 +808,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
             type="button"
             disabled={loading || saving || pages.length === 0}
             onClick={saveMaskedCopy}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 transition-colors"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.98] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 transition-all"
           >
             <Check className="w-4 h-4" />
             {saving ? 'Saving…' : 'Save Masked Copy'}

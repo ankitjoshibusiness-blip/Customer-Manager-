@@ -128,6 +128,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [selectedPerson, setSelectedPerson] = useState(0);
   const [requiredExpanded, setRequiredExpanded] = useState(true);
   const [categoryIndex, setCategoryIndex] = useState<number>(-1);
+  const [categorySlideDir, setCategorySlideDir] = useState<'right' | 'left' | null>(null);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [addMode, setAddMode] = useState<'category' | 'other'>('category');
   const [newDocName, setNewDocName] = useState('');
@@ -143,7 +144,9 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Selection, rename & transfer state
+  const [slotSelectionMode, setSlotSelectionMode] = useState(false);
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [modalSelectionMode, setModalSelectionMode] = useState(false);
   const [selectedModalIndices, setSelectedModalIndices] = useState<number[]>([]);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferSource, setTransferSource] = useState<TransferSource | null>(null);
@@ -186,7 +189,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       } else if (actionOpen) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (selectedModalIndices.length > 0) {
+        if (modalSelectionMode || selectedModalIndices.length > 0) {
+          setModalSelectionMode(false);
           setSelectedModalIndices([]);
         } else {
           setActionOpen(false);
@@ -195,13 +199,15 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         event.preventDefault();
         event.stopImmediatePropagation();
         setShowAddDialog(false);
-      } else if (selectedSlots.length > 0) {
+      } else if (slotSelectionMode || selectedSlots.length > 0) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        setSlotSelectionMode(false);
         setSelectedSlots([]);
       } else if (categoryIndex >= 0) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        setCategorySlideDir('left');
         setCategoryIndex(-1);
       }
     };
@@ -212,9 +218,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     renameTarget,
     aadhaarMaskFile,
     actionOpen,
+    modalSelectionMode,
     selectedModalIndices.length,
     showAddDialog,
     transferOpen,
+    slotSelectionMode,
     selectedSlots.length,
     categoryIndex,
   ]);
@@ -605,6 +613,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     setActiveDocKey(key);
     setActiveBucketType(bucketType);
     setManageMode(manage);
+    setModalSelectionMode(false);
     setSelectedModalIndices([]);
     setActionError('');
     setActionOpen(true);
@@ -661,19 +670,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     } finally {
       setBusyUpload(false);
     }
-  };
-
-  const handleDeleteAllFilesForDoc = async (key: string, bucketType: BucketType) => {
-    const bucket = getBucket(bucketType);
-    const files = getBucketFiles(bucket, key);
-    for (const f of files) {
-      await deleteMediaRecord(f.uri);
-    }
-    await saveBucketUpdate(bucketType, (b) => ({
-      ...b,
-      [key]: false,
-      [`files_${key}`]: [],
-    }));
   };
 
   const handleDeleteIndices = async (bucketType: BucketType, docKey: string, indices: number[]) => {
@@ -755,94 +751,162 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       ...customer,
       applicationDetails: JSON.stringify({ ...details, documentChecklist: root }),
     });
+    setSlotSelectionMode(false);
     setSelectedSlots([]);
     flashNotice('Selected documents deleted.');
   };
 
-  const buildSlotMenuActions = (
-    title: string,
-    key: string,
-    bucketType: BucketType,
-    files: UploadedDocFile[]
-  ): FileMenuAction[] => {
-    const slotId = `${bucketType}::${key}`;
-    const allIndices = files.map((_, idx) => idx);
-    return [
-      {
-        id: 'manage',
-        label: 'Manage / Upload more',
-        icon: <FolderOpen className="w-4 h-4" />,
-        onClick: () => openActions(title, key, bucketType, true),
-      },
-      {
-        id: 'select',
-        label: selectedSlots.includes(slotId) ? 'Deselect' : 'Select',
-        icon: <CheckSquare className="w-4 h-4" />,
-        onClick: () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
-      },
-      {
-        id: 'share',
-        label: files.length > 1 ? `Share (${files.length} files)` : 'Share',
-        icon: <Share2 className="w-4 h-4" />,
-        onClick: () => void shareMultipleDocuments(files, title),
-        disabled: Boolean(sharingUri),
-      },
-      {
-        id: 'rename',
-        label: 'Rename',
-        icon: <Pencil className="w-4 h-4" />,
-        onClick: () =>
-          setRenameTarget({
-            bucketType,
-            docKey: key,
-            fileIndex: 0,
-            currentName: files[0].name,
-          }),
-      },
-      {
-        id: 'copy',
-        label: 'Copy',
-        icon: <Copy className="w-4 h-4" />,
-        onClick: () => openTransferDialog({ bucketType, docKey: key, docTitle: title, indices: allIndices }, 'copy'),
-      },
-      {
-        id: 'move',
-        label: 'Move',
-        icon: <Move className="w-4 h-4" />,
-        onClick: () => openTransferDialog({ bucketType, docKey: key, docTitle: title, indices: allIndices }, 'move'),
-      },
-      {
-        id: 'download',
-        label: 'Download',
-        icon: <Download className="w-4 h-4" />,
-        onClick: () => void downloadStoredDocument(files[0]),
-      },
-      {
-        id: 'delete',
-        label: 'Delete',
-        icon: <Trash2 className="w-4 h-4" />,
-        onClick: () => void handleDeleteAllFilesForDoc(key, bucketType),
-        danger: true,
-        dividerBefore: true,
-      },
-    ];
+  const resolveSlotTitle = (bucketType: BucketType, key: string): string => {
+    if (bucketType === 'property') return key.replace(/^property_/, '');
+    if (bucketType === 'other') return key.replace(/^custom_/, '');
+    return key.replace(/^(cat|custom)_\d+_/, '');
   };
+
+  const singleSelectedSlot = useMemo(() => {
+    if (selectedSlots.length !== 1) return null;
+    const { bucketType, key } = parseSlotId(selectedSlots[0]);
+    const files = getBucketFiles(getBucket(bucketType), key);
+    if (files.length === 0) return null;
+    return {
+      bucketType,
+      key,
+      title: resolveSlotTitle(bucketType, key),
+      files,
+    };
+  }, [selectedSlots, details.documentChecklist, selectedPerson]);
+
+  const clearSlotSelection = () => {
+    setSlotSelectionMode(false);
+    setSelectedSlots([]);
+  };
+
+  const documentsMainMenuActions: FileMenuAction[] = [
+    {
+      id: 'toggle-select-docs',
+      label: slotSelectionMode || selectedSlots.length > 0 ? 'Exit selection' : 'Select documents',
+      icon: <CheckSquare className="w-4 h-4" />,
+      onClick: () => {
+        if (slotSelectionMode || selectedSlots.length > 0) {
+          clearSlotSelection();
+        } else {
+          setSlotSelectionMode(true);
+        }
+      },
+    },
+    ...(selectedSlots.length > 0
+      ? [
+          {
+            id: 'main-share',
+            label: `Share (${getSelectedSlotFiles().length} file${getSelectedSlotFiles().length === 1 ? '' : 's'})`,
+            icon: <Share2 className="w-4 h-4" />,
+            dividerBefore: true,
+            disabled: Boolean(sharingUri) || getSelectedSlotFiles().length === 0,
+            onClick: () =>
+              void shareMultipleDocuments(
+                getSelectedSlotFiles(),
+                singleSelectedSlot ? singleSelectedSlot.title : `${customer.name} Documents`
+              ),
+          },
+          ...(singleSelectedSlot
+            ? [
+                {
+                  id: 'main-manage',
+                  label: 'Manage / Upload more',
+                  icon: <FolderOpen className="w-4 h-4" />,
+                  onClick: () =>
+                    openActions(
+                      singleSelectedSlot.title,
+                      singleSelectedSlot.key,
+                      singleSelectedSlot.bucketType,
+                      true
+                    ),
+                },
+                {
+                  id: 'main-rename',
+                  label: 'Rename',
+                  icon: <Pencil className="w-4 h-4" />,
+                  onClick: () =>
+                    setRenameTarget({
+                      bucketType: singleSelectedSlot.bucketType,
+                      docKey: singleSelectedSlot.key,
+                      fileIndex: 0,
+                      currentName: singleSelectedSlot.files[0].name,
+                    }),
+                },
+                {
+                  id: 'main-copy',
+                  label: 'Copy',
+                  icon: <Copy className="w-4 h-4" />,
+                  onClick: () =>
+                    openTransferDialog(
+                      {
+                        bucketType: singleSelectedSlot.bucketType,
+                        docKey: singleSelectedSlot.key,
+                        docTitle: singleSelectedSlot.title,
+                        indices: singleSelectedSlot.files.map((_, idx) => idx),
+                      },
+                      'copy'
+                    ),
+                },
+                {
+                  id: 'main-move',
+                  label: 'Move',
+                  icon: <Move className="w-4 h-4" />,
+                  onClick: () =>
+                    openTransferDialog(
+                      {
+                        bucketType: singleSelectedSlot.bucketType,
+                        docKey: singleSelectedSlot.key,
+                        docTitle: singleSelectedSlot.title,
+                        indices: singleSelectedSlot.files.map((_, idx) => idx),
+                      },
+                      'move'
+                    ),
+                },
+                {
+                  id: 'main-download',
+                  label: 'Download',
+                  icon: <Download className="w-4 h-4" />,
+                  onClick: () => void downloadStoredDocument(singleSelectedSlot.files[0]),
+                },
+              ]
+            : []),
+          {
+            id: 'main-delete',
+            label: 'Delete selected',
+            icon: <Trash2 className="w-4 h-4" />,
+            danger: true,
+            dividerBefore: true,
+            onClick: () => void handleDeleteSelectedSlots(),
+          },
+        ]
+      : []),
+  ];
 
   const activeBucket = getBucket(activeBucketType);
   const activeFiles = getBucketFiles(activeBucket, activeDocKey);
-  const slotSelectionActive = selectedSlots.length > 0;
-  const modalSelectionActive = selectedModalIndices.length > 0;
+  const slotSelectionActive = slotSelectionMode || selectedSlots.length > 0;
+  const modalSelectionActive = modalSelectionMode || selectedModalIndices.length > 0;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-[#0F172A]">Documents</h3>
-          <p className="text-xs text-[#667085]">Track every required document by applicant</p>
+          <p className="text-xs text-[#667085]">
+            Track required documents · Hold any uploaded tile to select
+          </p>
         </div>
-        <span className="text-xs font-bold text-[#0F766E] tabular-nums">
-          {people.length} {people.length === 1 ? 'Person' : 'People'}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-bold text-[#0F766E] tabular-nums">
+            {people.length} {people.length === 1 ? 'Person' : 'People'}
+          </span>
+          <FileActionMenu
+            ariaLabel="Documents section menu"
+            buttonClassName="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]"
+            actions={documentsMainMenuActions}
+          />
+        </div>
       </div>
 
       {/* Person Switcher */}
@@ -853,10 +917,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             type="button"
             onClick={() => {
               setSelectedPerson(idx);
+              setCategorySlideDir(null);
               setCategoryIndex(-1);
               setSelectedSlots([]);
             }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all active:scale-95 ${
               selectedPerson === idx
                 ? 'bg-[#0F172A] text-white border-[#0F172A]'
                 : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
@@ -871,7 +936,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       {statusNotice && (
         <div
           role="status"
-          className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-semibold text-[#047857]"
+          className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-semibold text-[#047857] animate-switch-pop"
         >
           {statusNotice}
         </div>
@@ -879,36 +944,40 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Multi-Select Action Bar for Checklist Documents */}
       {slotSelectionActive && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2 animate-switch-pop">
           <span className="text-xs font-bold text-[#0F172A] tabular-nums">
             {selectedSlots.length} selected
           </span>
           <div className="flex items-center gap-1.5">
+            {selectedSlots.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  disabled={Boolean(sharingUri)}
+                  onClick={() =>
+                    void shareMultipleDocuments(
+                      getSelectedSlotFiles(),
+                      `${customer.name} Documents`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSelectedSlots()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
-              disabled={Boolean(sharingUri)}
-              onClick={() =>
-                void shareMultipleDocuments(
-                  getSelectedSlotFiles(),
-                  `${customer.name} Documents`
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Share</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleDeleteSelectedSlots()}
-              className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedSlots([])}
+              onClick={clearSlotSelection}
               className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
             >
               Cancel
@@ -933,7 +1002,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       {requiredExpanded && (
         <>
           {categoryIndex < 0 ? (
-            <div className="space-y-3">
+            <div
+              key={`checklist-overview-${selectedPerson}`}
+              className={`space-y-3 ${
+                categorySlideDir === 'left' ? 'animate-slide-in-left' : 'animate-switch-pop'
+              }`}
+            >
               <p className="text-[11px] font-bold tracking-wider text-[#667085]">
                 {people[selectedPerson].toUpperCase()} · REQUIRED DOCUMENTS
               </p>
@@ -949,9 +1023,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedSlots([]);
+                        setCategorySlideDir('right');
                         setCategoryIndex(idx);
                       }}
-                      className="text-left bg-white rounded-xl border border-[#E4E7EC] p-3.5 hover:border-[#0F766E]/50 hover:bg-[#F8FAFC] transition-colors flex flex-col gap-2.5"
+                      className="text-left bg-white rounded-xl border border-[#E4E7EC] p-3.5 hover:border-[#0F766E]/50 hover:bg-[#F8FAFC] transition-all active:scale-[0.98] flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between">
                         <div className="w-9 h-9 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center">
@@ -993,7 +1068,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   const files = getBucketFiles(getBucket('property'), key);
                   const isSelected = selectedSlots.includes(slotId);
                   const lp = slotLongPress.bind(
-                    () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                    () => {
+                      setSlotSelectionMode(true);
+                      setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                    },
                     files.length > 0
                   );
                   return (
@@ -1004,8 +1082,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       selectionActive={slotSelectionActive}
                       selected={isSelected}
                       longPress={lp}
-                      menuActions={files.length > 0 ? buildSlotMenuActions(doc, key, 'property', files) : []}
-                      onAdd={() => openActions(doc, key, 'property', false)}
+                      onAdd={() => openActions(doc, key, 'property', files.length > 0)}
                       onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
                       onView={() => void openDocumentFromTile(key, 'property')}
                     />
@@ -1017,7 +1094,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   const files = getBucketFiles(getBucket('other'), key);
                   const isSelected = selectedSlots.includes(slotId);
                   const lp = slotLongPress.bind(
-                    () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                    () => {
+                      setSlotSelectionMode(true);
+                      setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                    },
                     files.length > 0
                   );
                   return (
@@ -1028,8 +1108,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       selectionActive={slotSelectionActive}
                       selected={isSelected}
                       longPress={lp}
-                      menuActions={files.length > 0 ? buildSlotMenuActions(doc, key, 'other', files) : []}
-                      onAdd={() => openActions(doc, key, 'other', false)}
+                      onAdd={() => openActions(doc, key, 'other', files.length > 0)}
                       onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
                       onView={() => void openDocumentFromTile(key, 'other')}
                     />
@@ -1057,16 +1136,20 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
               const customDocs = getCustomDocsForCategory(categoryIndex);
               const [done, total] = categoryProgress(categoryIndex);
               return (
-                <div className="space-y-3">
+                <div
+                  key={`checklist-cat-${selectedPerson}-${categoryIndex}`}
+                  className="space-y-3 animate-slide-in-right"
+                >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedSlots([]);
+                          setCategorySlideDir('left');
                           setCategoryIndex(-1);
                         }}
-                        className="px-2.5 py-1 rounded-lg border border-[#E4E7EC] bg-white text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
+                        className="px-2.5 py-1 rounded-lg border border-[#E4E7EC] bg-white text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC] transition-colors active:scale-95"
                       >
                         Back
                       </button>
@@ -1090,12 +1173,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       const { latestMasked, primaryOriginal } = isAadhaar
                         ? partitionAadhaarFiles(docFiles)
                         : { latestMasked: null, primaryOriginal: docFiles[0] ?? null };
-                      const latestMaskedIndex = latestMasked
-                        ? docFiles.findIndex((f) => f.uri === latestMasked.uri)
-                        : -1;
                       const isSelected = selectedSlots.includes(slotId);
                       const lp = slotLongPress.bind(
-                        () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                        () => {
+                          setSlotSelectionMode(true);
+                          setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                        },
                         uploadedCount > 0
                       );
 
@@ -1109,12 +1192,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 selectionActive={slotSelectionActive}
                                 selected={isSelected}
                                 longPress={lp}
-                                menuActions={
-                                  uploadedCount > 0
-                                    ? buildSlotMenuActions(doc, key, 'person', docFiles)
-                                    : []
-                                }
-                                onAdd={() => openActions(doc, key, 'person', false)}
+                                onAdd={() => openActions(doc, key, 'person', uploadedCount > 0)}
                                 onToggleSelect={() =>
                                   setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
                                 }
@@ -1151,7 +1229,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           </div>
 
                           {isAadhaar && latestMasked && (
-                            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 animate-switch-pop">
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                 <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
                                   <ShieldCheck className="w-4 h-4" />
@@ -1181,75 +1259,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                   <Share2 className="w-3.5 h-3.5" />
                                   <span>{sharingUri === latestMasked.uri ? 'Sharing…' : 'Share'}</span>
                                 </button>
-                                {latestMaskedIndex >= 0 && (
-                                  <FileActionMenu
-                                    ariaLabel="More actions for masked Aadhaar"
-                                    buttonClassName="p-1.5 rounded-lg bg-white border border-[#A7F3D0] text-[#0F766E] hover:bg-[#F0FDFA] transition-colors"
-                                    actions={[
-                                      {
-                                        id: 'rename',
-                                        label: 'Rename',
-                                        icon: <Pencil className="w-4 h-4" />,
-                                        onClick: () =>
-                                          setRenameTarget({
-                                            bucketType: 'person',
-                                            docKey: key,
-                                            fileIndex: latestMaskedIndex,
-                                            currentName: latestMasked.name,
-                                          }),
-                                      },
-                                      {
-                                        id: 'copy',
-                                        label: 'Copy',
-                                        icon: <Copy className="w-4 h-4" />,
-                                        onClick: () =>
-                                          openTransferDialog(
-                                            {
-                                              bucketType: 'person',
-                                              docKey: key,
-                                              docTitle: doc,
-                                              indices: [latestMaskedIndex],
-                                            },
-                                            'copy'
-                                          ),
-                                      },
-                                      {
-                                        id: 'move',
-                                        label: 'Move',
-                                        icon: <Move className="w-4 h-4" />,
-                                        onClick: () =>
-                                          openTransferDialog(
-                                            {
-                                              bucketType: 'person',
-                                              docKey: key,
-                                              docTitle: doc,
-                                              indices: [latestMaskedIndex],
-                                            },
-                                            'move'
-                                          ),
-                                      },
-                                      {
-                                        id: 'download',
-                                        label: 'Download',
-                                        icon: <Download className="w-4 h-4" />,
-                                        onClick: () =>
-                                          void downloadStoredDocument(
-                                            latestMasked,
-                                            'Masked Aadhaar downloaded.'
-                                          ),
-                                      },
-                                      {
-                                        id: 'delete',
-                                        label: 'Delete',
-                                        icon: <Trash2 className="w-4 h-4" />,
-                                        onClick: () =>
-                                          void handleDeleteIndices('person', key, [latestMaskedIndex]),
-                                        danger: true,
-                                        dividerBefore: true,
-                                      },
-                                    ]}
-                                  />
-                                )}
                               </div>
                             </div>
                           )}
@@ -1262,7 +1271,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       const files = getBucketFiles(bucket, key);
                       const isSelected = selectedSlots.includes(slotId);
                       const lp = slotLongPress.bind(
-                        () => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId)),
+                        () => {
+                          setSlotSelectionMode(true);
+                          setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                        },
                         files.length > 0
                       );
                       return (
@@ -1273,10 +1285,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           selectionActive={slotSelectionActive}
                           selected={isSelected}
                           longPress={lp}
-                          menuActions={
-                            files.length > 0 ? buildSlotMenuActions(doc, key, 'person', files) : []
-                          }
-                          onAdd={() => openActions(doc, key, 'person', false)}
+                          onAdd={() => openActions(doc, key, 'person', files.length > 0)}
                           onToggleSelect={() =>
                             setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
                           }
@@ -1317,8 +1326,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Document Actions Modal */}
       {actionOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-lg p-5 sm:p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 animate-modal-backdrop">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-lg p-5 sm:p-6 space-y-4 animate-modal-pop">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h4 className="text-lg font-bold text-[#0F172A]">
@@ -1375,27 +1384,152 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             )}
 
             <div className="border-t border-[#E4E7EC] pt-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-bold text-[#0F172A]">
                   {manageMode ? 'Uploaded files' : 'Manage Documents'}
                 </p>
-                {manageMode ? (
-                  <button
-                    type="button"
-                    onClick={() => setManageMode(false)}
-                    className="text-xs font-semibold text-[#0F766E] hover:underline"
-                  >
-                    Upload more
-                  </button>
-                ) : (
-                  <span className="text-xs font-bold font-mono-nums text-[#0F766E]">
-                    {activeFiles.length} FILES
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {manageMode ? (
+                    <button
+                      type="button"
+                      onClick={() => setManageMode(false)}
+                      className="text-xs font-semibold text-[#0F766E] hover:underline"
+                    >
+                      Upload more
+                    </button>
+                  ) : (
+                    <span className="text-xs font-bold font-mono-nums text-[#0F766E]">
+                      {activeFiles.length} FILES
+                    </span>
+                  )}
+                  {activeFiles.length > 0 && (
+                    <FileActionMenu
+                      ariaLabel="Uploaded files menu"
+                      buttonClassName="p-1.5 rounded-lg bg-[#F8FAFC] border border-[#E4E7EC] text-[#344054] hover:bg-[#F2F4F7]"
+                      actions={[
+                        {
+                          id: 'modal-toggle-select',
+                          label: modalSelectionActive ? 'Exit selection' : 'Select files',
+                          icon: <CheckSquare className="w-4 h-4" />,
+                          onClick: () => {
+                            if (modalSelectionActive) {
+                              setModalSelectionMode(false);
+                              setSelectedModalIndices([]);
+                            } else {
+                              setModalSelectionMode(true);
+                            }
+                          },
+                        },
+                        ...(selectedModalIndices.length > 0
+                          ? [
+                              {
+                                id: 'modal-share',
+                                label: `Share (${selectedModalIndices.length})`,
+                                icon: <Share2 className="w-4 h-4" />,
+                                dividerBefore: true,
+                                disabled: Boolean(sharingUri),
+                                onClick: () =>
+                                  void shareMultipleDocuments(
+                                    selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
+                                    activeDocTitle
+                                  ),
+                              },
+                              ...(selectedModalIndices.length === 1 && activeFiles[selectedModalIndices[0]]
+                                ? [
+                                    {
+                                      id: 'modal-rename',
+                                      label: 'Rename',
+                                      icon: <Pencil className="w-4 h-4" />,
+                                      onClick: () => {
+                                        const idx = selectedModalIndices[0];
+                                        const f = activeFiles[idx];
+                                        if (f) {
+                                          setRenameTarget({
+                                            bucketType: activeBucketType,
+                                            docKey: activeDocKey,
+                                            fileIndex: idx,
+                                            currentName: f.name,
+                                          });
+                                        }
+                                      },
+                                    },
+                                    {
+                                      id: 'modal-download',
+                                      label: 'Download',
+                                      icon: <Download className="w-4 h-4" />,
+                                      onClick: () => {
+                                        const f = activeFiles[selectedModalIndices[0]];
+                                        if (f) void downloadStoredDocument(f);
+                                      },
+                                    },
+                                    ...(/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) &&
+                                    !isMaskedAadhaarFile(activeFiles[selectedModalIndices[0]])
+                                      ? [
+                                          {
+                                            id: 'modal-mask',
+                                            label: 'Mask Aadhaar',
+                                            icon: <ShieldCheck className="w-4 h-4" />,
+                                            onClick: async () => {
+                                              const f = activeFiles[selectedModalIndices[0]];
+                                              if (!f) return;
+                                              const resolved = await resolveMediaUrl(f.uri);
+                                              if (resolved) setAadhaarMaskFile({ url: resolved.url, name: f.name });
+                                              else setActionError('Could not open this Aadhaar file for masking.');
+                                            },
+                                          },
+                                        ]
+                                      : []),
+                                  ]
+                                : []),
+                              {
+                                id: 'modal-copy',
+                                label: 'Copy selected',
+                                icon: <Copy className="w-4 h-4" />,
+                                onClick: () =>
+                                  openTransferDialog(
+                                    {
+                                      bucketType: activeBucketType,
+                                      docKey: activeDocKey,
+                                      docTitle: activeDocTitle,
+                                      indices: selectedModalIndices,
+                                    },
+                                    'copy'
+                                  ),
+                              },
+                              {
+                                id: 'modal-move',
+                                label: 'Move selected',
+                                icon: <Move className="w-4 h-4" />,
+                                onClick: () =>
+                                  openTransferDialog(
+                                    {
+                                      bucketType: activeBucketType,
+                                      docKey: activeDocKey,
+                                      docTitle: activeDocTitle,
+                                      indices: selectedModalIndices,
+                                    },
+                                    'move'
+                                  ),
+                              },
+                              {
+                                id: 'modal-delete',
+                                label: 'Delete selected',
+                                icon: <Trash2 className="w-4 h-4" />,
+                                danger: true,
+                                dividerBefore: true,
+                                onClick: () =>
+                                  void handleDeleteIndices(activeBucketType, activeDocKey, selectedModalIndices),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )}
+                </div>
               </div>
 
               {modalSelectionActive && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2 animate-switch-pop">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-[#0F172A] tabular-nums">
                       {selectedModalIndices.length} selected
@@ -1416,68 +1550,28 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    {selectedModalIndices.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={Boolean(sharingUri)}
+                        onClick={() =>
+                          void shareMultipleDocuments(
+                            selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
+                            activeDocTitle
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={Boolean(sharingUri)}
-                      onClick={() =>
-                        void shareMultipleDocuments(
-                          selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
-                          activeDocTitle
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Share</span>
-                    </button>
-                    <FileActionMenu
-                      ariaLabel="More bulk file actions"
-                      buttonClassName="p-1.5 rounded-lg bg-white border border-[#CCFBF1] text-[#0F766E] hover:bg-[#F0FDFA]"
-                      actions={[
-                        {
-                          id: 'bulk-copy',
-                          label: 'Copy selected',
-                          icon: <Copy className="w-4 h-4" />,
-                          onClick: () =>
-                            openTransferDialog(
-                              {
-                                bucketType: activeBucketType,
-                                docKey: activeDocKey,
-                                docTitle: activeDocTitle,
-                                indices: selectedModalIndices,
-                              },
-                              'copy'
-                            ),
-                        },
-                        {
-                          id: 'bulk-move',
-                          label: 'Move selected',
-                          icon: <Move className="w-4 h-4" />,
-                          onClick: () =>
-                            openTransferDialog(
-                              {
-                                bucketType: activeBucketType,
-                                docKey: activeDocKey,
-                                docTitle: activeDocTitle,
-                                indices: selectedModalIndices,
-                              },
-                              'move'
-                            ),
-                        },
-                        {
-                          id: 'bulk-delete',
-                          label: 'Delete selected',
-                          icon: <Trash2 className="w-4 h-4" />,
-                          onClick: () =>
-                            void handleDeleteIndices(activeBucketType, activeDocKey, selectedModalIndices),
-                          danger: true,
-                          dividerBefore: true,
-                        },
-                      ]}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSelectedModalIndices([])}
+                      onClick={() => {
+                        setModalSelectionMode(false);
+                        setSelectedModalIndices([]);
+                      }}
                       className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
                     >
                       Cancel
@@ -1492,97 +1586,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
                   {activeFiles.map((file, idx) => {
                     const maskedFile = isMaskedAadhaarFile(file);
-                    const isAadhaarDoc = /aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey);
                     const isSelected = selectedModalIndices.includes(idx);
-                    const lp = modalLongPress.bind(() =>
-                      setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx))
-                    );
-
-                    const fileActions: FileMenuAction[] = [
-                      {
-                        id: 'select',
-                        label: isSelected ? 'Deselect' : 'Select',
-                        icon: <CheckSquare className="w-4 h-4" />,
-                        onClick: () =>
-                          setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx)),
-                      },
-                      {
-                        id: 'share',
-                        label: 'Share',
-                        icon: <Share2 className="w-4 h-4" />,
-                        onClick: () => void shareStoredDocument(file),
-                        disabled: sharingUri === file.uri,
-                      },
-                      {
-                        id: 'rename',
-                        label: 'Rename',
-                        icon: <Pencil className="w-4 h-4" />,
-                        onClick: () =>
-                          setRenameTarget({
-                            bucketType: activeBucketType,
-                            docKey: activeDocKey,
-                            fileIndex: idx,
-                            currentName: file.name,
-                          }),
-                      },
-                      {
-                        id: 'copy',
-                        label: 'Copy',
-                        icon: <Copy className="w-4 h-4" />,
-                        onClick: () =>
-                          openTransferDialog(
-                            {
-                              bucketType: activeBucketType,
-                              docKey: activeDocKey,
-                              docTitle: activeDocTitle,
-                              indices: [idx],
-                            },
-                            'copy'
-                          ),
-                      },
-                      {
-                        id: 'move',
-                        label: 'Move',
-                        icon: <Move className="w-4 h-4" />,
-                        onClick: () =>
-                          openTransferDialog(
-                            {
-                              bucketType: activeBucketType,
-                              docKey: activeDocKey,
-                              docTitle: activeDocTitle,
-                              indices: [idx],
-                            },
-                            'move'
-                          ),
-                      },
-                      {
-                        id: 'download',
-                        label: 'Download',
-                        icon: <Download className="w-4 h-4" />,
-                        onClick: () => void downloadStoredDocument(file),
-                      },
-                    ];
-
-                    if (isAadhaarDoc && !maskedFile) {
-                      fileActions.push({
-                        id: 'mask',
-                        label: 'Mask Aadhaar',
-                        icon: <ShieldCheck className="w-4 h-4" />,
-                        onClick: async () => {
-                          const resolved = await resolveMediaUrl(file.uri);
-                          if (resolved) setAadhaarMaskFile({ url: resolved.url, name: file.name });
-                          else setActionError('Could not open this Aadhaar file for masking.');
-                        },
-                      });
-                    }
-
-                    fileActions.push({
-                      id: 'delete',
-                      label: 'Delete',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      onClick: () => void handleDeleteIndices(activeBucketType, activeDocKey, [idx]),
-                      danger: true,
-                      dividerBefore: true,
+                    const lp = modalLongPress.bind(() => {
+                      setModalSelectionMode(true);
+                      setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx));
                     });
 
                     return (
@@ -1637,10 +1644,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                             </p>
                           </div>
                         </button>
-                        <FileActionMenu
-                          ariaLabel={`More options for ${file.name}`}
-                          actions={fileActions}
-                        />
                       </div>
                     );
                   })}
@@ -1653,8 +1656,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Add Document Name Dialog */}
       {showAddDialog && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-sm p-5 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 animate-modal-backdrop">
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-sm p-5 space-y-4 animate-modal-pop">
             <h4 className="text-base font-bold text-[#0F172A]">Add document</h4>
             <input
               type="text"
@@ -1686,8 +1689,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Copy / Move Document Dialog */}
       {transferOpen && transferSource && (
-        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5">
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 animate-modal-backdrop">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5 animate-modal-pop">
             <h3 className="text-base font-bold text-[#0F172A]">
               {transferMode === 'copy' ? 'Copy' : 'Move'}{' '}
               {transferSource.indices.length > 1
@@ -1822,7 +1825,6 @@ interface ChecklistRowProps {
   selectionActive: boolean;
   selected: boolean;
   longPress: ReturnType<ReturnType<typeof useLongPressController>['bind']>;
-  menuActions: FileMenuAction[];
   onView: () => void;
   onToggleSelect: () => void;
   onAdd: () => void;
@@ -1834,7 +1836,6 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
   selectionActive,
   selected,
   longPress,
-  menuActions,
   onView,
   onToggleSelect,
   onAdd,
@@ -1898,19 +1899,19 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
       </div>
     </button>
     <div className="flex items-center gap-1 shrink-0">
-      {uploadedCount > 0 ? (
-        <FileActionMenu ariaLabel={`More options for ${title}`} actions={menuActions} />
-      ) : (
-        <button
-          type="button"
-          onClick={onAdd}
-          className="w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors"
-          title="Add document"
-          aria-label={`Add ${title}`}
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onAdd}
+        className={
+          uploadedCount > 0
+            ? 'w-8 h-8 rounded-full border border-[#E4E7EC] bg-[#F8FAFC] text-[#0F766E] flex items-center justify-center hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 transition-colors'
+            : 'w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors'
+        }
+        title={uploadedCount > 0 ? 'Manage or upload more' : 'Add document'}
+        aria-label={uploadedCount > 0 ? `Manage ${title}` : `Add ${title}`}
+      >
+        <Plus className="w-4 h-4" />
+      </button>
     </div>
   </div>
 );

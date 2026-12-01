@@ -81,8 +81,8 @@ export const FileActionMenu: React.FC<FileActionMenuProps> = ({
       {open && (
         <div
           role="menu"
-          className={`absolute right-0 z-[85] w-48 max-h-72 overflow-y-auto rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl ${
-            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          className={`absolute right-0 z-[85] w-48 max-h-72 overflow-y-auto rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl animate-menu-pop ${
+            openUpward ? 'bottom-full mb-1.5 origin-bottom-right' : 'top-full mt-1.5 origin-top-right'
           }`}
         >
           {actions.map((action) => (
@@ -146,13 +146,13 @@ export const RenameModal: React.FC<RenameModalProps> = ({
   return (
     <div
       data-no-longpress="true"
-      className="fixed inset-0 z-[98] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[98] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 animate-modal-backdrop"
       onClick={onCancel}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-4"
+        className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-4 animate-modal-pop"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-base font-bold text-[#0F172A]">{title}</h3>

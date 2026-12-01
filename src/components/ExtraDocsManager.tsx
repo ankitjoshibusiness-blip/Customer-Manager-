@@ -452,6 +452,25 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   }
                 },
               },
+              ...(currentFolder
+                ? [
+                    {
+                      id: 'rename-cur-folder',
+                      label: 'Rename folder',
+                      icon: <Pencil className="w-4 h-4" />,
+                      dividerBefore: true,
+                      onClick: () =>
+                        setRenameTarget({ kind: 'folder', id: currentFolder.id, name: currentFolder.name }),
+                    },
+                    {
+                      id: 'delete-cur-folder',
+                      label: 'Delete folder',
+                      icon: <Trash2 className="w-4 h-4" />,
+                      danger: true,
+                      onClick: () => deleteFolder(currentFolder.id),
+                    },
+                  ]
+                : []),
               ...(selected.length > 0
                 ? [
                     {
@@ -461,6 +480,28 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                       dividerBefore: true,
                       onClick: () => void shareFileIds(selected),
                     },
+                    ...(selected.length === 1
+                      ? [
+                          {
+                            id: 'rename-sel',
+                            label: 'Rename',
+                            icon: <Pencil className="w-4 h-4" />,
+                            onClick: () => {
+                              const file = data.files.find((f) => f.id === selected[0]);
+                              if (file) setRenameTarget({ kind: 'file', id: file.id, name: file.name, uri: file.uri });
+                            },
+                          },
+                          {
+                            id: 'download-sel',
+                            label: 'Download',
+                            icon: <Download className="w-4 h-4" />,
+                            onClick: () => {
+                              const file = data.files.find((f) => f.id === selected[0]);
+                              if (file) void downloadFileItem(file);
+                            },
+                          },
+                        ]
+                      : []),
                     {
                       id: 'copy-folder',
                       label: 'Copy to folder',
@@ -542,68 +583,15 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
           </div>
           <div className="flex items-center gap-1.5">
             {selected.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void shareFileIds(selected)}
-                  className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  Share
-                </button>
-                <FileActionMenu
-                  ariaLabel="Selected Extra Docs actions"
-                  buttonClassName="p-1.5 rounded-lg bg-[#F8FAFC] border border-[#E4E7EC] text-[#344054]"
-                  actions={[
-                    ...(selected.length === 1
-                      ? [
-                          {
-                            id: 'sel-rename',
-                            label: 'Rename',
-                            icon: <Pencil className="w-4 h-4" />,
-                            onClick: () => {
-                              const file = data.files.find((f) => f.id === selected[0]);
-                              if (file) setRenameTarget({ kind: 'file', id: file.id, name: file.name, uri: file.uri });
-                            },
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'sel-copy',
-                      label: 'Copy to folder',
-                      icon: <Copy className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [...selected], mode: 'copy' });
-                      },
-                    },
-                    {
-                      id: 'sel-move',
-                      label: 'Move to folder',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [...selected], mode: 'move' });
-                      },
-                    },
-                    {
-                      id: 'sel-cust',
-                      label: 'Copy / Move to Customer',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => openCustomerTransfer([...selected], 'copy'),
-                    },
-                    {
-                      id: 'sel-del',
-                      label: 'Delete',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      dividerBefore: true,
-                      onClick: () => void deleteFileIds(selected),
-                    },
-                  ]}
-                />
-              </>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void shareFileIds(selected)}
+                className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share
+              </button>
             )}
             <button
               type="button"
@@ -638,40 +626,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {currentFolders.map((folder) => (
-          <div
+          <button
             key={folder.id}
-            className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#0F766E]/40 p-3 flex items-center gap-2 transition-colors"
+            type="button"
+            onClick={() => setFolderId(folder.id)}
+            className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#0F766E]/40 p-3 flex items-center gap-2.5 text-left transition-colors"
           >
-            <button
-              type="button"
-              onClick={() => setFolderId(folder.id)}
-              className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
-            >
-              <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
-                <Folder className="w-4 h-4" />
-              </div>
-              <span className="text-sm font-semibold text-[#0F172A] truncate">{folder.name}</span>
-            </button>
-            <FileActionMenu
-              ariaLabel={`Actions for folder ${folder.name}`}
-              actions={[
-                {
-                  id: 'rename-folder',
-                  label: 'Rename folder',
-                  icon: <Pencil className="w-4 h-4" />,
-                  onClick: () => setRenameTarget({ kind: 'folder', id: folder.id, name: folder.name }),
-                },
-                {
-                  id: 'delete-folder',
-                  label: 'Delete folder',
-                  icon: <Trash2 className="w-4 h-4" />,
-                  danger: true,
-                  dividerBefore: true,
-                  onClick: () => deleteFolder(folder.id),
-                },
-              ]}
-            />
-          </div>
+            <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
+              <Folder className="w-4 h-4" />
+            </div>
+            <span className="text-sm font-semibold text-[#0F172A] truncate flex-1 min-w-0">
+              {folder.name}
+            </span>
+          </button>
         ))}
 
         {currentFiles.map((file) => {
@@ -715,71 +682,6 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
                   <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
                 </div>
-                <FileActionMenu
-                  ariaLabel={`Actions for ${file.name}`}
-                  actions={[
-                    {
-                      id: 'select',
-                      label: isSelected ? 'Deselect' : 'Select',
-                      icon: <Check className="w-4 h-4" />,
-                      onClick: () => {
-                        setSelectionMode(true);
-                        setSelected((prev) => toggleSelectionItem(prev, file.id));
-                      },
-                    },
-                    {
-                      id: 'share',
-                      label: 'Share',
-                      icon: <Share2 className="w-4 h-4" />,
-                      onClick: () => void shareFileIds([file.id]),
-                    },
-                    {
-                      id: 'rename',
-                      label: 'Rename',
-                      icon: <Pencil className="w-4 h-4" />,
-                      onClick: () =>
-                        setRenameTarget({ kind: 'file', id: file.id, name: file.name, uri: file.uri }),
-                    },
-                    {
-                      id: 'copy',
-                      label: 'Copy to folder',
-                      icon: <Copy className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [file.id], mode: 'copy' });
-                      },
-                    },
-                    {
-                      id: 'move',
-                      label: 'Move to folder',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [file.id], mode: 'move' });
-                      },
-                    },
-                    {
-                      id: 'transfer-cust',
-                      label: 'Copy / Move to Customer',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => openCustomerTransfer([file.id], 'copy'),
-                    },
-                    {
-                      id: 'download',
-                      label: 'Download',
-                      icon: <Download className="w-4 h-4" />,
-                      onClick: () => void downloadFileItem(file),
-                    },
-                    {
-                      id: 'delete',
-                      label: 'Delete',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      dividerBefore: true,
-                      onClick: () => void deleteFileIds([file.id]),
-                    },
-                  ]}
-                />
               </div>
             </div>
           );

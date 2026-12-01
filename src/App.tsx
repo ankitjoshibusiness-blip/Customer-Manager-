@@ -52,6 +52,7 @@ export function App() {
   const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>('All');
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [profileTransition, setProfileTransition] = useState<'enter' | 'back' | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
@@ -160,10 +161,12 @@ export function App() {
         return;
       }
       if (selectedId !== null) {
+        setProfileTransition('back');
         setSelectedId(null);
         return;
       }
       if (activeView !== 'dashboard') {
+        setProfileTransition(null);
         setActiveView('dashboard');
         return;
       }
@@ -229,8 +232,20 @@ export function App() {
     }
   };
 
+  const openCustomerProfile = (id: number) => {
+    setOpenCustomerMenuId(null);
+    setProfileTransition('enter');
+    setSelectedId(id);
+  };
+
+  const closeCustomerProfile = () => {
+    setProfileTransition('back');
+    setSelectedId(null);
+  };
+
   const navigateTo = (view: ActiveView) => {
     setSelectedId(null);
+    setProfileTransition(null);
     setOpenCustomerMenuId(null);
     setActiveView(view);
   };
@@ -357,33 +372,48 @@ export function App() {
         )}
 
         {activeView === 'security' ? (
-          <SecuritySettingsScreen
-            onBack={() => setActiveView('dashboard')}
-            onLockNow={() => setSecurityPassed(false)}
-          />
+          <div key="view-security" className="animate-view-enter">
+            <SecuritySettingsScreen
+              onBack={() => navigateTo('dashboard')}
+              onLockNow={() => setSecurityPassed(false)}
+            />
+          </div>
         ) : activeView === 'backup' ? (
-          <BackupSettings
-            onBack={() => setActiveView('dashboard')}
-            onRestored={loadCustomers}
-          />
+          <div key="view-backup" className="animate-view-enter">
+            <BackupSettings
+              onBack={() => navigateTo('dashboard')}
+              onRestored={loadCustomers}
+            />
+          </div>
         ) : activeView === 'emi' ? (
-          <EmiCalculator />
+          <div key="view-emi" className="animate-view-enter">
+            <EmiCalculator />
+          </div>
         ) : activeView === 'extraDocs' ? (
-          <ExtraDocsManager customers={customers} onCustomerUpdate={handleUpdateCustomer} />
+          <div key="view-extraDocs" className="animate-view-enter">
+            <ExtraDocsManager customers={customers} onCustomerUpdate={handleUpdateCustomer} />
+          </div>
         ) : selectedCustomer ? (
-          <CustomerProfileView
-            customer={selectedCustomer}
-            customers={customers}
-            onBack={() => setSelectedId(null)}
-            onEdit={() => {
-              setEditingCustomer(selectedCustomer);
-              setShowForm(true);
-            }}
-            onDelete={() => handleDeleteCustomer(selectedCustomer.id)}
-            onCustomerUpdate={handleUpdateCustomer}
-          />
+          <div key={`profile-${selectedCustomer.id}`} className="animate-slide-in-right">
+            <CustomerProfileView
+              customer={selectedCustomer}
+              customers={customers}
+              onBack={closeCustomerProfile}
+              onEdit={() => {
+                setEditingCustomer(selectedCustomer);
+                setShowForm(true);
+              }}
+              onDelete={() => handleDeleteCustomer(selectedCustomer.id)}
+              onCustomerUpdate={handleUpdateCustomer}
+            />
+          </div>
         ) : (
-          <div className="space-y-6">
+          <div
+            key="view-dashboard"
+            className={`space-y-6 ${
+              profileTransition === 'back' ? 'animate-slide-in-left' : 'animate-view-enter'
+            }`}
+          >
             {/* Overview + EMI Calculator Row */}
             <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
               <div className="lg:col-span-8 bg-[#0F172A] text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
@@ -454,8 +484,8 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => setActiveView('emi')}
-                className="lg:col-span-4 bg-white hover:bg-[#FAFBFD] rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 p-5 sm:p-6 text-left flex lg:flex-col items-center lg:items-stretch justify-between gap-4 transition-colors group"
+                onClick={() => navigateTo('emi')}
+                className="lg:col-span-4 bg-white hover:bg-[#FAFBFD] rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 p-5 sm:p-6 text-left flex lg:flex-col items-center lg:items-stretch justify-between gap-4 transition-all active:scale-[0.985] group"
               >
                 <div className="flex lg:flex-col items-center lg:items-start gap-3.5 lg:gap-4 min-w-0">
                   <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] border border-[#CCFBF1] text-[#0F766E] flex items-center justify-center shrink-0">
@@ -600,8 +630,8 @@ export function App() {
                     return (
                       <div
                         key={c.id}
-                        onClick={() => setSelectedId(c.id)}
-                        className="bg-white rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 px-4 py-3.5 flex items-center gap-3.5 cursor-pointer transition-colors"
+                        onClick={() => openCustomerProfile(c.id)}
+                        className="bg-white rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 px-4 py-3.5 flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.985]"
                       >
                         <div className="w-11 h-11 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold tracking-wide">
                           {avatar ? (
@@ -625,7 +655,7 @@ export function App() {
                                 <MoreVertical className="w-4 h-4" />
                               </button>
                               {openCustomerMenuId === c.id && (
-                                <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl">
+                                <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl animate-menu-pop origin-top-right">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -788,8 +818,8 @@ export function App() {
       )}
 
       {showExitConfirm && (
-        <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5">
-          <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5 animate-modal-backdrop">
+          <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl animate-modal-pop">
             <h3 className="text-base font-bold text-[#0F172A]">Exit Customer Manager?</h3>
             <p className="mt-2 text-sm text-[#667085]">Are you sure you want to close the app?</p>
             <div className="mt-5 flex justify-end gap-2">

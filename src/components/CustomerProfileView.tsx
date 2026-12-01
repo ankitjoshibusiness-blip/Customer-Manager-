@@ -111,7 +111,17 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   });
 
   const [profileTab, setProfileTab] = useState(3);
+  const [tabSlideDir, setTabSlideDir] = useState<'right' | 'left'>('right');
   const [showNavSettings, setShowNavSettings] = useState(false);
+
+  const switchProfileTab = (nextTabId: number) => {
+    if (nextTabId === profileTab) return;
+    const orderedIds = PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((t) => t.id);
+    const currentIdx = orderedIds.indexOf(profileTab);
+    const nextIdx = orderedIds.indexOf(nextTabId);
+    setTabSlideDir(nextIdx >= currentIdx ? 'right' : 'left');
+    setProfileTab(nextTabId);
+  };
 
   // Application profile person tab
   const [selectedPersonIdx, setSelectedPersonIdx] = useState(0);
@@ -192,7 +202,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         setSelectedPhotos([]);
         setSelectedVideos([]);
       } else if (selectedPersonIdx > 0) setSelectedPersonIdx(0);
-      else if (profileTab !== 3) setProfileTab(3);
+      else if (profileTab !== 3) switchProfileTab(3);
       else onBack();
     };
     window.addEventListener('androidback', handleAndroidBack, true);
@@ -566,7 +576,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             <MoreVertical className="w-4 h-4" />
           </button>
           {showCustomerActions && (
-            <div className="absolute right-0 top-full z-40 mt-1.5 w-44 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl">
+            <div className="absolute right-0 top-full z-40 mt-1.5 w-44 rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl animate-menu-pop origin-top-right">
               <button
                 type="button"
                 onClick={() => {
@@ -688,8 +698,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setProfileTab(tab.id)}
-                className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-[13px] sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                onClick={() => switchProfileTab(tab.id)}
+                className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-[13px] sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap shrink-0 active:scale-[0.97] ${
                   active
                     ? 'border-[#0F766E] text-[#0F766E]'
                     : 'border-transparent text-[#475467] hover:text-[#0F172A]'
@@ -712,7 +722,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       </div>
 
       {/* Main Content Viewport */}
-      <div className="w-full min-w-0">
+      <div
+        key={`profile-tab-${profileTab}`}
+        data-testid="profile-tab-viewport"
+        data-slide-dir={tabSlideDir}
+        className={`w-full min-w-0 ${
+          tabSlideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
+        }`}
+      >
         {profileTab === 0 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -751,7 +768,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 sm:p-6 space-y-5">
+            <div
+              key={`person-card-${selectedPersonIdx}`}
+              className="bg-white rounded-2xl border border-[#E4E7EC] p-5 sm:p-6 space-y-5 animate-switch-pop"
+            >
               {selectedPersonIdx === 0 ? (
                 <>
                   <div>
@@ -888,6 +908,22 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           dividerBefore: true,
                           onClick: () => void handleShareMediaUris(activeSelectedMedia),
                         },
+                        ...(activeSelectedMedia.length === 1
+                          ? [
+                              {
+                                id: 'bulk-rename',
+                                label: 'Rename',
+                                icon: <Pencil className="w-4 h-4" />,
+                                onClick: () => {
+                                  const uri = activeSelectedMedia[0];
+                                  setRenameMediaTarget({
+                                    uri,
+                                    name: resolvedUrls[uri]?.name || 'Media_file',
+                                  });
+                                },
+                              },
+                            ]
+                          : []),
                         {
                           id: 'bulk-copy',
                           label: 'Copy selected',
@@ -963,14 +999,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             {mediaToast && (
               <div
                 role="status"
-                className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-xs font-semibold text-[#047857]"
+                className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-xs font-semibold text-[#047857] animate-switch-pop"
               >
                 {mediaToast}
               </div>
             )}
 
             {(selectionMode || activeSelectedMedia.length > 0) && (
-              <div className="bg-[#F8FAFC] rounded-xl border border-[#E4E7EC] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#F8FAFC] rounded-xl border border-[#E4E7EC] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 animate-switch-pop">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-[#0F172A]">
                     {activeSelectedMedia.length} selected
@@ -989,74 +1025,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5">
                   {activeSelectedMedia.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={mediaActionBusy}
-                        onClick={() => void handleShareMediaUris(activeSelectedMedia)}
-                        className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        Share
-                      </button>
-                      <FileActionMenu
-                        ariaLabel="Selected media actions"
-                        buttonClassName="p-1.5 rounded-lg bg-white border border-[#E4E7EC] text-[#344054] hover:bg-[#F2F4F7]"
-                        actions={[
-                          ...(activeSelectedMedia.length === 1
-                            ? [
-                                {
-                                  id: 'sel-rename',
-                                  label: 'Rename',
-                                  icon: <Pencil className="w-4 h-4" />,
-                                  onClick: () => {
-                                    const uri = activeSelectedMedia[0];
-                                    setRenameMediaTarget({
-                                      uri,
-                                      name: resolvedUrls[uri]?.name || 'Media_file',
-                                    });
-                                  },
-                                },
-                              ]
-                            : []),
-                          {
-                            id: 'sel-copy',
-                            label: 'Copy',
-                            icon: <Copy className="w-4 h-4" />,
-                            onClick: () => {
-                              setMediaTransferTarget('');
-                              setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'copy' });
-                            },
-                          },
-                          {
-                            id: 'sel-move',
-                            label: 'Move',
-                            icon: <Move className="w-4 h-4" />,
-                            onClick: () => {
-                              setMediaTransferTarget('');
-                              setMediaTransferState({ uris: [...activeSelectedMedia], mode: 'move' });
-                            },
-                          },
-                          {
-                            id: 'sel-download',
-                            label: 'Download',
-                            icon: <Download className="w-4 h-4" />,
-                            onClick: () => void handleDownloadMediaUris(activeSelectedMedia),
-                          },
-                          {
-                            id: 'sel-delete',
-                            label: 'Delete',
-                            icon: <Trash2 className="w-4 h-4" />,
-                            danger: true,
-                            dividerBefore: true,
-                            onClick: () => {
-                              setPendingDeleteUris([...activeSelectedMedia]);
-                              setShowDeleteMediaConfirm(true);
-                            },
-                          },
-                        ]}
-                      />
-                    </>
+                    <button
+                      type="button"
+                      disabled={mediaActionBusy}
+                      onClick={() => void handleShareMediaUris(activeSelectedMedia)}
+                      className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share
+                    </button>
                   )}
                   <button
                     type="button"
@@ -1141,72 +1118,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           </div>
                         )}
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-1">
-                        <p className="text-[11px] font-medium text-[#344054] truncate flex-1 min-w-0">
-                          {fileName}
-                        </p>
-                        <FileActionMenu
-                          ariaLabel={`Actions for ${fileName}`}
-                          actions={[
-                            {
-                              id: 'select',
-                              label: isSelected ? 'Deselect' : 'Select',
-                              icon: <Check className="w-4 h-4" />,
-                              onClick: () => {
-                                setSelectionMode(true);
-                                toggleMediaSelection(uri);
-                              },
-                            },
-                            {
-                              id: 'share',
-                              label: 'Share',
-                              icon: <Share2 className="w-4 h-4" />,
-                              onClick: () => void handleShareMediaUris([uri]),
-                            },
-                            {
-                              id: 'rename',
-                              label: 'Rename',
-                              icon: <Pencil className="w-4 h-4" />,
-                              onClick: () => setRenameMediaTarget({ uri, name: fileName }),
-                            },
-                            {
-                              id: 'copy',
-                              label: 'Copy',
-                              icon: <Copy className="w-4 h-4" />,
-                              onClick: () => {
-                                setMediaTransferTarget('');
-                                setMediaTransferState({ uris: [uri], mode: 'copy' });
-                              },
-                            },
-                            {
-                              id: 'move',
-                              label: 'Move',
-                              icon: <Move className="w-4 h-4" />,
-                              onClick: () => {
-                                setMediaTransferTarget('');
-                                setMediaTransferState({ uris: [uri], mode: 'move' });
-                              },
-                            },
-                            {
-                              id: 'download',
-                              label: 'Download',
-                              icon: <Download className="w-4 h-4" />,
-                              onClick: () => void handleDownloadMediaUris([uri]),
-                            },
-                            {
-                              id: 'delete',
-                              label: 'Delete',
-                              icon: <Trash2 className="w-4 h-4" />,
-                              danger: true,
-                              dividerBefore: true,
-                              onClick: () => {
-                                setPendingDeleteUris([uri]);
-                                setShowDeleteMediaConfirm(true);
-                              },
-                            },
-                          ]}
-                        />
-                      </div>
+                      <p className="mt-1.5 text-[11px] font-medium text-[#344054] truncate">
+                        {fileName}
+                      </p>
                     </div>
                   );
                 })}
@@ -1264,67 +1178,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       <p className="flex-1 text-xs font-semibold text-[#0F172A] truncate min-w-0">
                         {fileName}
                       </p>
-                      <FileActionMenu
-                        ariaLabel={`Actions for ${fileName}`}
-                        actions={[
-                          {
-                            id: 'select',
-                            label: isSelected ? 'Deselect' : 'Select',
-                            icon: <Check className="w-4 h-4" />,
-                            onClick: () => {
-                              setSelectionMode(true);
-                              toggleMediaSelection(uri);
-                            },
-                          },
-                          {
-                            id: 'share',
-                            label: 'Share',
-                            icon: <Share2 className="w-4 h-4" />,
-                            onClick: () => void handleShareMediaUris([uri]),
-                          },
-                          {
-                            id: 'rename',
-                            label: 'Rename',
-                            icon: <Pencil className="w-4 h-4" />,
-                            onClick: () => setRenameMediaTarget({ uri, name: fileName }),
-                          },
-                          {
-                            id: 'copy',
-                            label: 'Copy',
-                            icon: <Copy className="w-4 h-4" />,
-                            onClick: () => {
-                              setMediaTransferTarget('');
-                              setMediaTransferState({ uris: [uri], mode: 'copy' });
-                            },
-                          },
-                          {
-                            id: 'move',
-                            label: 'Move',
-                            icon: <Move className="w-4 h-4" />,
-                            onClick: () => {
-                              setMediaTransferTarget('');
-                              setMediaTransferState({ uris: [uri], mode: 'move' });
-                            },
-                          },
-                          {
-                            id: 'download',
-                            label: 'Download',
-                            icon: <Download className="w-4 h-4" />,
-                            onClick: () => void handleDownloadMediaUris([uri]),
-                          },
-                          {
-                            id: 'delete',
-                            label: 'Delete',
-                            icon: <Trash2 className="w-4 h-4" />,
-                            danger: true,
-                            dividerBefore: true,
-                            onClick: () => {
-                              setPendingDeleteUris([uri]);
-                              setShowDeleteMediaConfirm(true);
-                            },
-                          },
-                        ]}
-                      />
                     </div>
                   );
                 })}

@@ -5,6 +5,7 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   body {
@@ -28,5 +29,152 @@
 
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pageSlideNext {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(56px, 0, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pageSlidePrev {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(-56px, 0, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modalBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes menuPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes switchPop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 240ms var(--ease-snappy) backwards;
+}
+
+.animate-slide-in-right {
+  animation: slideInRight 230ms var(--ease-snappy) backwards;
+}
+
+.animate-slide-in-left {
+  animation: slideInLeft 230ms var(--ease-snappy) backwards;
+}
+
+.animate-page-slide-next {
+  animation: pageSlideNext 270ms var(--ease-snappy) backwards;
+}
+
+.animate-page-slide-prev {
+  animation: pageSlidePrev 270ms var(--ease-snappy) backwards;
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropFade 180ms ease-out backwards;
+}
+
+.animate-modal-pop {
+  animation: modalPopIn 230ms var(--ease-snappy) backwards;
+}
+
+.animate-menu-pop {
+  animation: menuPopIn 150ms var(--ease-snappy) backwards;
+}
+
+.animate-switch-pop {
+  animation: switchPop 200ms var(--ease-snappy) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter,
+  .animate-slide-in-right,
+  .animate-slide-in-left,
+  .animate-page-slide-next,
+  .animate-page-slide-prev,
+  .animate-modal-backdrop,
+  .animate-modal-pop,
+  .animate-menu-pop,
+  .animate-switch-pop {
+    animation: none !important;
   }
 }

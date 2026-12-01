@@ -63,6 +63,8 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   const [transform, setTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
   const [rotation, setRotation] = useState(0);
   const [showControls, setShowControls] = useState(true);
+  const [photoSlideDir, setPhotoSlideDir] = useState<'next' | 'prev' | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const stageRef = useRef<HTMLElement | null>(null);
   const pointersRef = useRef<Map<number, Point2D>>(new Map());
   const pinchRef = useRef<PinchGestureState | null>(null);
@@ -70,6 +72,16 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   const swipeStartRef = useRef<Point2D | null>(null);
   const lastTapRef = useRef<number>(0);
   const currentUrl = urls[currentIndex];
+
+  const changePhoto = useCallback(
+    (nextIndex: number) => {
+      if (nextIndex < 0 || nextIndex >= urls.length || nextIndex === currentIndex) return;
+      setPhotoSlideDir(nextIndex > currentIndex ? 'next' : 'prev');
+      setSwipeOffsetX(0);
+      onChangeIndex(nextIndex);
+    },
+    [currentIndex, onChangeIndex, urls.length]
+  );
 
   const getMetrics = useCallback((): ViewportMetrics => {
     const stage = stageRef.current;
@@ -88,6 +100,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   const resetView = useCallback(() => {
     setTransform({ ...IDENTITY_ZOOM_TRANSFORM });
     setRotation(0);
+    setSwipeOffsetX(0);
   }, []);
 
   const zoomBy = useCallback(
@@ -115,15 +128,15 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft' && currentIndex > 0) onChangeIndex(currentIndex - 1);
-      if (e.key === 'ArrowRight' && currentIndex < urls.length - 1) onChangeIndex(currentIndex + 1);
+      if (e.key === 'ArrowLeft' && currentIndex > 0) changePhoto(currentIndex - 1);
+      if (e.key === 'ArrowRight' && currentIndex < urls.length - 1) changePhoto(currentIndex + 1);
       if (e.key === '+' || e.key === '=') zoomBy(0.35);
       if (e.key === '-') zoomBy(-0.35);
       if (e.key.toLowerCase() === 'r') setRotation((r) => (r + 90) % 360);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [currentIndex, urls.length, onChangeIndex, onClose, zoomBy]);
+  }, [currentIndex, urls.length, changePhoto, onClose, zoomBy]);
 
   if (!currentUrl) return null;
 
@@ -166,6 +179,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     if (pointersRef.current.size >= 2) {
       panRef.current = null;
       swipeStartRef.current = null;
+      setSwipeOffsetX(0);
       const entries = Array.from(pointersRef.current.entries());
       pinchRef.current = {
         startTransform: transform,
@@ -236,6 +250,16 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         MAX_VIEWER_SCALE
       );
       setTransform(next);
+      return;
+    }
+
+    if (swipeStartRef.current && transform.scale <= 1.02 && urls.length > 1) {
+      const dx = pt.x - swipeStartRef.current.x;
+      const dy = pt.y - swipeStartRef.current.y;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        const atEdge = (dx > 0 && currentIndex === 0) || (dx < 0 && currentIndex === urls.length - 1);
+        setSwipeOffsetX(atEdge ? dx * 0.22 : Math.max(-180, Math.min(180, dx * 0.72)));
+      }
     }
   };
 
@@ -252,17 +276,22 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     if (swipeStartRef.current && transform.scale <= 1.02 && pointersRef.current.size === 0) {
       const dx = pt.x - swipeStartRef.current.x;
       const dy = pt.y - swipeStartRef.current.y;
-      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy)) {
-        if (dx < 0 && currentIndex < urls.length - 1) onChangeIndex(currentIndex + 1);
-        if (dx > 0 && currentIndex > 0) onChangeIndex(currentIndex - 1);
+      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0 && currentIndex < urls.length - 1) changePhoto(currentIndex + 1);
+        else if (dx > 0 && currentIndex > 0) changePhoto(currentIndex - 1);
+        else setSwipeOffsetX(0);
+      } else {
+        setSwipeOffsetX(0);
       }
+    } else {
+      setSwipeOffsetX(0);
     }
     swipeStartRef.current = null;
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#09090B] text-white flex flex-col"
+      className="fixed inset-0 z-50 bg-[#09090B] text-white flex flex-col animate-modal-backdrop"
       onMouseMove={() => setShowControls(true)}
     >
       <header
@@ -334,9 +363,9 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
           <button
             type="button"
             disabled={currentIndex === 0}
-            onClick={() => onChangeIndex(currentIndex - 1)}
+            onClick={() => changePhoto(currentIndex - 1)}
             aria-label="Previous photo"
-            className="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-black/45 hover:bg-black/70 disabled:opacity-20"
+            className="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-black/45 hover:bg-black/70 disabled:opacity-20 transition-transform active:scale-95"
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
@@ -344,25 +373,37 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         <div
           className="w-full h-full flex items-center justify-center px-3 will-change-transform"
           style={{
-            transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+            transform: `translate3d(${transform.tx + swipeOffsetX}px, ${transform.ty}px, 0) scale(${transform.scale})`,
             transformOrigin: '0 0',
+            transition: swipeStartRef.current ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
-          <img
-            src={currentUrl}
-            alt="Customer photo"
-            draggable={false}
-            className="max-w-full max-h-full object-contain select-none pointer-events-none"
-            style={{ transform: `rotate(${rotation}deg)` }}
-          />
+          <div
+            key={`photo-slide-${currentIndex}`}
+            className={`w-full h-full flex items-center justify-center ${
+              photoSlideDir === 'next'
+                ? 'animate-page-slide-next'
+                : photoSlideDir === 'prev'
+                  ? 'animate-page-slide-prev'
+                  : ''
+            }`}
+          >
+            <img
+              src={currentUrl}
+              alt="Customer photo"
+              draggable={false}
+              className="max-w-full max-h-full object-contain select-none pointer-events-none transition-transform duration-200"
+              style={{ transform: `rotate(${rotation}deg)` }}
+            />
+          </div>
         </div>
         {urls.length > 1 && (
           <button
             type="button"
             disabled={currentIndex === urls.length - 1}
-            onClick={() => onChangeIndex(currentIndex + 1)}
+            onClick={() => changePhoto(currentIndex + 1)}
             aria-label="Next photo"
-            className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-black/45 hover:bg-black/70 disabled:opacity-20"
+            className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-black/45 hover:bg-black/70 disabled:opacity-20 transition-transform active:scale-95"
           >
             <ChevronRight className="w-6 h-6" />
           </button>
@@ -479,7 +520,7 @@ export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#09090B] text-white flex flex-col">
+    <div className="fixed inset-0 z-50 bg-[#09090B] text-white flex flex-col animate-modal-backdrop">
       <header className="shrink-0 flex items-center gap-2 sm:gap-3 px-4 py-3 bg-gradient-to-b from-black/80 to-transparent">
         <button
           type="button"
@@ -659,6 +700,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [settledQualityScale, setSettledQualityScale] = useState(1);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [pageSlideDir, setPageSlideDir] = useState<'next' | 'prev' | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
 
   const stageRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -668,6 +711,20 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const panRef = useRef<PanGestureState | null>(null);
   const swipeStartRef = useRef<Point2D | null>(null);
   const lastTapRef = useRef<number>(0);
+
+  const goToPage = useCallback(
+    (targetPage: number) => {
+      if (!pdfDocument) return;
+      const clamped = Math.min(pdfDocument.numPages, Math.max(1, Math.round(targetPage)));
+      setSwipeOffsetX(0);
+      setPageNumber((prev) => {
+        if (clamped === prev) return prev;
+        setPageSlideDir(clamped > prev ? 'next' : 'prev');
+        return clamped;
+      });
+    },
+    [pdfDocument]
+  );
 
   useEffect(() => {
     transformRef.current = transform;
@@ -765,6 +822,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     setError('');
     setPdfDocument(null);
     setPageNumber(1);
+    setPageSlideDir(null);
+    setSwipeOffsetX(0);
     setSettledQualityScale(1);
 
     import('pdfjs-dist')
@@ -878,16 +937,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowLeft') setPageNumber((page) => Math.max(1, page - 1));
+      if (event.key === 'ArrowLeft') goToPage(pageNumber - 1);
       if (event.key === 'ArrowRight' && pdfDocument) {
-        setPageNumber((page) => Math.min(pdfDocument.numPages, page + 1));
+        goToPage(pageNumber + 1);
       }
       if (event.key === '+' || event.key === '=') zoomBy(0.35);
       if (event.key === '-') zoomBy(-0.35);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, pdfDocument, zoomBy]);
+  }, [onClose, pdfDocument, pageNumber, goToPage, zoomBy]);
 
   const handleStagePointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if (!isPdf && !isImage) return;
@@ -907,6 +966,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (pointersRef.current.size >= 2) {
       panRef.current = null;
       swipeStartRef.current = null;
+      setSwipeOffsetX(0);
       const entries = Array.from(pointersRef.current.entries());
       pinchRef.current = {
         startTransform: currentTransform,
@@ -987,6 +1047,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       );
       transformRef.current = next;
       setTransform(next);
+      return;
+    }
+
+    if (swipeStartRef.current && isPdf && pdfDocument?.numPages > 1 && transformRef.current.scale <= 1.02) {
+      const dx = pt.x - swipeStartRef.current.x;
+      const dy = pt.y - swipeStartRef.current.y;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        const atEdge = (dx > 0 && pageNumber <= 1) || (dx < 0 && pageNumber >= pdfDocument.numPages);
+        setSwipeOffsetX(atEdge ? dx * 0.22 : Math.max(-180, Math.min(180, dx * 0.72)));
+      }
     }
   };
 
@@ -1001,13 +1071,18 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (panRef.current && panRef.current.pointerId === event.pointerId) {
       panRef.current = null;
     }
-    if (swipeStartRef.current && isPdf && pdfDocument && transform.scale <= 1.02 && pointersRef.current.size === 0) {
+    if (swipeStartRef.current && isPdf && pdfDocument && transformRef.current.scale <= 1.02 && pointersRef.current.size === 0) {
       const dx = pt.x - swipeStartRef.current.x;
       const dy = pt.y - swipeStartRef.current.y;
-      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy)) {
-        if (dx < 0 && pageNumber < pdfDocument.numPages) setPageNumber((p) => p + 1);
-        if (dx > 0 && pageNumber > 1) setPageNumber((p) => p - 1);
+      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0 && pageNumber < pdfDocument.numPages) goToPage(pageNumber + 1);
+        else if (dx > 0 && pageNumber > 1) goToPage(pageNumber - 1);
+        else setSwipeOffsetX(0);
+      } else {
+        setSwipeOffsetX(0);
       }
+    } else {
+      setSwipeOffsetX(0);
     }
     swipeStartRef.current = null;
   };
@@ -1069,7 +1144,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#202124] flex items-center justify-center">
+    <div className="fixed inset-0 z-50 bg-[#202124] flex items-center justify-center animate-modal-backdrop">
       <div className="w-full h-full flex flex-col overflow-hidden bg-[#F1F3F4]">
         <header className="h-14 shrink-0 bg-[#0F172A] text-white flex items-center gap-2 sm:gap-3 px-3 sm:px-5 shadow-md">
           <button
@@ -1083,7 +1158,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium truncate">{name}</p>
             <p className="text-[10px] text-white/60">
-              {isPdf ? 'PDF document · Pinch to zoom' : 'Document preview · Pinch to zoom'}
+              {isPdf
+                ? pdfDocument?.numPages > 1
+                  ? 'PDF · Swipe page · Pinch to zoom'
+                  : 'PDF document · Pinch to zoom'
+                : 'Document preview · Pinch to zoom'}
             </p>
           </div>
           <button
@@ -1116,9 +1195,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <button
                   type="button"
                   disabled={!pdfDocument || pageNumber <= 1}
-                  onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+                  onClick={() => goToPage(pageNumber - 1)}
                   aria-label="Previous page"
-                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0"
+                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0 transition-transform active:scale-90"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1132,7 +1211,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     onChange={(event) => {
                       const value = Number(event.target.value);
                       if (Number.isFinite(value) && pdfDocument) {
-                        setPageNumber(Math.min(pdfDocument.numPages, Math.max(1, value)));
+                        goToPage(value);
                       }
                     }}
                     className="w-9 rounded bg-[#0F172A] border border-white/20 px-1 py-0.5 text-center text-xs text-white"
@@ -1142,9 +1221,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <button
                   type="button"
                   disabled={!pdfDocument || pageNumber >= pdfDocument.numPages}
-                  onClick={() => setPageNumber((p) => Math.min(pdfDocument.numPages, p + 1))}
+                  onClick={() => goToPage(pageNumber + 1)}
                   aria-label="Next page"
-                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0"
+                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0 transition-transform active:scale-90"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1225,6 +1304,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           data-scale={transform.scale}
           data-tx={transform.tx}
           data-ty={transform.ty}
+          data-page-num={pageNumber}
+          data-slide-dir={pageSlideDir || ''}
           className={`relative flex-1 min-h-0 overflow-hidden bg-[#E5E7EB] ${
             isPdf || isImage ? 'touch-none select-none' : 'overflow-auto p-3 sm:p-6'
           }`}
@@ -1252,7 +1333,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                   setBaseSize({ width: w, height: h });
                   resetZoom({ width: w, height: h });
                 }}
-                className="max-w-full max-h-full object-contain bg-white shadow-lg pointer-events-none select-none"
+                className="max-w-full max-h-full object-contain bg-white shadow-lg pointer-events-none select-none animate-modal-pop"
               />
             </div>
           ) : isPdf ? (
@@ -1280,11 +1361,27 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 <div
                   className="absolute top-0 left-0 will-change-transform"
                   style={{
-                    transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+                    transform: `translate3d(${transform.tx + swipeOffsetX}px, ${transform.ty}px, 0) scale(${transform.scale})`,
                     transformOrigin: '0 0',
+                    transition:
+                      swipeStartRef.current || pinchRef.current || panRef.current
+                        ? 'none'
+                        : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
-                  <canvas ref={canvasRef} className="block bg-white shadow-lg rounded-sm" />
+                  <div
+                    key={`pdf-page-${pageNumber}`}
+                    data-testid="pdf-page-slide-wrapper"
+                    className={
+                      pageSlideDir === 'next'
+                        ? 'animate-page-slide-next'
+                        : pageSlideDir === 'prev'
+                          ? 'animate-page-slide-prev'
+                          : ''
+                    }
+                  >
+                    <canvas ref={canvasRef} className="block bg-white shadow-lg rounded-sm" />
+                  </div>
                 </div>
               )}
             </>
