@@ -300,18 +300,19 @@ export const EmiCalculator: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="w-full overflow-x-auto pb-1" role="img" aria-label={t('Year by year loan payout chart showing principal and interest portions', 'દર વર્ષે મૂડી અને વ્યાજની ચુકવણી દર્શાવતો ચાર્ટ')}>
+                  <div className="w-full min-w-0 overflow-hidden pb-1" role="img" aria-label={t('Year by year loan payout chart showing principal and interest portions', 'દર વર્ષે મૂડી અને વ્યાજની ચુકવણી દર્શાવતો ચાર્ટ')}>
                     <svg
-                      width={Math.max(320, payoutChart.length * 34 + 48)}
+                      width="100%"
                       height="190"
-                      viewBox={`0 0 ${Math.max(320, payoutChart.length * 34 + 48)} 190`}
-                      className="block max-w-none"
+                      viewBox="0 0 360 190"
+                      preserveAspectRatio="none"
+                      className="block w-full h-auto"
                     >
                       {[0, 1, 2, 3].map((tick) => {
                         const y = 150 - (tick / 3) * 112;
                         return (
                           <g key={tick}>
-                            <line x1="42" y1={y} x2={Math.max(300, payoutChart.length * 34 + 38)} y2={y} stroke="#E2E8F0" strokeDasharray="3 4" />
+                            <line x1="42" y1={y} x2="354" y2={y} stroke="#E2E8F0" strokeDasharray="3 4" />
                             <text x="36" y={y + 3} textAnchor="end" fontSize="8" fill="#64748B">
                               {formatMoney((maxYearlyPayout * tick) / 3)}
                             </text>
@@ -319,16 +320,18 @@ export const EmiCalculator: React.FC = () => {
                         );
                       })}
                       {payoutChart.map((item, index) => {
-                        const x = 48 + index * 34;
+                        const slotWidth = 300 / Math.max(1, payoutChart.length);
+                        const barWidth = Math.max(2, Math.min(20, slotWidth * 0.62));
+                        const x = 48 + index * slotWidth + (slotWidth - barWidth) / 2;
                         const scale = 112 / maxYearlyPayout;
                         const principalHeight = item.principal * scale;
                         const interestHeight = item.interest * scale;
                         const baseY = 150;
                         return (
                           <g key={item.year}>
-                            <rect x={x} y={baseY - principalHeight} width="20" height={principalHeight} rx="2" fill="#0F766E" />
-                            <rect x={x} y={baseY - principalHeight - interestHeight} width="20" height={interestHeight} rx="2" fill="#F59E0B" />
-                            <text x={x + 10} y="166" textAnchor="middle" fontSize="9" fill="#475569">{item.year}</text>
+                            <rect x={x} y={baseY - principalHeight} width={barWidth} height={principalHeight} rx="2" fill="#0F766E" />
+                            <rect x={x} y={baseY - principalHeight - interestHeight} width={barWidth} height={interestHeight} rx="2" fill="#F59E0B" />
+                            <text x={x + barWidth / 2} y="166" textAnchor="middle" fontSize={payoutChart.length > 18 ? "6" : "9"} fill="#475569">{item.year}</text>
                           </g>
                         );
                       })}
@@ -345,25 +348,25 @@ export const EmiCalculator: React.FC = () => {
                         {months} {t('monthly payments', 'માસિક હપ્તા')}
                       </span>
                     </div>
-                    <div className="max-h-80 overflow-auto rounded-xl border border-[#E4E7EC]">
-                      <table className="w-full min-w-[560px] text-xs text-right">
+                    <div className="max-h-80 min-w-0 overflow-y-auto overflow-x-hidden rounded-xl border border-[#E4E7EC]">
+                      <table className="w-full table-fixed text-[10px] sm:text-xs text-right">
                         <thead className="sticky top-0 bg-[#F8FAFC] text-[#475467] z-10">
                           <tr>
-                            <th className="px-3 py-2.5 text-left font-bold">{t('Month', 'મહિનો')}</th>
-                            <th className="px-3 py-2.5 font-bold">{t('EMI', 'EMI')}</th>
-                            <th className="px-3 py-2.5 font-bold">{t('Principal', 'મૂડી')}</th>
-                            <th className="px-3 py-2.5 font-bold">{t('Interest', 'વ્યાજ')}</th>
-                            <th className="px-3 py-2.5 font-bold">{t('Balance', 'બાકી લોન')}</th>
+                            <th className="w-[12%] px-1 py-2 text-left font-bold">{t('Month', 'મહિનો')}</th>
+                            <th className="w-[22%] px-1 py-2 font-bold">{t('EMI', 'EMI')}</th>
+                            <th className="w-[22%] px-1 py-2 font-bold">{t('Principal', 'મૂડી')}</th>
+                            <th className="w-[22%] px-1 py-2 font-bold">{t('Interest', 'વ્યાજ')}</th>
+                            <th className="w-[22%] px-1 py-2 font-bold">{t('Balance', 'બાકી')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#EEF2F6]">
                           {monthlySchedule.map((item) => (
                             <tr key={item.month} className="text-[#344054]">
-                              <td className="px-3 py-2 text-left font-semibold">{item.month}</td>
-                              <td className="px-3 py-2 font-bold text-[#0F172A]">{formatMoney(item.emi)}</td>
-                              <td className="px-3 py-2 text-[#0F766E]">{formatMoney(item.principal)}</td>
-                              <td className="px-3 py-2 text-[#B45309]">{formatMoney(item.interest)}</td>
-                              <td className="px-3 py-2">{formatMoney(item.balance)}</td>
+                              <td className="px-1 py-2 text-left font-semibold">{item.month}</td>
+                              <td className="px-1 py-2 font-bold text-[#0F172A] break-words">{formatMoney(item.emi)}</td>
+                              <td className="px-1 py-2 text-[#0F766E] break-words">{formatMoney(item.principal)}</td>
+                              <td className="px-1 py-2 text-[#B45309] break-words">{formatMoney(item.interest)}</td>
+                              <td className="px-1 py-2 break-words">{formatMoney(item.balance)}</td>
                             </tr>
                           ))}
                         </tbody>
