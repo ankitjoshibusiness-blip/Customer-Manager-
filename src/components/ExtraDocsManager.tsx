@@ -48,6 +48,7 @@ import { DocumentScannerModal } from './DocumentScannerModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { DocumentViewerModal } from './MediaViewers';
 import { PdfEditorModal } from './PdfEditorModal';
+import { isPdfFile } from '../utils/pdfEditorHelpers';
 
 interface Props {
   customers: Customer[];
@@ -104,7 +105,9 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      if (showMerge) {
+      if (editingPdf) {
+        return; // PdfEditorModal handles its own Android Back event.
+      } else if (showMerge) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setShowMerge(false);
@@ -144,6 +147,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
   }, [
+    editingPdf,
     viewer,
     showMerge,
     renameTarget,
@@ -441,13 +445,13 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const openPdfEditor = async (file: ExtraDocItem) => {
     try {
       const record = await getMediaRecord(file.uri);
-      if (!record || (record.mimeType !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
-        setError('આ PDF ફાઇલ ખોલી શકાતી નથી.');
+      if (!record || !isPdfFile(file.name, record.mimeType)) {
+        setError('Only PDF files can be opened in the PDF Editor.');
         return;
       }
       setEditingPdf({ file, blob: record.blob });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'PDF editor ખોલી શકાયો નથી.');
+      setError(e instanceof Error ? e.message : 'Could not open PDF Editor.');
     }
   };
 
@@ -455,27 +459,32 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     if (!editingPdf) return;
     const oldFile = editingPdf.file;
     const newUri = await saveMediaBlob(blob, name, 'application/pdf');
-    if (mode === 'original') {
-      const next = {
-        ...data,
-        files: data.files.map((item) => item.id === oldFile.id ? { ...item, uri: newUri, name } : item),
-      };
-      commit(next);
-      await deleteMediaRecord(oldFile.uri);
-      flashNotice('PDF updated successfully.');
-    } else {
-      const copy: ExtraDocItem = {
-        ...oldFile,
-        id: makeExtraDocId(),
-        uri: newUri,
-        name: name.replace(/\.pdf$/i, '') + ' (Edited).pdf',
-        source: 'PDF Editor',
-        createdAt: Date.now(),
-      };
-      commit({ ...data, files: [...data.files, copy] });
-      flashNotice('Edited PDF saved as a new file.');
+    try {
+      if (mode === 'original') {
+        const next = {
+          ...data,
+          files: data.files.map((item) => (item.id === oldFile.id ? { ...item, uri: newUri, name } : item)),
+        };
+        commit(next);
+        await deleteMediaRecord(oldFile.uri);
+        flashNotice('Original PDF updated.');
+      } else {
+        const copy: ExtraDocItem = {
+          ...oldFile,
+          id: makeExtraDocId(),
+          uri: newUri,
+          name,
+          source: 'PDF Editor',
+          createdAt: Date.now(),
+        };
+        commit({ ...data, files: [...data.files, copy] });
+        flashNotice(`Saved "${name}".`);
+      }
+      setEditingPdf(null);
+    } catch (error) {
+      await deleteMediaRecord(newUri);
+      throw error;
     }
-    setEditingPdf(null);
   };
 
   const deleteFolder = (id: string) => {
@@ -604,6 +613,16 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                       : []),
                     ...(selected.length === 1
                       ? [
+                          ...(selectedPdfFiles.length === 1
+                            ? [
+                                {
+                                  id: 'edit-pdf-sel',
+                                  label: 'Edit PDF',
+                                  icon: <FileText className="w-4 h-4" />,
+                                  onClick: () => void openPdfEditor(selectedPdfFiles[0]),
+                                },
+                              ]
+                            : []),
                           {
                             id: 'rename-sel',
                             label: 'Rename',

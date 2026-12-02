@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
-import launcherLogoImg from '../assets/images/customer_manager_launcher_logo_1795861839502.jpg';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Fingerprint, History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
+import { CubeLogo } from './CubeLogo';
+import {
+  checkBiometricSupport,
+  enrollFingerprint,
+  verifyFingerprint,
+  type BiometricSupportInfo,
+} from '../services/biometric';
 import {
   appendSecurityLog,
   generateRecoveryCode,
@@ -180,7 +186,21 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
   const [recoveryInput, setRecoveryInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricInfo, setBiometricInfo] = useState<BiometricSupportInfo | null>(null);
+  const [biometricSetupDone, setBiometricSetupDone] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const autoPromptTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void checkBiometricSupport().then((info) => {
+      if (active) setBiometricInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
@@ -201,6 +221,93 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [prefs.lockUntil]);
+
+  const handleBiometricUnlock = useCallback(async () => {
+    const latest = loadSecurityPrefs();
+    const now = Date.now();
+    if (now < latest.lockUntil) {
+      const secs = Math.ceil((latest.lockUntil - now) / 1000);
+      setError(`Too many failed attempts. Try again in ${secs}s.`);
+      return;
+    }
+    if (!latest.biometricEnabled || latest.biometricMode === 'none') {
+      setError('Fingerprint unlock is not enabled.');
+      return;
+    }
+    setBiometricBusy(true);
+    setError('');
+    try {
+      const result = await verifyFingerprint(latest.biometricCredentialId, latest.biometricMode);
+      if (result.ok) {
+        const next: SecurityPrefs = {
+          ...latest,
+          failedAttempts: 0,
+          lockUntil: 0,
+        };
+        saveSecurityPrefs(next);
+        appendSecurityLog('Unlocked with fingerprint');
+        setError('');
+        onUnlocked();
+      } else {
+        setError(result.error || 'Fingerprint verification failed. Use your PIN or Pattern.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  }, [onUnlocked]);
+
+  const handleSetupBiometricEnroll = async () => {
+    setBiometricBusy(true);
+    setError('');
+    try {
+      const res = await enrollFingerprint();
+      if (res.ok && res.mode && res.credentialId) {
+        const currentPrefs = loadSecurityPrefs();
+        const next: SecurityPrefs = {
+          ...currentPrefs,
+          biometricEnabled: true,
+          biometricCredentialId: res.credentialId,
+          biometricMode: res.mode,
+          biometricAutoPrompt: true,
+        };
+        saveSecurityPrefs(next);
+        setPrefs(appendSecurityLog('Fingerprint unlock enabled'));
+        setBiometricSetupDone(true);
+        setError('');
+      } else {
+        setError(res.error || 'Could not enable fingerprint unlock.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      setupMode ||
+      showRecovery ||
+      !prefs.biometricEnabled ||
+      !prefs.biometricAutoPrompt ||
+      prefs.biometricMode === 'none' ||
+      prefs.lockUntil > Date.now() ||
+      autoPromptTriggeredRef.current
+    ) {
+      return;
+    }
+    autoPromptTriggeredRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleBiometricUnlock();
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [
+    setupMode,
+    showRecovery,
+    prefs.biometricEnabled,
+    prefs.biometricAutoPrompt,
+    prefs.biometricMode,
+    prefs.lockUntil,
+    handleBiometricUnlock,
+  ]);
 
   const handleSetupSave = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -304,11 +411,18 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
     try {
       const computed = await hashCredential(recoveryInput.trim().toUpperCase(), prefs.recoverySalt);
       if (prefs.recoverySalt && computed === prefs.recoveryHash) {
-        const next: SecurityPrefs = { ...prefs, configured: false };
+        const next: SecurityPrefs = {
+          ...prefs,
+          configured: false,
+          biometricEnabled: false,
+          biometricCredentialId: '',
+          biometricMode: 'none',
+        };
         saveSecurityPrefs(next);
         setPrefs(next);
         setShowRecovery(false);
         setSetupMode(true);
+        setBiometricSetupDone(false);
         setCredential('');
         setConfirm('');
         setPatternStep(0);
@@ -328,20 +442,19 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
     <div className="fixed inset-0 z-50 bg-[#F7F8FA] overflow-y-auto flex items-center justify-center p-6">
       <div className="w-full max-w-[420px] bg-white rounded-2xl border border-[#E4E7EC] p-7">
         <div className="flex flex-col items-center text-center gap-2 mb-6">
-          <img
-            src={launcherLogoImg}
-            alt="Customer Manager launcher logo"
-            referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-[#E4E7EC] mb-1"
+          <CubeLogo
+            alt="CUBE logo"
+            roundedClass="rounded-2xl"
+            className="w-16 h-16 ring-1 ring-[#0F766E]/20 shadow-sm mb-1"
           />
-          <p className="text-[11px] font-bold tracking-widest text-[#0F766E] uppercase">CUSTOMER MANAGER</p>
+          <p className="text-[11px] font-bold tracking-widest text-[#0F766E] uppercase">CUBE</p>
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
-            {setupMode ? 'Set up app security' : 'App is locked'}
+            {setupMode ? 'Set up app security' : 'CUBE is locked'}
           </h1>
           <p className="text-sm text-[#667085]">
             {setupMode
               ? 'Choose a PIN or Pattern. A private recovery code will be generated.'
-              : 'Verify your identity to access your customer records.'}
+              : 'Verify your identity to access your records.'}
           </p>
         </div>
 
@@ -482,13 +595,33 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
             <p className="text-xs text-[#0F766E]">
               Write this code down and keep it private. It is shown only once.
             </p>
+            {biometricInfo?.supported && (
+              <div className="pt-1">
+                {biometricSetupDone ? (
+                  <div className="py-2.5 px-3.5 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-xs font-semibold flex items-center justify-center gap-2">
+                    <Check className="w-4 h-4" />
+                    Fingerprint unlock enabled
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={biometricBusy}
+                    onClick={handleSetupBiometricEnroll}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[#0F766E]/30 bg-[#F0FDFA] hover:bg-[#CCFBF1]/60 text-[#0F766E] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    <Fingerprint className="w-4 h-4" />
+                    {biometricBusy ? 'Verifying fingerprint…' : 'Enable Fingerprint Unlock'}
+                  </button>
+                )}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => {
                 setSetupMode(false);
                 onUnlocked();
               }}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
             >
               I saved my code — Continue
             </button>
@@ -528,12 +661,23 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
             )}
             <button
               type="submit"
-              disabled={busy || remainingLockSeconds > 0}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              disabled={busy || biometricBusy || remainingLockSeconds > 0}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               <Unlock className="w-4 h-4" />
               {remainingLockSeconds > 0 ? `Locked (${remainingLockSeconds}s)` : 'Unlock'}
             </button>
+            {prefs.biometricEnabled && prefs.biometricMode !== 'none' && (
+              <button
+                type="button"
+                disabled={busy || biometricBusy || remainingLockSeconds > 0}
+                onClick={() => void handleBiometricUnlock()}
+                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl border border-[#0F766E]/35 bg-[#F0FDFA] hover:bg-[#CCFBF1]/60 text-[#0F766E] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              >
+                <Fingerprint className="w-5 h-5" />
+                {biometricBusy ? 'Scanning fingerprint…' : 'Unlock with Fingerprint'}
+              </button>
+            )}
             <div className="text-center">
               <button
                 type="button"
@@ -616,6 +760,19 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
   const [patternConfirm, setPatternConfirm] = useState('');
   const [patternStep, setPatternStep] = useState(0);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [biometricInfo, setBiometricInfo] = useState<BiometricSupportInfo | null>(null);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void checkBiometricSupport().then((info) => {
+      if (active) setBiometricInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
       event.preventDefault();
@@ -699,13 +856,74 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
     setRecoveryCode(code);
   };
 
+  const handleEnableFingerprint = async () => {
+    setBiometricBusy(true);
+    setError('');
+    setStatusMsg('');
+    try {
+      const res = await enrollFingerprint();
+      if (res.ok && res.mode && res.credentialId) {
+        updateSetting(
+          {
+            biometricEnabled: true,
+            biometricCredentialId: res.credentialId,
+            biometricMode: res.mode,
+            biometricAutoPrompt: true,
+          },
+          'Fingerprint unlock enabled'
+        );
+        setStatusMsg('Fingerprint unlock is now enabled.');
+      } else {
+        setError(res.error || 'Could not enable fingerprint unlock.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleDisableFingerprint = () => {
+    updateSetting(
+      {
+        biometricEnabled: false,
+        biometricCredentialId: '',
+        biometricMode: 'none',
+      },
+      'Fingerprint unlock disabled'
+    );
+    setError('');
+    setStatusMsg('Fingerprint unlock disabled.');
+  };
+
+  const handleVerifyWithFingerprint = async () => {
+    if (!prefs.biometricEnabled || prefs.biometricMode === 'none') return;
+    setBiometricBusy(true);
+    setError('');
+    try {
+      const res = await verifyFingerprint(prefs.biometricCredentialId, prefs.biometricMode);
+      if (res.ok) {
+        setVerified(true);
+        setError('');
+        setPrefs(appendSecurityLog('Security settings opened via fingerprint'));
+      } else {
+        setError(res.error || 'Fingerprint verification failed.');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
+          <CubeLogo
+            alt="CUBE logo"
+            roundedClass="rounded-xl"
+            className="w-10 h-10 ring-1 ring-[#0F766E]/20"
+          />
           <div>
             <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">Security & Privacy</h2>
-            <p className="text-xs text-[#667085]">Manage your app protection</p>
+            <p className="text-xs text-[#667085]">Manage CUBE app protection</p>
           </div>
         </div>
         <button
@@ -723,7 +941,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
           onSubmit={verifyCurrent}
           className="bg-white rounded-2xl border border-[#E4E7EC] p-6 space-y-4 max-w-md"
         >
-          <div className="flex items-center gap-2 text-[#0F172A] font-bold">
+          <div className="flex items-center gap-2.5 text-[#0F172A] font-bold">
             <Shield className="w-5 h-5 text-[#0F766E]" />
             <span>Verify your current {prefs.method}</span>
           </div>
@@ -742,10 +960,21 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
           )}
           <button
             type="submit"
-            className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm transition-colors"
           >
             Verify & Continue
           </button>
+          {prefs.biometricEnabled && prefs.biometricMode !== 'none' && (
+            <button
+              type="button"
+              disabled={biometricBusy}
+              onClick={() => void handleVerifyWithFingerprint()}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[#0F766E]/35 bg-[#F0FDFA] hover:bg-[#CCFBF1]/60 text-[#0F766E] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+            >
+              <Fingerprint className="w-4 h-4" />
+              {biometricBusy ? 'Scanning fingerprint…' : 'Verify with Fingerprint'}
+            </button>
+          )}
           {error && <p className="text-xs font-medium text-[#B91C1C]">{error}</p>}
         </form>
       ) : (
@@ -850,6 +1079,68 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
             )}
             {statusMsg && <p className="text-xs font-medium text-[#047857]">{statusMsg}</p>}
             {error && <p className="text-xs font-medium text-[#B91C1C]">{error}</p>}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F766E] flex items-center gap-1.5">
+                  <Fingerprint className="w-4 h-4" />
+                  Fingerprint Unlock
+                </h3>
+                <p className="text-sm font-medium text-[#0F172A]">
+                  {prefs.biometricEnabled
+                    ? 'Fingerprint unlock is active on this device'
+                    : 'Unlock CUBE faster with your fingerprint'}
+                </p>
+                <p className="text-xs text-[#667085]">
+                  {biometricInfo === null
+                    ? 'Checking device fingerprint sensor…'
+                    : biometricInfo.supported
+                      ? `Uses ${biometricInfo.label}. Your ${prefs.method} remains available anytime as backup.`
+                      : biometricInfo.reason}
+                </p>
+              </div>
+              {prefs.biometricEnabled ? (
+                <button
+                  type="button"
+                  onClick={handleDisableFingerprint}
+                  className="px-3.5 py-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  Disable
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={biometricBusy || !biometricInfo?.supported}
+                  onClick={() => void handleEnableFingerprint()}
+                  className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-45"
+                >
+                  <Fingerprint className="w-3.5 h-3.5" />
+                  {biometricBusy ? 'Scanning…' : 'Enable'}
+                </button>
+              )}
+            </div>
+
+            {prefs.biometricEnabled && (
+              <label className="flex items-center justify-between gap-4 pt-3 border-t border-[#E4E7EC] cursor-pointer">
+                <div>
+                  <p className="text-sm font-medium text-[#0F172A]">Prompt fingerprint automatically</p>
+                  <p className="text-xs text-[#667085]">Show the fingerprint scanner immediately when CUBE locks</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.biometricAutoPrompt}
+                  onChange={(e) =>
+                    updateSetting(
+                      { biometricAutoPrompt: e.target.checked },
+                      `Fingerprint auto-prompt ${e.target.checked ? 'enabled' : 'disabled'}`
+                    )
+                  }
+                  className="w-4 h-4 accent-[#0F766E]"
+                />
+              </label>
+            )}
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-4">

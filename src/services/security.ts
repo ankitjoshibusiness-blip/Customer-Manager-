@@ -1,3 +1,5 @@
+import type { BiometricMode } from '../utils/biometricHelpers';
+
 const SECURITY_PREFS_KEY = 'customer_manager_security_prefs';
 
 export type SecurityMethod = 'PIN' | 'PATTERN';
@@ -19,6 +21,10 @@ export interface SecurityPrefs {
   backgroundLock: boolean;
   autoLockMinutes: number; // 0 = Off, 1, 5, 10, 30
   failedAttemptLimit: number; // 3, 5, 10
+  biometricEnabled: boolean;
+  biometricCredentialId: string;
+  biometricMode: BiometricMode;
+  biometricAutoPrompt: boolean;
   securityLog: SecurityLogEntry[];
 }
 
@@ -34,6 +40,10 @@ const DEFAULT_PREFS: SecurityPrefs = {
   backgroundLock: false,
   autoLockMinutes: 0,
   failedAttemptLimit: 5,
+  biometricEnabled: false,
+  biometricCredentialId: '',
+  biometricMode: 'none',
+  biometricAutoPrompt: true,
   securityLog: [],
 };
 

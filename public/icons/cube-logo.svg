@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="cubeBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#148F85" />
+      <stop offset="55%" stop-color="#0F766E" />
+      <stop offset="100%" stop-color="#0A544F" />
+    </linearGradient>
+    <linearGradient id="topFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#CCFBF1" />
+    </linearGradient>
+    <linearGradient id="leftFace" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#99F6E4" />
+      <stop offset="100%" stop-color="#5EEAD4" />
+    </linearGradient>
+    <linearGradient id="rightFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5EEAD4" />
+      <stop offset="100%" stop-color="#2DD4BF" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#cubeBg)" />
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <polygon points="256,108 386,182 256,256 126,182" fill="url(#topFace)" />
+    <polygon points="126,182 256,256 256,404 126,330" fill="url(#leftFace)" />
+    <polygon points="386,182 256,256 256,404 386,330" fill="url(#rightFace)" />
+    <path d="M126 182 L256 256 L386 182 M256 256 L256 404" fill="none" stroke="#0F766E" stroke-width="10" />
+    <polygon points="256,108 386,182 386,330 256,404 126,330 126,182" fill="none" stroke="#F0FDFA" stroke-width="11" />
+  </g>
+</svg>

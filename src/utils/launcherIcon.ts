@@ -150,8 +150,8 @@ export function getMaskBorderRadius(shape: LauncherMaskShape): string {
 
 export function buildAndroidPackReadme(): string {
   return [
-    'Customer Manager — Launcher Icon Pack',
-    '=====================================',
+    'CUBE — Launcher Icon Pack',
+    '=========================',
     '',
     'Included assets:',
     '- res/mipmap-mdpi/ic_launcher.png & ic_launcher_round.png (48x48)',
@@ -255,6 +255,6 @@ export async function exportAndroidLauncherPackZip(logoSrc: string): Promise<{
   const blob = await zip.generateAsync({ type: 'blob' });
   return {
     blob,
-    fileName: 'CustomerManager_Launcher_Icons_Android.zip',
+    fileName: 'CUBE_Launcher_Icons_Android.zip',
   };
 }

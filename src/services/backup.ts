@@ -133,13 +133,14 @@ export async function createEncryptedBackup(password: string): Promise<StoredBac
 
   const uiPrefs = {
     visible_profile_tabs: localStorage.getItem('customer_manager_visible_tabs'),
+    extra_docs_v1: localStorage.getItem('customer_manager_extra_docs_v1'),
   };
   zip.file('ui_preferences.json', JSON.stringify(uiPrefs));
 
   const now = Date.now();
   zip.file(
     'backup_info.txt',
-    `Customer Manager backup\nFormat: 2\nCreated: ${now}\nCustomers: ${customers.length}\nMedia: ${media.length}\n`
+    `CUBE backup\nFormat: 2\nCreated: ${now}\nCustomers: ${customers.length}\nMedia: ${media.length}\n`
   );
 
   const zipBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
@@ -220,9 +221,15 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
   const uiFile = zip.file('ui_preferences.json');
   if (uiFile) {
     try {
-      const uiPrefs = JSON.parse(await uiFile.async('string')) as { visible_profile_tabs?: string | null };
+      const uiPrefs = JSON.parse(await uiFile.async('string')) as {
+        visible_profile_tabs?: string | null;
+        extra_docs_v1?: string | null;
+      };
       if (uiPrefs.visible_profile_tabs) {
         localStorage.setItem('customer_manager_visible_tabs', uiPrefs.visible_profile_tabs);
+      }
+      if (uiPrefs.extra_docs_v1) {
+        localStorage.setItem('customer_manager_extra_docs_v1', uiPrefs.extra_docs_v1);
       }
     } catch {
       // Ignore invalid UI prefs
@@ -643,7 +650,7 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
   zip.file(
     `${rootFolder}/README.txt`,
     [
-      `Customer Manager - Full Data Export`,
+      `CUBE - Full Data Export`,
       `Exported At: ${new Date().toLocaleString()}`,
       `Total Customers: ${customers.length}`,
       `Total Media Files Exported: ${exportedMediaIds.size} linked / ${mediaList.length} total`,

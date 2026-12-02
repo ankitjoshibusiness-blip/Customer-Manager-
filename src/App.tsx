@@ -32,6 +32,7 @@ import {
   type CustomerStatusFilter,
 } from './utils/customerFilter';
 import { SecurityGate, SecuritySettingsScreen } from './components/SecurityGate';
+import { CubeLogo } from './components/CubeLogo';
 import { EmiCalculator } from './components/EmiCalculator';
 import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
@@ -58,6 +59,7 @@ export function App() {
   const [avatarUrls, setAvatarUrls] = useState<Record<number, string>>({});
   const [exportingZip, setExportingZip] = useState(false);
   const [openCustomerMenuId, setOpenCustomerMenuId] = useState<number | null>(null);
+  const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<Customer | null>(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const lastHomeBackRef = useRef(0);
 
@@ -150,6 +152,10 @@ export function App() {
     const handleAppBack = (event: Event) => {
       if (event.defaultPrevented) return;
       event.preventDefault();
+      if (pendingDeleteCustomer) {
+        setPendingDeleteCustomer(null);
+        return;
+      }
       if (showExitConfirm) {
         setShowExitConfirm(false);
         lastHomeBackRef.current = 0;
@@ -180,7 +186,7 @@ export function App() {
     };
     window.addEventListener('androidback', handleAppBack);
     return () => window.removeEventListener('androidback', handleAppBack);
-  }, [showExitConfirm, showForm, selectedId, activeView]);
+  }, [pendingDeleteCustomer, showExitConfirm, showForm, selectedId, activeView]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedId) ?? null,
@@ -262,26 +268,12 @@ export function App() {
             onClick={() => navigateTo('dashboard')}
             className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-lg bg-[#ECFDF5] border border-[#CCFBF1] text-[#0F766E] flex items-center justify-center shrink-0">
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
-                <path
-                  d="M12 2.75L20 7.25V16.75L12 21.25L4 16.75V7.25L12 2.75Z"
-                  fill="currentColor"
-                  fillOpacity="0.16"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M12 21.25V12M12 12L20 7.25M12 12L4 7.25"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            <span>Customer Manager</span>
+            <CubeLogo
+              alt="CUBE logo"
+              roundedClass="rounded-lg"
+              className="w-8 h-8 ring-1 ring-[#0F766E]/20 shadow-xs"
+            />
+            <span className="tracking-wide">CUBE</span>
           </button>
 
           {/* Desktop Navigation Links */}
@@ -669,11 +661,9 @@ export function App() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={async () => {
+                                    onClick={() => {
                                       setOpenCustomerMenuId(null);
-                                      if (window.confirm(`Delete ${c.name} and its saved records?`)) {
-                                        await handleDeleteCustomer(c.id);
-                                      }
+                                      setPendingDeleteCustomer(c);
                                     }}
                                     className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
                                   >
@@ -820,7 +810,7 @@ export function App() {
       {showExitConfirm && (
         <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5 animate-modal-backdrop">
           <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl animate-modal-pop">
-            <h3 className="text-base font-bold text-[#0F172A]">Exit Customer Manager?</h3>
+            <h3 className="text-base font-bold text-[#0F172A]">Exit CUBE?</h3>
             <p className="mt-2 text-sm text-[#667085]">Are you sure you want to close the app?</p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -836,6 +826,37 @@ export function App() {
                 className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white"
               >
                 OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDeleteCustomer && (
+        <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5 animate-modal-backdrop">
+          <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl animate-modal-pop">
+            <h3 className="text-base font-bold text-[#0F172A]">Delete Customer?</h3>
+            <p className="mt-2 text-sm text-[#667085]">
+              Delete <span className="font-semibold text-[#0F172A]">{pendingDeleteCustomer.name}</span> and all saved records?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteCustomer(null)}
+                className="rounded-xl border border-[#E4E7EC] px-4 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = pendingDeleteCustomer;
+                  setPendingDeleteCustomer(null);
+                  await handleDeleteCustomer(target.id);
+                }}
+                className="rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] px-4 py-2 text-xs font-bold text-white"
+              >
+                Delete
               </button>
             </div>
           </div>

@@ -217,18 +217,49 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Capture the device Back event before the app-level fallback handler.
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      // Nested forms and the Documents checklist consume Back before this profile.
+      // Nested forms consume Back before this profile.
       if (document.querySelector('[data-customer-form-modal="true"]')) return;
+      // Fullscreen viewers & PDF editor rendered by CustomerProfileView always consume Back first
+      // (even when opened from profileTab === 3 / Documents tab).
+      if (editingPdf) {
+        // PdfEditorModal handles its own Android Back (inner dialogs first, then close).
+        return;
+      }
+      if (docViewerState) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setDocViewerState(null);
+        return;
+      }
+      if (videoViewerUrl) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setVideoViewerUrl(null);
+        return;
+      }
+      if (photoViewerState) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setPhotoViewerState(null);
+        return;
+      }
+      if (showGpsCamera) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setShowGpsCamera(false);
+        return;
+      }
+      if (showPhotoCrop) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setShowPhotoCrop(false);
+        return;
+      }
+      // Documents checklist handles its own Back navigation when no fullscreen viewer is open.
       if (profileTab === 3) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (editingPdf) setEditingPdf(null);
-      else if (docViewerState) setDocViewerState(null);
-      else if (videoViewerUrl) setVideoViewerUrl(null);
-      else if (photoViewerState) setPhotoViewerState(null);
-      else if (showGpsCamera) setShowGpsCamera(false);
-      else if (showPhotoCrop) setShowPhotoCrop(false);
-      else if (renameMediaTarget) setRenameMediaTarget(null);
+      if (renameMediaTarget) setRenameMediaTarget(null);
       else if (mediaTransferState) setMediaTransferState(null);
       else if (showNavSettings) setShowNavSettings(false);
       else if (showDeleteMediaConfirm) {
@@ -1606,22 +1637,34 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             const newUri = await saveMediaBlob(blob, name, 'application/pdf');
             try {
               const parsed = JSON.parse(customer.applicationDetails || '{}') as Record<string, any>;
-              const updateNode = (node: any): any => {
+              const updateNode = (node: unknown): unknown => {
                 if (Array.isArray(node)) {
-                  const found = node.find((item) => item && item.uri === current.uri);
-                  if (found) return mode === 'original'
-                    ? node.map((item) => item && item.uri === current.uri ? { ...item, uri: newUri, name, source: 'PDF Editor' } : item)
-                    : [...node, { ...found, uri: newUri, name: name.replace(/\.pdf$/i, '') + ' (Edited).pdf', source: 'PDF Editor' }];
+                  const found = node.find(
+                    (item) => item && typeof item === 'object' && (item as { uri?: string }).uri === current.uri
+                  );
+                  if (found) {
+                    return mode === 'original'
+                      ? node.map((item) =>
+                          item && typeof item === 'object' && (item as { uri?: string }).uri === current.uri
+                            ? { ...item, uri: newUri, name, source: 'PDF Editor' }
+                            : item
+                        )
+                      : [...node, { ...found, uri: newUri, name, source: 'PDF Editor' }];
+                  }
                   return node.map(updateNode);
                 }
-                if (node && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, updateNode(value)]));
+                if (node && typeof node === 'object') {
+                  return Object.fromEntries(
+                    Object.entries(node as Record<string, unknown>).map(([key, value]) => [key, updateNode(value)])
+                  );
+                }
                 return node;
               };
               parsed.documentChecklist = updateNode(parsed.documentChecklist);
               await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify(parsed) });
               if (mode === 'original') await deleteMediaRecord(current.uri);
               setEditingPdf(null);
-              flashMediaToast(mode === 'original' ? 'PDF મૂળ ફાઇલમાં સેવ થયું.' : 'નવી Edited PDF સેવ થઈ.');
+              flashMediaToast(mode === 'original' ? 'Original PDF updated.' : `Saved "${name}".`);
             } catch (error) {
               await deleteMediaRecord(newUri);
               throw error;

@@ -1,6 +1,6 @@
 {
-  "name": "Customer Manager",
-  "short_name": "Customer Mgr",
+  "name": "CUBE",
+  "short_name": "CUBE",
   "description": "Loan customer workspace with applicant profiles, document scanner, GPS camera capture, EMI calculator, and encrypted backups.",
   "start_url": "./",
   "display": "standalone",

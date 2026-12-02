@@ -9,7 +9,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import launcherLogoImg from '../assets/images/customer_manager_launcher_logo_1795861839502.jpg';
+import launcherLogoImg from '../assets/images/cube_launcher_logo.png';
 import { triggerBlobDownload } from '../services/backup';
 import {
   ANDROID_LAUNCHER_SPECS,
@@ -57,7 +57,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
     try {
       const img = await loadLogoImageElement(launcherLogoImg);
       const blob = await renderIconSpecToBlob(img, size, size === 512 ? 'square' : 'rounded');
-      triggerBlobDownload(blob, `customer_manager_ic_launcher_${size}.png`);
+      triggerBlobDownload(blob, `cube_ic_launcher_${size}.png`);
       setDoneMessage(`Downloaded ${size}×${size} PNG launcher icon.`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to export PNG icon.');
@@ -101,16 +101,16 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
           <div className="flex items-center gap-3">
             <img
               src={launcherLogoImg}
-              alt="Customer Manager launcher icon"
+              alt="CUBE launcher icon"
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded-xl object-cover ring-1 ring-[#E4E7EC]"
             />
             <div>
               <h2 id="launcher-logo-title" className="text-lg font-bold text-[#0F172A]">
-                App Launcher Logo
+                CUBE Launcher Logo
               </h2>
               <p className="text-xs text-[#667085]">
-                Customer Manager adaptive icon for Android, iOS &amp; Web Home Screen
+                CUBE adaptive icon for Android, iOS &amp; Web Home Screen
               </p>
             </div>
           </div>
@@ -155,7 +155,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                 >
                   <img
                     src={launcherLogoImg}
-                    alt="Customer Manager launcher icon preview"
+                    alt="CUBE launcher icon preview"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover select-none"
                   />
@@ -274,7 +274,7 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                     <span className="text-[10px] font-medium truncate max-w-[68px]">Calendar</span>
                   </div>
 
-                  {/* Customer Manager Launcher Icon (Hero) */}
+                  {/* CUBE Launcher Icon (Hero) */}
                   <div className="flex flex-col items-center gap-1.5">
                     <div
                       className="w-12 h-12 overflow-hidden shadow-lg ring-2 ring-[#34D399]/70"
@@ -282,13 +282,13 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
                     >
                       <img
                         src={launcherLogoImg}
-                        alt="Customer Manager on home screen"
+                        alt="CUBE on home screen"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     </div>
                     <span className="text-[10px] font-semibold truncate max-w-[78px]">
-                      Customer Mgr
+                      CUBE
                     </span>
                   </div>
 

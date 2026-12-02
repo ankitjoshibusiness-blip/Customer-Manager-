@@ -1,4 +1,4 @@
-name: Build Customer Manager APK
+name: Build CUBE APK
 
 on:
   push:
@@ -65,18 +65,23 @@ jobs:
           mkdir source
           unzip -q CustomerManager_AndroidStudio.zip -d source
 
-      - name: Set cube mark as the Android app launcher logo
+      - name: Set CUBE app name and unified cube launcher logo
         run: |
           set -e
-          python3 -m pip install --quiet pillow
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --break-system-packages --quiet pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
           SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
           PROJECT_DIR="$(dirname "$SETTINGS")"
-          python3 - "$PROJECT_DIR/app/src/main/res" <<'PY'
+          python3 - "$PROJECT_DIR/app/src/main/res" "$GITHUB_WORKSPACE/public/icons/icon-512.png" <<'PY'
           from pathlib import Path
           from PIL import Image, ImageDraw
+          import re
           import sys
 
           res = Path(sys.argv[1])
+          src_icon_path = Path(sys.argv[2])
+          if not src_icon_path.is_file():
+              raise SystemExit(f"Missing canonical icon asset: {src_icon_path}")
+
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -85,41 +90,40 @@ jobs:
               "mipmap-xxxhdpi": 192,
           }
 
-          def make_icon(size):
-              scale = size / 512
-              image = Image.new("RGBA", (size, size), "#0F766E")
-              draw = ImageDraw.Draw(image)
-              def pts(values):
-                  return [(round(x * scale), round(y * scale)) for x, y in values]
+          resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+          base_icon = Image.open(src_icon_path).convert("RGBA")
 
-              # Recreate the cube mark used in the app's homepage header.
-              top = [(256, 78), (410, 164), (256, 252), (102, 164)]
-              left = [(102, 164), (256, 252), (256, 432), (102, 344)]
-              right = [(410, 164), (256, 252), (256, 432), (410, 344)]
-              draw.polygon(pts(top), fill="#CCFBF1")
-              draw.polygon(pts(left), fill="#99F6E4")
-              draw.polygon(pts(right), fill="#5EEAD4")
-              line = "#F0FDFA"
-              width = max(2, round(13 * scale))
-              draw.line(pts([(256,78),(410,164),(410,344),(256,432),(102,344),(102,164),(256,78)]), fill=line, width=width, joint="curve")
-              draw.line(pts([(102,164),(256,252),(410,164)]), fill="#0F766E", width=max(2, round(9 * scale)), joint="curve")
-              draw.line(pts([(256,252),(256,432)]), fill="#0F766E", width=max(2, round(9 * scale)))
-              return image
+          def make_round(img):
+              mask = Image.new("L", img.size, 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, img.size[0] - 1, img.size[1] - 1), fill=255)
+              out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+              out.paste(img, (0, 0), mask)
+              return out
 
           for folder, size in sizes.items():
               target = res / folder
               target.mkdir(parents=True, exist_ok=True)
-              icon = make_icon(size)
-              icon.save(target / "ic_launcher.png", format="PNG")
-              icon.save(target / "ic_launcher_round.png", format="PNG")
+              sq = base_icon.resize((size, size), resample)
+              sq.save(target / "ic_launcher.png", format="PNG")
+              make_round(sq).save(target / "ic_launcher_round.png", format="PNG")
 
-          # Remove adaptive XML wrappers so Android consistently uses the new
-          # cube PNGs rather than the old foreground artwork.
+          # Remove adaptive XML wrappers so Android consistently uses the unified CUBE PNGs.
           adaptive = res / "mipmap-anydpi-v26"
           if adaptive.exists():
               for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
                   (adaptive / name).unlink(missing_ok=True)
-          print("Cube launcher icons generated for all Android densities.")
+
+          # Update Android app_name to CUBE.
+          strings_xml = res / "values" / "strings.xml"
+          if strings_xml.is_file():
+              text = strings_xml.read_text(encoding="utf-8")
+              updated = re.sub(
+                  r'<string\s+name="app_name">[^<]*</string>',
+                  '<string name="app_name">CUBE</string>',
+                  text,
+              )
+              strings_xml.write_text(updated, encoding="utf-8")
+          print("Unified CUBE launcher icons and app_name configured for all Android densities.")
           PY
 
       - name: Inspect native startup source for crash diagnosis
@@ -754,6 +758,141 @@ jobs:
           print("Android Downloads bridge installed.")
           PY
 
+      - name: Integrate Android Biometric Fingerprint Unlock
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          APP_DIR="$PROJECT_DIR/app"
+          python3 - "$APP_DIR" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          app = Path(sys.argv[1])
+
+          gradle = app / "build.gradle.kts"
+          gtext = gradle.read_text()
+          bio_dep = '    implementation("androidx.biometric:biometric:1.1.0")'
+          if "androidx.biometric:biometric" not in gtext:
+              if "dependencies {" not in gtext:
+                  raise SystemExit("Could not find dependencies block in app/build.gradle.kts")
+              gtext = gtext.replace("dependencies {", "dependencies {\n" + bio_dep, 1)
+              gradle.write_text(gtext)
+
+          manifest = app / "src/main/AndroidManifest.xml"
+          mtext = manifest.read_text()
+          perm = '    <uses-permission android:name="android.permission.USE_BIOMETRIC" />'
+          if "android.permission.USE_BIOMETRIC" not in mtext:
+              mtext = mtext.replace("<application", perm + "\n    <application", 1)
+              manifest.write_text(mtext)
+
+          main = app / "src/main/java/com/customermanager/app/MainActivity.kt"
+          source = main.read_text()
+          bio_imports = [
+              "import androidx.biometric.BiometricManager",
+              "import androidx.biometric.BiometricPrompt",
+          ]
+          pkg_line = re.search(r"^package .*?$", source, re.M)
+          if not pkg_line:
+              raise SystemExit("Could not find Kotlin package declaration")
+          for item in bio_imports:
+              if item not in source:
+                  source = source[:pkg_line.end()] + "\n" + item + source[pkg_line.end():]
+                  pkg_line = re.search(r"^package .*?$", source, re.M)
+
+          bio_bridge = '''
+              inner class AndroidBiometric {
+                  @JavascriptInterface
+                  fun isAvailable(): Boolean {
+                      return try {
+                          val mgr = BiometricManager.from(this@MainActivity)
+                          val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                              BiometricManager.Authenticators.BIOMETRIC_WEAK
+                          mgr.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun authenticate(requestId: String, title: String, subtitle: String) {
+                      runOnUiThread {
+                          try {
+                              val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                              val sendResult = { success: Boolean, errMsg: String? ->
+                                  val payload = JSONObject().apply {
+                                      put("requestId", requestId)
+                                      put("success", success)
+                                      if (!errMsg.isNullOrBlank()) put("error", errMsg)
+                                  }.toString()
+                                  webView.evaluateJavascript(
+                                      "window.__cubeBiometricResult && window.__cubeBiometricResult($payload);",
+                                      null
+                                  )
+                              }
+                              val prompt = BiometricPrompt(
+                                  this@MainActivity,
+                                  executor,
+                                  object : BiometricPrompt.AuthenticationCallback() {
+                                      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                          super.onAuthenticationSucceeded(result)
+                                          sendResult(true, null)
+                                      }
+
+                                      override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                          super.onAuthenticationError(errorCode, errString)
+                                          sendResult(false, errString.toString())
+                                      }
+
+                                      override fun onAuthenticationFailed() {
+                                          super.onAuthenticationFailed()
+                                      }
+                                  }
+                              )
+                              val info = BiometricPrompt.PromptInfo.Builder()
+                                  .setTitle(title.ifBlank { "Unlock CUBE" })
+                                  .setSubtitle(subtitle.ifBlank { "Verify with your fingerprint" })
+                                  .setNegativeButtonText("Use PIN / Pattern")
+                                  .setAllowedAuthenticators(
+                                      BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                          BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                  )
+                                  .build()
+                              prompt.authenticate(info)
+                          } catch (e: Throwable) {
+                              val payload = JSONObject().apply {
+                                  put("requestId", requestId)
+                                  put("success", false)
+                                  put("error", e.message ?: "Biometric prompt failed")
+                              }.toString()
+                              webView.evaluateJavascript(
+                                  "window.__cubeBiometricResult && window.__cubeBiometricResult($payload);",
+                                  null
+                              )
+                          }
+                      }
+                  }
+              }
+
+          '''
+
+          marker = "    inner class AndroidDownloader {"
+          if "inner class AndroidBiometric" not in source:
+              if marker not in source:
+                  raise SystemExit("Could not find AndroidDownloader marker for AndroidBiometric")
+              source = source.replace(marker, bio_bridge + marker, 1)
+
+          reg_anchor = '            addJavascriptInterface(AndroidFileDownloader(), "AndroidFileDownloader")'
+          reg_addition = reg_anchor + '\n            addJavascriptInterface(AndroidBiometric(), "AndroidBiometric")'
+          if 'addJavascriptInterface(AndroidBiometric(), "AndroidBiometric")' not in source:
+              if reg_anchor not in source:
+                  raise SystemExit("Could not find WebView bridge registration anchor for AndroidBiometric")
+              source = source.replace(reg_anchor, reg_addition, 1)
+
+          main.write_text(source)
+          print("Android BiometricPrompt fingerprint bridge installed.")
+          PY
+
       - name: Add startup crash diagnostics
         run: |
           set -e
@@ -864,6 +1003,7 @@ jobs:
               "inner class AndroidDownloader",
               "inner class AndroidDocumentScanner",
               "inner class AndroidFileDownloader",
+              "inner class AndroidBiometric",
               "inner class AndroidApp",
           ]
           missing = [sym for sym in required_symbols if sym not in source]
@@ -892,7 +1032,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CustomerManager-debug-APK
+          name: CUBE-debug-APK
           path: |
             source/**/build/outputs/apk/**/*.apk
           if-no-files-found: error

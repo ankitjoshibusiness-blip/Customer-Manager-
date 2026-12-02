@@ -1,0 +1,58 @@
+export const BASE_PDF_EDIT_WIDTH = 600;
+
+export function stripPdfExtension(name: string): string {
+  return (name || 'Document').trim().replace(/\.pdf$/i, '') || 'Document';
+}
+
+export function isPdfFile(name: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.toLowerCase().includes('pdf')) return true;
+  return /\.pdf$/i.test((name || '').trim());
+}
+
+export function buildEditedPdfFileName(
+  originalName: string,
+  kind: 'edited' | 'extracted' | 'merged' = 'edited'
+): string {
+  const base = stripPdfExtension(originalName);
+  if (kind === 'extracted') {
+    return `${base.replace(/_extracted$/i, '')}_extracted.pdf`;
+  }
+  if (kind === 'merged') {
+    return `${base.replace(/_merged$/i, '')}_merged.pdf`;
+  }
+  if (/\(Edited\)$/i.test(base)) {
+    return `${base}.pdf`;
+  }
+  return `${base} (Edited).pdf`;
+}
+
+export function normalizeAngleDegrees(angle: number): number {
+  if (!Number.isFinite(angle)) return 0;
+  return ((angle % 360) + 360) % 360;
+}
+
+/**
+ * CSS rotate(deg) rotates clockwise, whereas pdf-lib degrees(deg) rotates counter-clockwise.
+ */
+export function cssToPdfRotationDegrees(cssAngle: number): number {
+  const normalized = normalizeAngleDegrees(cssAngle);
+  if (normalized === 0) return 0;
+  return (360 - normalized) % 360;
+}
+
+export function computePdfPageRotation(intrinsicRotation: number, deltaRotation: number): number {
+  return normalizeAngleDegrees((intrinsicRotation || 0) + (deltaRotation || 0));
+}
+
+/**
+ * Standard PDF Type-1 fonts (Helvetica/Times/Courier) use WinAnsi encoding,
+ * which throws if given non-Latin characters like Gujarati, Hindi, or emoji.
+ */
+export function needsUnicodeRasterization(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 10 || code === 13 || code === 9) continue;
+    if (code < 32 || code > 255) return true;
+  }
+  return false;
+}

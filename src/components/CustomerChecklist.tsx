@@ -43,6 +43,7 @@ import { AadhaarMaskModal } from './AadhaarMaskModal';
 import { PdfEditorModal } from './PdfEditorModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
+import { isPdfFile } from '../utils/pdfEditorHelpers';
 import {
   downloadDocumentBlob,
   shareDocumentBlob,
@@ -181,9 +182,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         event.stopImmediatePropagation();
         setRenameTarget(null);
       } else if (editingPdf) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setEditingPdf(null);
+        return; // PdfEditorModal handles its own Android Back event.
       } else if (aadhaarMaskFile) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -464,6 +463,24 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     });
   };
 
+  const openPdfEditorForDoc = async (
+    file: UploadedDocFile,
+    bucketType: BucketType,
+    docKey: string,
+    fileIndex: number
+  ) => {
+    try {
+      const record = await getMediaRecord(file.uri);
+      if (!record || !isPdfFile(file.name, record.mimeType)) {
+        flashNotice('Only PDF files can be opened in the PDF Editor.');
+        return;
+      }
+      setEditingPdf({ file, bucketType, docKey, fileIndex, blob: record.blob });
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not open PDF Editor.');
+    }
+  };
+
   const saveEditedPdf = async (blob: Blob, name: string, mode: 'original' | 'new') => {
     if (!editingPdf) return;
     const current = editingPdf;
@@ -471,14 +488,17 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     try {
       await saveBucketUpdate(current.bucketType, (bucket) => {
         const files = getBucketFiles(bucket, current.docKey);
-        const nextFiles = mode === 'original'
-          ? files.map((item, index) => index === current.fileIndex ? { ...item, uri: newUri, name, source: 'PDF Editor' } : item)
-          : [...files, { uri: newUri, name: name.replace(/\\.pdf$/i, '') + ' (Edited).pdf', source: 'PDF Editor' }];
+        const nextFiles =
+          mode === 'original'
+            ? files.map((item, index) =>
+                index === current.fileIndex ? { ...item, uri: newUri, name, source: 'PDF Editor' } : item
+              )
+            : [...files, { uri: newUri, name, source: 'PDF Editor' }];
         return { ...bucket, [current.docKey]: true, [`files_${current.docKey}`]: nextFiles };
       });
       if (mode === 'original') await deleteMediaRecord(current.file.uri);
       setEditingPdf(null);
-      flashNotice(mode === 'original' ? 'PDF મૂળ ફાઇલમાં સેવ થયું.' : 'નવી Edited PDF સેવ થઈ.');
+      flashNotice(mode === 'original' ? 'Original PDF updated.' : `Saved "${name}".`);
     } catch (error) {
       await deleteMediaRecord(newUri);
       throw error;
@@ -849,6 +869,22 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       true
                     ),
                 },
+                ...(isPdfFile(singleSelectedSlot.files[0].name)
+                  ? [
+                      {
+                        id: 'main-edit-pdf',
+                        label: 'Edit PDF',
+                        icon: <FileText className="w-4 h-4" />,
+                        onClick: () =>
+                          void openPdfEditorForDoc(
+                            singleSelectedSlot.files[0],
+                            singleSelectedSlot.bucketType,
+                            singleSelectedSlot.key,
+                            0
+                          ),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'main-rename',
                   label: 'Rename',
@@ -1464,6 +1500,27 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                               },
                               ...(selectedModalIndices.length === 1 && activeFiles[selectedModalIndices[0]]
                                 ? [
+                                    ...(isPdfFile(activeFiles[selectedModalIndices[0]].name)
+                                      ? [
+                                          {
+                                            id: 'modal-edit-pdf',
+                                            label: 'Edit PDF',
+                                            icon: <FileText className="w-4 h-4" />,
+                                            onClick: () => {
+                                              const idx = selectedModalIndices[0];
+                                              const f = activeFiles[idx];
+                                              if (f) {
+                                                void openPdfEditorForDoc(
+                                                  f,
+                                                  activeBucketType,
+                                                  activeDocKey,
+                                                  idx
+                                                );
+                                              }
+                                            },
+                                          },
+                                        ]
+                                      : []),
                                     {
                                       id: 'modal-rename',
                                       label: 'Rename',

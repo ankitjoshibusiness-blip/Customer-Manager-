@@ -1175,10 +1175,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               disabled={!pdfDocument || loading || rendering}
               title="Edit PDF"
               aria-label="Edit PDF"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-semibold disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/15 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Pencil className="w-4 h-4" />
-              <span>Edit PDF</span>
+              <Pencil className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Edit PDF</span>
+              <span className="sm:hidden">Edit</span>
             </button>
           )}
           <button
