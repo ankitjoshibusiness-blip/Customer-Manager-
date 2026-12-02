@@ -60,6 +60,24 @@ export const EmiCalculator: React.FC = () => {
     return yearly;
   }, [principal, monthlyRate, emi, months]);
   const maxYearlyPayout = Math.max(1, ...payoutChart.map((item) => item.principal + item.interest));
+  const monthlySchedule = useMemo(() => {
+    let balance = principal;
+    return Array.from({ length: months }, (_, index) => {
+      const openingBalance = balance;
+      const monthInterest = openingBalance * monthlyRate;
+      const monthPrincipal = Math.min(openingBalance, Math.max(0, emi - monthInterest));
+      balance = Math.max(0, openingBalance - monthPrincipal);
+      const payment = monthPrincipal + monthInterest;
+      return {
+        month: index + 1,
+        emi: payment,
+        principal: monthPrincipal,
+        interest: monthInterest,
+        balance,
+      };
+    });
+  }, [principal, monthlyRate, emi, months]);
+
 
   const formatMoney = (value: number) =>
     new Intl.NumberFormat('en-IN', {
@@ -282,40 +300,78 @@ export const EmiCalculator: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="overflow-x-auto pb-2" role="img" aria-label={t('Year by year loan payout chart showing principal and interest portions', 'દર વર્ષે મૂડી અને વ્યાજની ચુકવણી દર્શાવતો ચાર્ટ')}>
+                  <div className="w-full overflow-x-auto pb-1" role="img" aria-label={t('Year by year loan payout chart showing principal and interest portions', 'દર વર્ષે મૂડી અને વ્યાજની ચુકવણી દર્શાવતો ચાર્ટ')}>
                     <svg
-                      width={Math.max(520, payoutChart.length * 48 + 64)}
-                      height="250"
-                      viewBox={`0 0 ${Math.max(520, payoutChart.length * 48 + 64)} 250`}
-                      className="block"
+                      width={Math.max(320, payoutChart.length * 34 + 48)}
+                      height="190"
+                      viewBox={`0 0 ${Math.max(320, payoutChart.length * 34 + 48)} 190`}
+                      className="block max-w-none"
                     >
                       {[0, 1, 2, 3].map((tick) => {
-                        const y = 202 - (tick / 3) * 164;
+                        const y = 150 - (tick / 3) * 112;
                         return (
                           <g key={tick}>
-                            <line x1="48" y1={y} x2={Math.max(500, payoutChart.length * 48 + 48)} y2={y} stroke="#E2E8F0" strokeDasharray="3 4" />
-                            <text x="40" y={y + 4} textAnchor="end" fontSize="9" fill="#64748B">
-                              {formatMoney((maxYearlyPayout * tick) / 3).replace('₹', '₹')}
+                            <line x1="42" y1={y} x2={Math.max(300, payoutChart.length * 34 + 38)} y2={y} stroke="#E2E8F0" strokeDasharray="3 4" />
+                            <text x="36" y={y + 3} textAnchor="end" fontSize="8" fill="#64748B">
+                              {formatMoney((maxYearlyPayout * tick) / 3)}
                             </text>
                           </g>
                         );
                       })}
                       {payoutChart.map((item, index) => {
-                        const x = 58 + index * 48;
-                        const scale = 164 / maxYearlyPayout;
+                        const x = 48 + index * 34;
+                        const scale = 112 / maxYearlyPayout;
                         const principalHeight = item.principal * scale;
                         const interestHeight = item.interest * scale;
-                        const baseY = 202;
+                        const baseY = 150;
                         return (
                           <g key={item.year}>
-                            <rect x={x} y={baseY - principalHeight} width="25" height={principalHeight} rx="3" fill="#0F766E" />
-                            <rect x={x} y={baseY - principalHeight - interestHeight} width="25" height={interestHeight} rx="3" fill="#F59E0B" />
-                            <text x={x + 12.5} y="220" textAnchor="middle" fontSize="10" fill="#475569">{item.year}</text>
+                            <rect x={x} y={baseY - principalHeight} width="20" height={principalHeight} rx="2" fill="#0F766E" />
+                            <rect x={x} y={baseY - principalHeight - interestHeight} width="20" height={interestHeight} rx="2" fill="#F59E0B" />
+                            <text x={x + 10} y="166" textAnchor="middle" fontSize="9" fill="#475569">{item.year}</text>
                           </g>
                         );
                       })}
-                      <text x="48" y="240" fontSize="9" fill="#94A3B8">{t('Year', 'વર્ષ')}</text>
+                      <text x="42" y="184" fontSize="8" fill="#94A3B8">{t('Year', 'વર્ષ')}</text>
                     </svg>
+                  </div>
+
+                  <div className="space-y-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h5 className="text-sm font-bold text-[#0F172A]">
+                        {t('Monthly EMI payment schedule', 'દર મહિનાની EMI ચુકવણી ટેબલ')}
+                      </h5>
+                      <span className="text-[11px] text-[#667085]">
+                        {months} {t('monthly payments', 'માસિક હપ્તા')}
+                      </span>
+                    </div>
+                    <div className="max-h-80 overflow-auto rounded-xl border border-[#E4E7EC]">
+                      <table className="w-full min-w-[560px] text-xs text-right">
+                        <thead className="sticky top-0 bg-[#F8FAFC] text-[#475467] z-10">
+                          <tr>
+                            <th className="px-3 py-2.5 text-left font-bold">{t('Month', 'મહિનો')}</th>
+                            <th className="px-3 py-2.5 font-bold">{t('EMI', 'EMI')}</th>
+                            <th className="px-3 py-2.5 font-bold">{t('Principal', 'મૂડી')}</th>
+                            <th className="px-3 py-2.5 font-bold">{t('Interest', 'વ્યાજ')}</th>
+                            <th className="px-3 py-2.5 font-bold">{t('Balance', 'બાકી લોન')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EEF2F6]">
+                          {monthlySchedule.map((item) => (
+                            <tr key={item.month} className="text-[#344054]">
+                              <td className="px-3 py-2 text-left font-semibold">{item.month}</td>
+                              <td className="px-3 py-2 font-bold text-[#0F172A]">{formatMoney(item.emi)}</td>
+                              <td className="px-3 py-2 text-[#0F766E]">{formatMoney(item.principal)}</td>
+                              <td className="px-3 py-2 text-[#B45309]">{formatMoney(item.interest)}</td>
+                              <td className="px-3 py-2">{formatMoney(item.balance)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-[11px] text-[#667085]">
+                      {t('Scroll the table to view every month. Amounts are rounded to the nearest rupee.', 'દરેક મહિનાની વિગતો જોવા ટેબલ સ્ક્રોલ કરો. રકમ નજીકના રૂપિયા સુધી ગોળ કરેલી છે.')}
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
