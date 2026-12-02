@@ -21,6 +21,7 @@ export const EmiCalculator: React.FC = () => {
   const [selectedTab, setSelectedTab] = useState<0 | 1 | 2>(0);
   const [gujarati, setGujarati] = useState(false);
   const [savedHistory, setSavedHistory] = useState<EmiHistoryItem[]>([]);
+  const [showPayoutChart, setShowPayoutChart] = useState(false);
 
   const t = (en: string, gu: string) => (gujarati ? gu : en);
 
@@ -40,6 +41,25 @@ export const EmiCalculator: React.FC = () => {
   const total = emi * months;
   const interest = Math.max(0, total - principal);
   const principalRatio = total > 0 ? Math.max(0.01, Math.min(1, principal / total)) : 1;
+
+  // Build a year-by-year amortization chart for the complete loan tenure.
+  const payoutChart = useMemo(() => {
+    const yearly: { year: number; principal: number; interest: number }[] = [];
+    let balance = principal;
+    for (let month = 1; month <= months && balance > 0.005; month += 1) {
+      const monthInterest = balance * monthlyRate;
+      const monthPrincipal = Math.min(balance, Math.max(0, emi - monthInterest));
+      const yearIndex = Math.ceil(month / 12);
+      if (!yearly[yearIndex - 1]) {
+        yearly[yearIndex - 1] = { year: yearIndex, principal: 0, interest: 0 };
+      }
+      yearly[yearIndex - 1].principal += monthPrincipal;
+      yearly[yearIndex - 1].interest += monthInterest;
+      balance = Math.max(0, balance - monthPrincipal);
+    }
+    return yearly;
+  }, [principal, monthlyRate, emi, months]);
+  const maxYearlyPayout = Math.max(1, ...payoutChart.map((item) => item.principal + item.interest));
 
   const formatMoney = (value: number) =>
     new Intl.NumberFormat('en-IN', {
@@ -175,9 +195,21 @@ export const EmiCalculator: React.FC = () => {
               </div>
 
               <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-4">
-                <div className="flex items-center gap-2 text-[#0F172A] font-bold text-base">
-                  <TrendingUp className="w-4 h-4 text-[#0F766E]" />
-                  <span>{t('Payment breakdown', 'ચુકવણીની વિગત')}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[#0F172A] font-bold text-base">
+                    <TrendingUp className="w-4 h-4 text-[#0F766E]" />
+                    <span>{t('Payment breakdown', 'ચુકવણીની વિગત')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPayoutChart((visible) => !visible)}
+                    aria-expanded={showPayoutChart}
+                    className="px-3 py-2 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F766E] text-xs font-bold hover:bg-[#D1FAE5] transition-colors"
+                  >
+                    {showPayoutChart
+                      ? t('Hide full payout chart', 'પૂર્ણ ચુકવણીનો ચાર્ટ બંધ કરો')
+                      : t('View full payout chart', 'પૂર્ણ ચુકવણીનો ચાર્ટ જુઓ')}
+                  </button>
                 </div>
                 <div className="flex items-center justify-between text-xs font-semibold text-[#475467]">
                   <span className="flex items-center gap-2">
@@ -222,6 +254,86 @@ export const EmiCalculator: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {showPayoutChart && (
+                <div className="bg-white rounded-2xl border border-[#BFE8DD] p-5 space-y-4 animate-in fade-in duration-200">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-base font-bold text-[#0F172A]">
+                        {t('Full loan payout chart', 'સંપૂર્ણ લોન ચુકવણી ચાર્ટ')}
+                      </h4>
+                      <p className="text-xs text-[#667085] mt-1">
+                        {t('Year-wise principal and interest paid across the complete tenure.', 'સંપૂર્ણ સમયગાળા દરમિયાન દર વર્ષે ચૂકવેલી મૂડી અને વ્યાજની વિગત.')}
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold text-[#0F766E] bg-[#F0FDFA] rounded-lg px-2.5 py-1.5">
+                      {Math.ceil(months / 12)} {t('years', 'વર્ષ')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-[#475467]">
+                    <span className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#0F766E]" />
+                      {t('Principal paid', 'ચૂકવેલી મૂડી')}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#F59E0B]" />
+                      {t('Interest paid', 'ચૂકવેલું વ્યાજ')}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto pb-2" role="img" aria-label={t('Year by year loan payout chart showing principal and interest portions', 'દર વર્ષે મૂડી અને વ્યાજની ચુકવણી દર્શાવતો ચાર્ટ')}>
+                    <svg
+                      width={Math.max(520, payoutChart.length * 48 + 64)}
+                      height="250"
+                      viewBox={`0 0 ${Math.max(520, payoutChart.length * 48 + 64)} 250`}
+                      className="block"
+                    >
+                      {[0, 1, 2, 3].map((tick) => {
+                        const y = 202 - (tick / 3) * 164;
+                        return (
+                          <g key={tick}>
+                            <line x1="48" y1={y} x2={Math.max(500, payoutChart.length * 48 + 48)} y2={y} stroke="#E2E8F0" strokeDasharray="3 4" />
+                            <text x="40" y={y + 4} textAnchor="end" fontSize="9" fill="#64748B">
+                              {formatMoney((maxYearlyPayout * tick) / 3).replace('₹', '₹')}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      {payoutChart.map((item, index) => {
+                        const x = 58 + index * 48;
+                        const scale = 164 / maxYearlyPayout;
+                        const principalHeight = item.principal * scale;
+                        const interestHeight = item.interest * scale;
+                        const baseY = 202;
+                        return (
+                          <g key={item.year}>
+                            <rect x={x} y={baseY - principalHeight} width="25" height={principalHeight} rx="3" fill="#0F766E" />
+                            <rect x={x} y={baseY - principalHeight - interestHeight} width="25" height={interestHeight} rx="3" fill="#F59E0B" />
+                            <text x={x + 12.5} y="220" textAnchor="middle" fontSize="10" fill="#475569">{item.year}</text>
+                          </g>
+                        );
+                      })}
+                      <text x="48" y="240" fontSize="9" fill="#94A3B8">{t('Year', 'વર્ષ')}</text>
+                    </svg>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#F0FDFA] p-3">
+                      <p className="text-[11px] text-[#64748B]">{t('Total principal', 'કુલ મૂડી')}</p>
+                      <p className="text-sm font-extrabold text-[#0F766E] mt-1">{formatMoney(principal)}</p>
+                    </div>
+                    <div className="rounded-xl bg-[#FFFBEB] p-3">
+                      <p className="text-[11px] text-[#64748B]">{t('Total interest', 'કુલ વ્યાજ')}</p>
+                      <p className="text-sm font-extrabold text-[#B45309] mt-1">{formatMoney(interest)}</p>
+                    </div>
+                    <div className="col-span-2 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] p-3 flex items-center justify-between gap-3">
+                      <p className="text-xs font-semibold text-[#475467]">{t('Full payout amount', 'કુલ ચૂકવવાપાત્ર રકમ')}</p>
+                      <p className="text-base font-extrabold text-[#0F172A]">{formatMoney(total)}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Right column: Inputs */}
