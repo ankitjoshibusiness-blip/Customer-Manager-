@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   Film,
+  GripVertical,
   Grid,
   Image as ImageIcon,
   List,
@@ -155,10 +156,36 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [profileTab, setProfileTab] = useState(3);
   const [tabSlideDir, setTabSlideDir] = useState<'right' | 'left'>('right');
   const [showNavSettings, setShowNavSettings] = useState(false);
+  const [draggingTabId, setDraggingTabId] = useState<number | null>(null);
+  const [dragOverTabId, setDragOverTabId] = useState<number | null>(null);
+  const dragHoldTimerRef = useRef<number | null>(null);
+  const dragPointerIdRef = useRef<number | null>(null);
+
+  const reorderProfileTabs = (fromId: number, toId: number) => {
+    if (fromId === toId) return;
+    const fromIndex = visibleTabs.indexOf(fromId);
+    const toIndex = visibleTabs.indexOf(toId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const next = [...visibleTabs];
+    next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, fromId);
+    setVisibleTabs(next);
+    localStorage.setItem(VISIBLE_TABS_KEY, JSON.stringify(next));
+  };
+
+  const finishTabDrag = () => {
+    if (dragHoldTimerRef.current !== null) {
+      window.clearTimeout(dragHoldTimerRef.current);
+      dragHoldTimerRef.current = null;
+    }
+    setDraggingTabId(null);
+    setDragOverTabId(null);
+    dragPointerIdRef.current = null;
+  };
 
   const switchProfileTab = (nextTabId: number) => {
     if (nextTabId === profileTab) return;
-    const orderedIds = PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((t) => t.id);
+    const orderedIds = [...visibleTabs];
     const currentIdx = orderedIds.indexOf(profileTab);
     const nextIdx = orderedIds.indexOf(nextTabId);
     setTabSlideDir(nextIdx >= currentIdx ? 'right' : 'left');
@@ -962,7 +989,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       {/* Clean Underlined Horizontal Profile Tabs */}
       <div className="flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#E4E7EC]">
         <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto min-w-0">
-          {PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((tab) => {
+          {visibleTabs.map((tabId) => PROFILE_TABS.find((t) => t.id === tabId)).filter((tab): tab is (typeof PROFILE_TABS)[number] => Boolean(tab)).map((tab) => {
             const active = profileTab === tab.id;
             return (
               <button
@@ -1640,13 +1667,52 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <div className="bg-white rounded-2xl border border-[#E4E7EC] max-w-sm w-full p-5 space-y-4 shadow-xl">
             <h4 className="text-base font-bold text-[#0F172A]">Customize profile tabs</h4>
             <p className="text-xs text-[#667085]">
-              Choose which sections appear in the customer profile tab bar.
+              Choose which sections appear. Hold the grip icon and drag to change their order.
             </p>
             <div className="space-y-2.5">
-              {PROFILE_TABS.map((tab) => {
+              {[...visibleTabs.map((id) => PROFILE_TABS.find((tab) => tab.id === id)).filter((tab): tab is (typeof PROFILE_TABS)[number] => Boolean(tab)), ...PROFILE_TABS.filter((tab) => !visibleTabs.includes(tab.id))].map((tab) => {
                 const checked = visibleTabs.includes(tab.id);
                 return (
-                  <label key={tab.id} className="flex items-center gap-2.5 text-sm text-[#0F172A] cursor-pointer">
+                  <div
+                    key={tab.id}
+                    data-profile-tab-row={tab.id}
+                    className={`flex items-center gap-2.5 rounded-xl px-2 py-2 text-sm text-[#0F172A] transition-all duration-200 ease-out will-change-transform ${draggingTabId === tab.id ? 'bg-[#E6FFFA] ring-2 ring-[#0F766E]/40 shadow-md scale-[1.02] z-10' : dragOverTabId === tab.id ? 'bg-[#E6FFFA] ring-1 ring-[#0F766E]/30' : 'bg-[#F8FAFC]'}`}
+                  >
+                    <button
+                      type="button"
+                      disabled={!checked}
+                      aria-label={`Hold and drag to reorder ${tab.label}`}
+                      title={checked ? 'Hold and drag to reorder' : 'Enable this tab before reordering'}
+                      onPointerDown={(event) => {
+                        if (!checked) return;
+                        dragPointerIdRef.current = event.pointerId;
+                        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture may be unavailable */ }
+                        dragHoldTimerRef.current = window.setTimeout(() => {
+                          setDraggingTabId(tab.id);
+                          setDragOverTabId(tab.id);
+                        }, 350);
+                      }}
+                      onPointerMove={(event) => {
+                        if (dragPointerIdRef.current !== event.pointerId) return;
+                        if (draggingTabId === null) return;
+                        event.preventDefault();
+                        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-profile-tab-row]');
+                        const targetId = target ? Number(target.dataset.profileTabRow) : NaN;
+                        if (Number.isInteger(targetId) && visibleTabs.includes(targetId) && targetId !== dragOverTabId) {
+                          setDragOverTabId(targetId);
+                          // Reorder only when crossing into a different row; CSS transitions
+                          // animate the surrounding rows instead of making the list jump.
+                          reorderProfileTabs(draggingTabId, targetId);
+                        }
+                      }}
+                      onPointerUp={() => finishTabDrag()}
+                      onPointerCancel={() => finishTabDrag()}
+                      onLostPointerCapture={() => finishTabDrag()}
+                      className={`p-1 rounded-md touch-none select-none transition-colors duration-150 ${checked ? 'text-[#667085] cursor-grab active:cursor-grabbing hover:bg-[#E4E7EC]' : 'text-[#D0D5DD]'}`}
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </button>
+                    <label className="flex flex-1 items-center gap-2.5 min-w-0 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -1662,7 +1728,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       className="w-4 h-4 accent-[#0F766E]"
                     />
                     {tab.label}
-                  </label>
+                    </label>
+                  </div>
                 );
               })}
             </div>
