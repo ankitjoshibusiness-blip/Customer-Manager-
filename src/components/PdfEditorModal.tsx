@@ -1884,50 +1884,92 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       )}
 
       {showExtractDialog && (
-        <div className="absolute inset-0 z-[120] bg-black/65 flex items-center justify-center p-4 animate-modal-backdrop">
-          <section className="w-full max-w-md max-h-[80vh] overflow-auto rounded-2xl bg-white text-slate-900 p-4 shadow-2xl animate-modal-pop">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-bold text-base">Extract PDF Pages</h2>
+        <div className="absolute inset-0 z-[120] bg-black/65 flex items-center justify-center p-3 animate-modal-backdrop">
+          <section className="w-full max-w-md max-h-[86vh] overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl animate-modal-pop flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+              <div>
+                <h2 className="font-bold text-base">Extract PDF Pages</h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">Select pages in the order shown in the PDF</p>
+              </div>
               <button
                 type="button"
-                aria-label="Close extract dialog"
+                aria-label="Continue page extraction"
                 onClick={() => setShowExtractDialog(false)}
-                className="px-2 py-1 rounded bg-slate-100"
+                className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 font-bold"
               >
                 ✕
               </button>
             </div>
-            <p className="text-xs text-slate-600 mb-3">
-              Tap a page number in the top strip to preview it. Tap the + button next to a page to select it, or tap ✓ to deselect.
-            </p>
-            <div className="flex gap-2 mb-3">
+            <div className="px-4 py-3 flex items-center justify-between gap-2">
+              <p className="text-xs text-slate-600 tabular-nums">
+                {extractPages.filter((n) => !deletedPages.includes(n)).length} of {pageOrder.filter((n) => !deletedPages.includes(n)).length} pages selected
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExtractPages(pageOrder.filter((n) => !deletedPages.includes(n)))}
+                  className="text-xs px-3 py-2 rounded-lg bg-slate-100 font-semibold"
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtractPages([])}
+                  className="text-xs px-3 py-2 rounded-lg bg-slate-100 font-semibold"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="px-4 pb-3 overflow-y-auto min-h-0">
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                {pageOrder.map((pageNo, index) => {
+                  const isDeleted = deletedPages.includes(pageNo);
+                  const isSelected = extractPages.includes(pageNo) && !isDeleted;
+                  return (
+                    <button
+                      key={pageNo}
+                      type="button"
+                      disabled={isDeleted}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        if (isDeleted) return;
+                        setPage(pageNo);
+                        setExtractPages((prev) =>
+                          prev.includes(pageNo) ? prev.filter((n) => n !== pageNo) : [...prev, pageNo]
+                        );
+                      }}
+                      className={`min-h-[68px] rounded-xl border-2 flex flex-col items-center justify-center gap-1 text-sm font-bold transition-colors ${
+                        isSelected
+                          ? 'border-teal-600 bg-teal-50 text-teal-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      } disabled:opacity-30`}
+                    >
+                      <span className="text-lg">{isSelected ? '✓' : index + 1}</span>
+                      <span className="text-[10px] font-medium">Page {pageNo}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setExtractPages(pageOrder.filter((n) => !deletedPages.includes(n)))}
-                className="text-xs px-3 py-2 rounded-lg bg-slate-100 font-semibold"
+                onClick={() => {
+                  setShowExtractDialog(false);
+                  setShowExtract(false);
+                  setExtractPages([]);
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
               >
-                Select all
+                Cancel
               </button>
-              <button
-                type="button"
-                onClick={() => setExtractPages([])}
-                className="text-xs px-3 py-2 rounded-lg bg-slate-100 font-semibold"
-              >
-                Clear
-              </button>
-            </div>
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm text-slate-700">
-              Current page: <b>{page}</b>
-              <br />
-              Selected pages: <b>{extractPages.filter((n) => !deletedPages.includes(n)).length}</b>
-            </div>
-            <div className="flex items-center justify-end gap-2 mt-4">
               <button
                 type="button"
                 onClick={() => setShowExtractDialog(false)}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700"
               >
-                Pick pages on strip
+                Continue
               </button>
               <button
                 type="button"
@@ -1935,7 +1977,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 onClick={() => void extractSelectedPages()}
                 className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-bold disabled:opacity-40"
               >
-                Extract & Save PDF
+                {saving ? 'Extracting…' : 'Extract & Save'}
               </button>
             </div>
           </section>
