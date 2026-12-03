@@ -48,6 +48,7 @@ import { DocumentScannerModal } from './DocumentScannerModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { DocumentViewerModal } from './MediaViewers';
 import { PdfEditorModal } from './PdfEditorModal';
+import { GenericOcrModal } from './GenericOcrModal';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 
 interface Props {
@@ -84,6 +85,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const [notice, setNotice] = useState('');
   const [viewer, setViewer] = useState<{ url: string; mimeType: string; name: string; uri: string } | null>(null);
   const [editingPdf, setEditingPdf] = useState<{ file: ExtraDocItem; blob: Blob } | null>(null);
+  const [ocrFile, setOcrFile] = useState<{ file: ExtraDocItem; blob: Blob } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const longPress = useLongPressController();
 
@@ -105,8 +107,8 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      if (editingPdf) {
-        return; // PdfEditorModal handles its own Android Back event.
+      if (editingPdf || ocrFile) {
+        return; // The PDF editor or OCR modal handles its own Android Back event.
       } else if (showMerge) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -148,6 +150,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
   }, [
     editingPdf,
+    ocrFile,
     viewer,
     showMerge,
     renameTarget,
@@ -442,6 +445,20 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     if (resolved) setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
   };
 
+  const openGenericOcr = async (file: ExtraDocItem) => {
+    try {
+      const record = await getMediaRecord(file.uri);
+      const isImage = (record?.mimeType || '').toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(file.name);
+      if (!record || (!isPdfFile(file.name, record.mimeType) && !isImage)) {
+        setError('OCR supports PDF, JPG, PNG, and WebP documents.');
+        return;
+      }
+      setOcrFile({ file, blob: record.blob });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open document OCR.');
+    }
+  };
+
   const openPdfEditor = async (file: ExtraDocItem) => {
     try {
       const record = await getMediaRecord(file.uri);
@@ -623,6 +640,15 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                                 },
                               ]
                             : []),
+                          {
+                            id: 'ocr-sel',
+                            label: 'OCR / Extract Text',
+                            icon: <FileText className="w-4 h-4" />,
+                            onClick: () => {
+                              const file = data.files.find((item) => item.id === selected[0]);
+                              if (file) void openGenericOcr(file);
+                            },
+                          },
                           {
                             id: 'rename-sel',
                             label: 'Rename',
@@ -1075,6 +1101,9 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
           onClose={() => setViewer(null)}
           onEditPdf={() => { const file = data.files.find((item) => item.uri === viewer.uri); setViewer(null); if (file) void openPdfEditor(file); }}
         />
+      )}
+      {ocrFile && (
+        <GenericOcrModal blob={ocrFile.blob} fileName={ocrFile.file.name} onClose={() => setOcrFile(null)} />
       )}
       {editingPdf && (
         <PdfEditorModal
