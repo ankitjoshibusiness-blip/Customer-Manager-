@@ -27,7 +27,7 @@ async function extractPdfText(blob: Blob): Promise<string> {
   const loadingTask = getDocument({ data: new Uint8Array(buffer) });
   const pdf = await loadingTask.promise;
   try {
-    const maxPages = Math.min(pdf.numPages, 3);
+    const maxPages = pdf.numPages;
     const chunks: string[] = [];
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
@@ -43,32 +43,9 @@ async function extractPdfText(blob: Blob): Promise<string> {
   }
 }
 
-async function renderPdfPageToCanvas(blob: Blob, pageNum = 1): Promise<HTMLCanvasElement | null> {
-  if (typeof document === 'undefined') return null;
-  const buffer = await blob.arrayBuffer();
-  const loadingTask = getDocument({ data: new Uint8Array(buffer) });
-  const pdf = await loadingTask.promise;
-  try {
-    if (pageNum > pdf.numPages) return null;
-    const page = await pdf.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    return canvas;
-  } finally {
-    await pdf.destroy().catch(() => undefined);
-  }
-}
-
-async function runOcrWithTimeout(source: Blob | HTMLCanvasElement, timeoutMs = 18000): Promise<string> {
+async function runOcrWithTimeout(source: Blob | HTMLCanvasElement, timeoutMs = 30000): Promise<string> {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
+  const worker = await createWorker('eng+hin+guj');
   let timer: number | undefined;
   try {
     const recognition = worker.recognize(source).then((result) => result.data.text || '');
@@ -80,6 +57,48 @@ async function runOcrWithTimeout(source: Blob | HTMLCanvasElement, timeoutMs = 1
     if (timer !== undefined) window.clearTimeout(timer);
     await worker.terminate().catch(() => undefined);
   }
+}
+
+
+async function runOcrOnAllPdfPages(blob: Blob, existingText = ''): Promise<string> {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng+hin+guj');
+  const buffer = await blob.arrayBuffer();
+  const loadingTask = getDocument({ data: new Uint8Array(buffer) });
+  const pdf = await loadingTask.promise;
+  const chunks: string[] = [];
+  try {
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      let timer: number | undefined;
+      try {
+        const recognition = worker.recognize(canvas).then((result) => result.data.text || '');
+        const timeout = new Promise<string>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error('OCR timed out')), 30000);
+        });
+        const pageText = await Promise.race([recognition, timeout]);
+        if (pageText.trim()) chunks.push(pageText);
+        const combined = [existingText, ...chunks].join('\\n');
+        if (extractAadhaarNumber(combined) && extractPanNumber(combined)) break;
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+    }
+  } finally {
+    await worker.terminate().catch(() => undefined);
+    await pdf.destroy().catch(() => undefined);
+  }
+  return chunks.join('\\n');
 }
 
 async function extractTextFromUri(
@@ -99,19 +118,13 @@ async function extractTextFromUri(
     } catch {
       text = '';
     }
-    // If embedded text already has useful content, return it immediately without slow OCR
-    if (text.trim().length >= 10 && (extractAadhaarNumber(text) || extractPanNumber(text))) {
-      return { text, scanned: true };
-    }
-    if (allowOcrFallback) {
+    // OCR every page when either identifier is still missing from embedded text.
+    if (allowOcrFallback && (!extractAadhaarNumber(text) || !extractPanNumber(text))) {
       try {
-        const canvas = await renderPdfPageToCanvas(record.blob, 1);
-        if (canvas) {
-          const ocrText = await runOcrWithTimeout(canvas);
-          return { text: `${text}\n${ocrText}`.trim(), scanned: true };
-        }
+        const ocrText = await runOcrOnAllPdfPages(record.blob, text);
+        text = `${text}\\n${ocrText}`.trim();
       } catch {
-        // Keep any partial embedded text if OCR fails offline
+        // Keep any partial embedded text if OCR fails or times out.
       }
     }
     return { text, scanned: true };
