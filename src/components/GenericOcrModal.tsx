@@ -57,9 +57,11 @@ export const GenericOcrModal: React.FC<Props> = ({ blob, fileName, onClose }) =>
     anchor.href = url;
     anchor.download = `${safeName}_OCR.txt`;
     document.body.appendChild(anchor);
+    // Android WebView may begin processing the download asynchronously.
+    // Revoking the Blob URL immediately after click can cancel the TXT download.
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   return (
