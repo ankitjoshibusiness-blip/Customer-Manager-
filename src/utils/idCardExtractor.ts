@@ -67,13 +67,13 @@ export function extractPanNumber(text: string): string | null {
 
   const addCandidate = (value: string, bonus = 0) => {
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(value)) return;
+    if (!VALID_PAN_ENTITY_CODES.has(value[3])) return;
     if (seen.has(value)) return;
     seen.add(value);
     let score = bonus;
     const entity = value[3];
     if (entity === 'P') score += 30; // Individual PAN is most common
-    else if (VALID_PAN_ENTITY_CODES.has(entity)) score += 20;
-    else score -= 10;
+    else score += 20;
     candidates.push({ value, score });
   };
 
@@ -101,8 +101,17 @@ export function extractPanNumber(text: string): string | null {
   return candidates[0].value;
 }
 
+function normalizeIndianDigits(value: string): string {
+  return value.replace(/[૦-૯०-९]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    const zeroCode = code >= 0x0AE6 && code <= 0x0AEF ? 0x0AE6 : 0x0966;
+    return String(code - zeroCode);
+  });
+}
+
 export function extractAadhaarNumber(text: string): string | null {
   if (!text || !text.trim()) return null;
+  text = normalizeIndianDigits(text);
 
   // Strip 16-digit VIDs and enrollment IDs (xxxx/xxxxx/xxxxx) before searching
   const sanitized = text
@@ -112,7 +121,6 @@ export function extractAadhaarNumber(text: string): string | null {
 
   const upper = sanitized.toUpperCase();
   const verhoeffCandidates: Array<{ digits: string; score: number }> = [];
-  const formattedFallbackCandidates: Array<{ digits: string; score: number }> = [];
   const seen = new Set<string>();
 
   // Match 4-4-4 spaced/hyphenated or contiguous 12-digit numbers starting with 2-9
@@ -143,19 +151,12 @@ export function extractAadhaarNumber(text: string): string | null {
 
     if (isValidVerhoeff(digits)) {
       verhoeffCandidates.push({ digits, score });
-    } else if (sep && nearAadhaarKeyword) {
-      formattedFallbackCandidates.push({ digits, score });
     }
   }
 
   if (verhoeffCandidates.length > 0) {
     verhoeffCandidates.sort((a, b) => b.score - a.score);
     return formatAadhaarNumber(verhoeffCandidates[0].digits);
-  }
-
-  if (formattedFallbackCandidates.length > 0) {
-    formattedFallbackCandidates.sort((a, b) => b.score - a.score);
-    return formatAadhaarNumber(formattedFallbackCandidates[0].digits);
   }
 
   // Final fallback: masked Aadhaar number like "XXXX XXXX 1234"
