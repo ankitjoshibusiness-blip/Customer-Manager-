@@ -395,9 +395,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     const targetIdx = selectedPersonIdx;
     const docs = collectIdentityDocUrisForPerson(details.documentChecklist, targetIdx);
     if (docs.aadhaarUris.length === 0 && docs.panUris.length === 0) {
-      if (manual) {
-        setIdentityScanNote('Upload Aadhaar Card or PAN Card in Documents tab to fetch.');
-      }
+      if (manual) setIdentityScanNote('Upload Aadhaar Card or PAN Card in Documents tab to fetch.');
       return;
     }
 
@@ -411,18 +409,19 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       });
       const foundAadhaar = result.aadhaarNumber?.trim() || '';
       const foundPan = result.panNumber?.trim() || '';
-
       if (!foundAadhaar && !foundPan) {
         setIdentityScanNote('Could not detect a valid Aadhaar or PAN number. Please check the document and enter it manually if needed.');
         return;
       }
-
-      setPendingIdentityResult({
-        targetIdx,
-        aadhaarNumber: foundAadhaar,
-        panNumber: foundPan,
-      });
+      setPendingIdentityResult({ targetIdx, aadhaarNumber: foundAadhaar, panNumber: foundPan });
       setIdentityScanNote('Review the detected numbers below. Nothing has been saved yet.');
+    } catch {
+      setIdentityScanNote('Could not read identity numbers from uploaded documents.');
+    } finally {
+      setIdentityScanning(false);
+    }
+  };
+
   const confirmIdentityNumbers = async () => {
     if (!pendingIdentityResult) return;
     const { targetIdx, aadhaarNumber, panNumber } = pendingIdentityResult;
@@ -433,26 +432,16 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           ...(aadhaarNumber ? { aadhaarNumber } : {}),
           ...(panNumber ? { panNumber } : {}),
         };
-        await onCustomerUpdate({
-          ...customer,
-          applicationDetails: JSON.stringify(nextDetails),
-        });
+        await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify(nextDetails) });
       } else {
         const coIdx = targetIdx - 1;
         const nextCoList = coApplicants.map((item, idx) =>
           idx === coIdx
-            ? {
-                ...item,
-                ...(aadhaarNumber ? { aadhaarNumber } : {}),
-                ...(panNumber ? { panNumber } : {}),
-              }
+            ? { ...item, ...(aadhaarNumber ? { aadhaarNumber } : {}), ...(panNumber ? { panNumber } : {}) }
             : item
         );
         if (!nextCoList[coIdx]) return;
-        await onCustomerUpdate({
-          ...customer,
-          coApplicantsJson: JSON.stringify(nextCoList),
-        });
+        await onCustomerUpdate({ ...customer, coApplicantsJson: JSON.stringify(nextCoList) });
       }
       setPendingIdentityResult(null);
       setIdentityScanNote('Identity details saved after your confirmation.');
@@ -490,15 +479,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         </div>
       </div>
     );
-  };
-
-    } catch {
-      if (manual) {
-        setIdentityScanNote('Could not read identity numbers from uploaded documents.');
-      }
-    } finally {
-      setIdentityScanning(false);
-    }
   };
 
   useEffect(() => {
