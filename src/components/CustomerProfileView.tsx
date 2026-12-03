@@ -423,15 +423,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         panNumber: foundPan,
       });
       setIdentityScanNote('Review the detected numbers below. Nothing has been saved yet.');
-    } catch {
-      if (manual) {
-        setIdentityScanNote('Could not read identity numbers from uploaded documents.');
-      }
-    } finally {
-      setIdentityScanning(false);
-    }
-  };
-
   const confirmIdentityNumbers = async () => {
     if (!pendingIdentityResult) return;
     const { targetIdx, aadhaarNumber, panNumber } = pendingIdentityResult;
