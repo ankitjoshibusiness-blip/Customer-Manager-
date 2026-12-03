@@ -101,8 +101,17 @@ export function extractPanNumber(text: string): string | null {
   return candidates[0].value;
 }
 
+function normalizeIndianDigits(value: string): string {
+  return value.replace(/[૦-૯०-९]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    const zeroCode = code >= 0x0AE6 && code <= 0x0AEF ? 0x0AE6 : 0x0966;
+    return String(code - zeroCode);
+  });
+}
+
 export function extractAadhaarNumber(text: string): string | null {
   if (!text || !text.trim()) return null;
+  text = normalizeIndianDigits(text);
 
   // Strip 16-digit VIDs and enrollment IDs (xxxx/xxxxx/xxxxx) before searching
   const sanitized = text
