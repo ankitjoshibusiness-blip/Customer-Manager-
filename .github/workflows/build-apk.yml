@@ -2,7 +2,7 @@ name: Build CUBE APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     paths:
       - 'CustomerManager_AndroidStudio.zip'
       - 'src/**'
@@ -157,6 +157,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/package.json" "$PROJECT_DIR/web-source/package.json"
           cd "$PROJECT_DIR/web-source"
           npm install --no-audit --no-fund
+          npm test
           npm run build
           mkdir -p "$PROJECT_DIR/app/src/main/assets"
           rm -rf "$PROJECT_DIR/app/src/main/assets/"*
