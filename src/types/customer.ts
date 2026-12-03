@@ -28,6 +28,8 @@ export interface ApplicationDetails {
   customerId?: string;
   loanId?: string;
   relationship?: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
   workStatus?: string;
   business?: string;
   salary?: string;
@@ -47,6 +49,16 @@ export interface ApplicationDetails {
   addressDistrict?: string;
   addressState?: string;
   addressPinCode?: string;
+  hasPropertyAddress?: boolean;
+  propertySameAsApplicant?: boolean;
+  propertyAddress?: string;
+  propertyAddressHouseNo?: string;
+  propertyAddressStreet?: string;
+  propertyVillageCity?: string;
+  propertyAddressTaluka?: string;
+  propertyAddressDistrict?: string;
+  propertyAddressState?: string;
+  propertyAddressPinCode?: string;
   itrStatus?: string;
   documentChecklist?: DocumentChecklistData;
   [key: string]: unknown;
@@ -55,6 +67,8 @@ export interface ApplicationDetails {
 export interface CoApplicantData {
   name: string;
   relationship: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
   mobile: string;
   address: string;
   addressHouseNo: string;

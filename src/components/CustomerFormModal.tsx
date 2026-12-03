@@ -6,6 +6,7 @@ import type {
   CoApplicantData,
   Customer,
 } from '../types/customer';
+import { formatAadhaarNumber, formatPanNumber } from '../utils/idCardExtractor';
 
 interface CustomerFormModalProps {
   initial: Customer | null;
@@ -13,7 +14,7 @@ interface CustomerFormModalProps {
   onSave: (customer: Omit<Customer, 'id'> & { id?: number }) => Promise<void>;
 }
 
-const RELATIONSHIPS = ['Self', 'Wife', 'Brother', 'Mother', 'Father', 'Cousin', 'Uncle', 'Friend', 'Other'];
+const RELATIONSHIPS = ['Self', 'Husband', 'Wife', 'Brother', 'Mother', 'Father', 'Cousin', 'Uncle', 'Friend', 'Other'];
 const WORK_OPTIONS = ['Salaried', 'Business', 'Self Employed', 'Professional', 'Farmer', 'Retired', 'Not Working', 'Other', 'Working'];
 const SALARY_MODES = ['In Account', 'Cash'];
 const LOAN_TYPES = [
@@ -58,9 +59,31 @@ function addressFromObj(obj: Record<string, unknown>, legacy = ''): AddressDraft
   };
 }
 
+function propertyAddressFromObj(obj: Record<string, unknown>): AddressDraft {
+  const houseNo = String(obj.propertyAddressHouseNo ?? '');
+  const street = String(obj.propertyAddressStreet ?? '');
+  const villageCity = String(obj.propertyVillageCity ?? '');
+  const taluka = String(obj.propertyAddressTaluka ?? '');
+  const district = String(obj.propertyAddressDistrict ?? '');
+  const state = String(obj.propertyAddressState ?? '');
+  const pinCode = String(obj.propertyAddressPinCode ?? '');
+  const hasStructured = Boolean(houseNo || street || villageCity || taluka || district || state || pinCode);
+  return {
+    houseNo,
+    street: hasStructured ? street : String(obj.propertyAddress ?? ''),
+    villageCity,
+    taluka,
+    district,
+    state,
+    pinCode,
+  };
+}
+
 interface CoApplicantDraft {
   name: string;
   relationship: string;
+  aadhaarNumber: string;
+  panNumber: string;
   mobile: string;
   address: AddressDraft;
   sameAsApplicant: boolean;
@@ -81,6 +104,8 @@ interface CoApplicantDraft {
 const emptyCoApplicant = (): CoApplicantDraft => ({
   name: '',
   relationship: '',
+  aadhaarNumber: '',
+  panNumber: '',
   mobile: '',
   address: emptyAddress(),
   sameAsApplicant: false,
@@ -366,10 +391,20 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [selectedTab, setSelectedTab] = useState(0);
   const [name, setName] = useState(initial?.name ?? '');
   const [relationship, setRelationship] = useState(saved.relationship ?? '');
+  const [aadhaarNumber, setAadhaarNumber] = useState(saved.aadhaarNumber ?? '');
+  const [panNumber, setPanNumber] = useState(saved.panNumber ?? '');
   const [mobile, setMobile] = useState(initial?.mobile ?? '');
   const [applicantAddress, setApplicantAddress] = useState<AddressDraft>(() =>
     addressFromObj(saved, initial?.address ?? '')
   );
+  const initialPropertyAddress = propertyAddressFromObj(saved);
+  const [hasPropertyAddress, setHasPropertyAddress] = useState<boolean>(() =>
+    Boolean(saved.hasPropertyAddress || saved.propertyAddress || formatAddressDisplay(initialPropertyAddress))
+  );
+  const [propertySameAsApplicant, setPropertySameAsApplicant] = useState<boolean>(() =>
+    Boolean(saved.propertySameAsApplicant)
+  );
+  const [propertyAddress, setPropertyAddress] = useState<AddressDraft>(initialPropertyAddress);
   const [workStatus, setWorkStatus] = useState(saved.workStatus ?? 'Not Working');
   const [business, setBusiness] = useState(saved.business ?? '');
   const [salary, setSalary] = useState(saved.salary ?? '');
@@ -397,6 +432,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         return arr.map((p: Record<string, unknown>) => ({
           name: String(p.name ?? ''),
           relationship: String(p.relationship ?? ''),
+          aadhaarNumber: String(p.aadhaarNumber ?? ''),
+          panNumber: String(p.panNumber ?? ''),
           mobile: String(p.mobile ?? ''),
           address: addressFromObj(p, String(p.address ?? '')),
           sameAsApplicant: Boolean(p.sameAsApplicant),
@@ -469,11 +506,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
 
+    const formattedPropertyAddress = hasPropertyAddress ? formatAddressDisplay(propertyAddress) : '';
+
     const detailsObj: ApplicationDetails = {
       ...saved,
       customerId: customerId.trim(),
       loanId: loanId.trim(),
       relationship,
+      aadhaarNumber: formatAadhaarNumber(aadhaarNumber),
+      panNumber: formatPanNumber(panNumber),
       workStatus,
       business,
       salary,
@@ -493,12 +534,24 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       addressDistrict: applicantAddress.district,
       addressState: applicantAddress.state,
       addressPinCode: applicantAddress.pinCode,
+      hasPropertyAddress,
+      propertySameAsApplicant: hasPropertyAddress ? propertySameAsApplicant : false,
+      propertyAddress: formattedPropertyAddress,
+      propertyAddressHouseNo: hasPropertyAddress ? propertyAddress.houseNo : '',
+      propertyAddressStreet: hasPropertyAddress ? propertyAddress.street : '',
+      propertyVillageCity: hasPropertyAddress ? propertyAddress.villageCity : '',
+      propertyAddressTaluka: hasPropertyAddress ? propertyAddress.taluka : '',
+      propertyAddressDistrict: hasPropertyAddress ? propertyAddress.district : '',
+      propertyAddressState: hasPropertyAddress ? propertyAddress.state : '',
+      propertyAddressPinCode: hasPropertyAddress ? propertyAddress.pinCode : '',
       itrStatus,
     };
 
     const coList: CoApplicantData[] = filledCo.map((p) => ({
       name: p.name,
       relationship: p.relationship,
+      aadhaarNumber: formatAadhaarNumber(p.aadhaarNumber),
+      panNumber: formatPanNumber(p.panNumber),
       mobile: p.mobile,
       address: formatAddressDisplay(p.address),
       addressHouseNo: p.address.houseNo,
@@ -666,16 +719,102 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 </div>
               </div>
 
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
+                    Aadhaar Card Number (Auto-fetched from docs)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    value={aadhaarNumber}
+                    onChange={(e) => setAadhaarNumber(formatAadhaarNumber(e.target.value))}
+                    placeholder="XXXX XXXX XXXX"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#475467] mb-1">
+                    PAN Card Number (Auto-fetched from docs)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(formatPanNumber(e.target.value))}
+                    placeholder="ABCDE1234F"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums uppercase text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                </div>
+              </div>
+
               <AddressFields
                 title="ADDRESS DETAILS • સરનામાની વિગતો"
                 value={applicantAddress}
                 onChange={(updated) => {
                   setApplicantAddress(updated);
+                  if (propertySameAsApplicant) {
+                    setPropertyAddress(updated);
+                  }
                   setCoApplicants((prev) =>
                     prev.map((co) => (co.sameAsApplicant ? { ...co, address: updated } : co))
                   );
                 }}
               />
+
+              <div className="space-y-3 rounded-xl bg-white border border-[#E4E7EC] p-3.5">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">
+                      PROPERTY ADDRESS • મિલકતનું સરનામું
+                    </p>
+                    <p className="text-[11px] text-[#667085] mt-0.5">
+                      Add separate property address for this loan application
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={hasPropertyAddress}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setHasPropertyAddress(checked);
+                      if (!checked) {
+                        setPropertySameAsApplicant(false);
+                      }
+                    }}
+                    className="w-4 h-4 accent-[#0F766E] shrink-0"
+                  />
+                </label>
+
+                {hasPropertyAddress && (
+                  <div className="space-y-3 pt-2 border-t border-[#F2F4F7]">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={propertySameAsApplicant}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPropertySameAsApplicant(checked);
+                          if (checked) {
+                            setPropertyAddress(applicantAddress);
+                          }
+                        }}
+                        className="w-4 h-4 accent-[#0F766E]"
+                      />
+                      Same as Home Address • રહેઠાણ જેવું જ મિલકતનું સરનામું
+                    </label>
+                    <AddressFields
+                      title="PROPERTY ADDRESS DETAILS • મિલકતની વિગતો"
+                      value={propertyAddress}
+                      onChange={(updated) => {
+                        setPropertyAddress(updated);
+                        setPropertySameAsApplicant(false);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
@@ -956,6 +1095,40 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       <span className="text-xs font-mono-nums text-[#667085]">
                         {person.mobile.length}/10 digits
                       </span>
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
+                        Aadhaar Card Number
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={person.aadhaarNumber}
+                        onChange={(e) =>
+                          updateCo(idx, { aadhaarNumber: formatAadhaarNumber(e.target.value) })
+                        }
+                        placeholder="XXXX XXXX XXXX"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#475467] mb-1">
+                        PAN Card Number
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={10}
+                        value={person.panNumber}
+                        onChange={(e) =>
+                          updateCo(idx, { panNumber: formatPanNumber(e.target.value) })
+                        }
+                        placeholder="ABCDE1234F"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm font-mono-nums uppercase text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      />
                     </div>
                   </div>
 

@@ -14,10 +14,12 @@ import {
   Grid,
   Image as ImageIcon,
   List,
+  Loader2,
   MoreVertical,
   Move,
   Pencil,
   Plus,
+  RefreshCw,
   Share2,
   SlidersHorizontal,
   StickyNote,
@@ -61,6 +63,8 @@ import {
   toggleSelectionItem,
   useLongPressController,
 } from '../utils/fileActions';
+import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
+import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
 import { PdfEditorModal } from './PdfEditorModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
@@ -357,6 +361,161 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       return [];
     }
   }, [customer.coApplicantsJson]);
+
+  // Auto-fetch Aadhaar & PAN numbers from uploaded documents in Details tab
+  const [identityScanning, setIdentityScanning] = useState(false);
+  const [identityScanNote, setIdentityScanNote] = useState('');
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const autoScannedKeysRef = useRef<Set<string>>(new Set());
+
+  const personIdentityDocs = useMemo(
+    () => collectIdentityDocUrisForPerson(details.documentChecklist, selectedPersonIdx),
+    [details.documentChecklist, selectedPersonIdx]
+  );
+
+  const handleCopyField = async (key: string, value: string) => {
+    if (!value.trim()) return;
+    try {
+      await navigator.clipboard.writeText(value.trim());
+      setCopiedField(key);
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      flashMediaToast('Could not copy to clipboard.');
+    }
+  };
+
+  const fetchIdentityNumbersForSelectedPerson = async (manual = false) => {
+    const targetIdx = selectedPersonIdx;
+    const docs = collectIdentityDocUrisForPerson(details.documentChecklist, targetIdx);
+    if (docs.aadhaarUris.length === 0 && docs.panUris.length === 0) {
+      if (manual) {
+        setIdentityScanNote('Upload Aadhaar Card or PAN Card in Documents tab to auto-fetch.');
+      }
+      return;
+    }
+
+    setIdentityScanning(true);
+    setIdentityScanNote('');
+    try {
+      const result = await scanIdentityNumbersFromDocs({
+        aadhaarUris: docs.aadhaarUris,
+        panUris: docs.panUris,
+      });
+
+      const foundAadhaar = result.aadhaarNumber?.trim() || '';
+      const foundPan = result.panNumber?.trim() || '';
+
+      if (!foundAadhaar && !foundPan) {
+        if (manual) {
+          setIdentityScanNote('Could not detect Aadhaar or PAN number from the uploaded documents.');
+        }
+        return;
+      }
+
+      if (targetIdx === 0) {
+        const currentAadhaar = (details.aadhaarNumber || '').trim();
+        const currentPan = (details.panNumber || '').trim();
+        const isCurrentMasked = currentAadhaar.toUpperCase().startsWith('XXXX');
+        const nextAadhaar =
+          foundAadhaar && (manual || !currentAadhaar || (isCurrentMasked && !foundAadhaar.startsWith('XXXX')))
+            ? foundAadhaar
+            : currentAadhaar;
+        const nextPan = foundPan && (manual || !currentPan) ? foundPan : currentPan;
+
+        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
+          const nextDetails: ApplicationDetails = {
+            ...details,
+            aadhaarNumber: nextAadhaar,
+            panNumber: nextPan,
+          };
+          await onCustomerUpdate({
+            ...customer,
+            applicationDetails: JSON.stringify(nextDetails),
+          });
+          setIdentityScanNote('Fetched from uploaded documents');
+          if (manual) flashMediaToast('Aadhaar / PAN details updated from documents.');
+        } else if (manual) {
+          setIdentityScanNote('Details already match uploaded documents.');
+        }
+      } else {
+        const coIdx = targetIdx - 1;
+        const targetCo = coApplicants[coIdx];
+        if (!targetCo) return;
+        const currentAadhaar = (targetCo.aadhaarNumber || '').trim();
+        const currentPan = (targetCo.panNumber || '').trim();
+        const isCurrentMasked = currentAadhaar.toUpperCase().startsWith('XXXX');
+        const nextAadhaar =
+          foundAadhaar && (manual || !currentAadhaar || (isCurrentMasked && !foundAadhaar.startsWith('XXXX')))
+            ? foundAadhaar
+            : currentAadhaar;
+        const nextPan = foundPan && (manual || !currentPan) ? foundPan : currentPan;
+
+        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
+          const nextCoList = coApplicants.map((item, idx) =>
+            idx === coIdx
+              ? { ...item, aadhaarNumber: nextAadhaar, panNumber: nextPan }
+              : item
+          );
+          await onCustomerUpdate({
+            ...customer,
+            coApplicantsJson: JSON.stringify(nextCoList),
+          });
+          setIdentityScanNote('Fetched from uploaded documents');
+          if (manual) flashMediaToast('Co-applicant Aadhaar / PAN updated from documents.');
+        } else if (manual) {
+          setIdentityScanNote('Details already match uploaded documents.');
+        }
+      }
+    } catch {
+      if (manual) {
+        setIdentityScanNote('Could not read identity numbers from uploaded documents.');
+      }
+    } finally {
+      setIdentityScanning(false);
+    }
+  };
+
+  useEffect(() => {
+    setIdentityScanNote('');
+  }, [customer.id, selectedPersonIdx, profileTab]);
+
+  useEffect(() => {
+    if (profileTab !== 0) return;
+    if (personIdentityDocs.aadhaarUris.length === 0 && personIdentityDocs.panUris.length === 0) return;
+
+    const currentAadhaar =
+      selectedPersonIdx === 0
+        ? (details.aadhaarNumber || '').trim()
+        : (coApplicants[selectedPersonIdx - 1]?.aadhaarNumber || '').trim();
+    const currentPan =
+      selectedPersonIdx === 0
+        ? (details.panNumber || '').trim()
+        : (coApplicants[selectedPersonIdx - 1]?.panNumber || '').trim();
+
+    const needsAadhaar =
+      personIdentityDocs.aadhaarUris.length > 0 &&
+      (!currentAadhaar || currentAadhaar.toUpperCase().startsWith('XXXX'));
+    const needsPan = personIdentityDocs.panUris.length > 0 && !currentPan;
+
+    if (!needsAadhaar && !needsPan) return;
+
+    const scanKey = `${customer.id}:${selectedPersonIdx}:${personIdentityDocs.signature}`;
+    if (autoScannedKeysRef.current.has(scanKey)) return;
+    autoScannedKeysRef.current.add(scanKey);
+
+    void fetchIdentityNumbersForSelectedPerson(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    profileTab,
+    customer.id,
+    selectedPersonIdx,
+    personIdentityDocs.signature,
+    details.aadhaarNumber,
+    details.panNumber,
+    coApplicants,
+  ]);
 
   const mediaSubTab = profileTab === 2 ? 1 : 0; // 0 = Photos, 1 = Videos
   const activeMediaFiles = mediaSubTab === 0 ? photoList : videoList;
@@ -884,10 +1043,69 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     <h4 className="text-lg font-bold text-[#0F172A]">{customer.name}</h4>
                     <p className="text-xs font-semibold text-[#0F766E] mt-0.5">Primary Applicant</p>
                   </div>
+                  <div className="border-t border-[#E4E7EC] pt-3.5">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <p className="text-sm font-bold text-[#0F172A]">Identity Details</p>
+                      {(personIdentityDocs.aadhaarUris.length > 0 || personIdentityDocs.panUris.length > 0) && (
+                        <button
+                          type="button"
+                          disabled={identityScanning}
+                          onClick={() => void fetchIdentityNumbersForSelectedPerson(true)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E4E7EC] bg-[#F7F8FA] text-xs font-semibold text-[#0F766E] hover:bg-[#EDF7F6] disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {identityScanning ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          )}
+                          <span>{identityScanning ? 'Fetching…' : 'Fetch from Docs'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-[#F2F4F7]">
+                      <ProfileRow
+                        label="Aadhaar Card Number"
+                        value={details.aadhaarNumber}
+                        mono
+                        onCopy={
+                          details.aadhaarNumber?.trim()
+                            ? () => void handleCopyField('applicant-aadhaar', details.aadhaarNumber || '')
+                            : undefined
+                        }
+                        copied={copiedField === 'applicant-aadhaar'}
+                      />
+                      <ProfileRow
+                        label="PAN Card Number"
+                        value={details.panNumber}
+                        mono
+                        onCopy={
+                          details.panNumber?.trim()
+                            ? () => void handleCopyField('applicant-pan', details.panNumber || '')
+                            : undefined
+                        }
+                        copied={copiedField === 'applicant-pan'}
+                      />
+                    </div>
+                    {identityScanning ? (
+                      <p className="text-[11px] text-[#0F766E] mt-1.5">
+                        Reading Aadhaar &amp; PAN numbers from uploaded documents…
+                      </p>
+                    ) : identityScanNote ? (
+                      <p className="text-[11px] text-[#667085] mt-1.5">{identityScanNote}</p>
+                    ) : !details.aadhaarNumber?.trim() &&
+                      !details.panNumber?.trim() &&
+                      personIdentityDocs.aadhaarUris.length === 0 &&
+                      personIdentityDocs.panUris.length === 0 ? (
+                      <p className="text-[11px] text-[#667085] mt-1.5">
+                        Upload Aadhaar Card or PAN Card in the Documents tab to fetch automatically.
+                      </p>
+                    ) : null}
+                  </div>
                   <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
                     <ProfileRow label="Relationship" value={details.relationship} />
                     <ProfileRow label="Mobile Number" value={customer.mobile} mono />
                     <ProfileRow label="Address" value={customer.address} />
+                    <ProfileRow label="Property Address" value={details.propertyAddress} />
                     <ProfileRow label="Work Status" value={details.workStatus} />
                     {details.workStatus && details.workStatus !== 'Not Working' && (
                       <>
@@ -937,6 +1155,64 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
                           Co-applicant details
                         </p>
+                      </div>
+                      <div className="border-t border-[#E4E7EC] pt-3.5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <p className="text-sm font-bold text-[#0F172A]">Identity Details</p>
+                          {(personIdentityDocs.aadhaarUris.length > 0 || personIdentityDocs.panUris.length > 0) && (
+                            <button
+                              type="button"
+                              disabled={identityScanning}
+                              onClick={() => void fetchIdentityNumbersForSelectedPerson(true)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E4E7EC] bg-[#F7F8FA] text-xs font-semibold text-[#0F766E] hover:bg-[#EDF7F6] disabled:opacity-60 whitespace-nowrap"
+                            >
+                              {identityScanning ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              <span>{identityScanning ? 'Fetching…' : 'Fetch from Docs'}</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="divide-y divide-[#F2F4F7]">
+                          <ProfileRow
+                            label="Aadhaar Card Number"
+                            value={p.aadhaarNumber}
+                            mono
+                            onCopy={
+                              p.aadhaarNumber?.trim()
+                                ? () => void handleCopyField(`co-${selectedPersonIdx}-aadhaar`, p.aadhaarNumber || '')
+                                : undefined
+                            }
+                            copied={copiedField === `co-${selectedPersonIdx}-aadhaar`}
+                          />
+                          <ProfileRow
+                            label="PAN Card Number"
+                            value={p.panNumber}
+                            mono
+                            onCopy={
+                              p.panNumber?.trim()
+                                ? () => void handleCopyField(`co-${selectedPersonIdx}-pan`, p.panNumber || '')
+                                : undefined
+                            }
+                            copied={copiedField === `co-${selectedPersonIdx}-pan`}
+                          />
+                        </div>
+                        {identityScanning ? (
+                          <p className="text-[11px] text-[#0F766E] mt-1.5">
+                            Reading Aadhaar &amp; PAN numbers from uploaded documents…
+                          </p>
+                        ) : identityScanNote ? (
+                          <p className="text-[11px] text-[#667085] mt-1.5">{identityScanNote}</p>
+                        ) : !p.aadhaarNumber?.trim() &&
+                          !p.panNumber?.trim() &&
+                          personIdentityDocs.aadhaarUris.length === 0 &&
+                          personIdentityDocs.panUris.length === 0 ? (
+                          <p className="text-[11px] text-[#667085] mt-1.5">
+                            Upload Aadhaar Card or PAN Card in the Documents tab to fetch automatically.
+                          </p>
+                        ) : null}
                       </div>
                       <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
                         <ProfileRow label="Relationship" value={p.relationship} />
@@ -1676,12 +1952,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   );
 };
 
-const ProfileRow: React.FC<{ label: string; value?: string; mono?: boolean }> = ({
-  label,
-  value,
-  mono,
-}) => (
-  <div className="py-2.5 flex items-start gap-4 text-xs sm:text-sm">
+const ProfileRow: React.FC<{
+  label: string;
+  value?: string;
+  mono?: boolean;
+  onCopy?: () => void;
+  copied?: boolean;
+}> = ({ label, value, mono, onCopy, copied }) => (
+  <div className="py-2.5 flex items-start gap-3 text-xs sm:text-sm">
     <span className="w-36 sm:w-48 shrink-0 text-[#667085]">{label}</span>
     <span
       className={`flex-1 font-medium text-[#0F172A] break-words ${
@@ -1690,5 +1968,15 @@ const ProfileRow: React.FC<{ label: string; value?: string; mono?: boolean }> = 
     >
       {value?.trim() ? value : '—'}
     </span>
+    {onCopy && value?.trim() && (
+      <button
+        type="button"
+        onClick={onCopy}
+        aria-label={`Copy ${label}`}
+        className="shrink-0 p-1 rounded-md text-[#667085] hover:text-[#0F766E] hover:bg-[#F2F4F7] transition-colors"
+      >
+        {copied ? <Check className="w-3.5 h-3.5 text-[#0F766E]" /> : <Copy className="w-3.5 h-3.5" />}
+      </button>
+    )}
   </div>
 );

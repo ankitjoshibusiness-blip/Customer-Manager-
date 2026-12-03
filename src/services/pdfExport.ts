@@ -82,24 +82,6 @@ export function exportCustomerProfilePdf(customer: Customer): void {
     }
   };
 
-  drawWrappedLine('CUSTOMER MANAGER', 17, [112, 66, 193], true, 24);
-  drawWrappedLine('COMPLETE CUSTOMER PROFILE', 12.5, [38, 31, 55], true, 22);
-
-  drawSection('Customer Details');
-  drawWrappedLine(`Name: ${customer.name}`);
-  drawWrappedLine(`Mobile: ${customer.mobile}`);
-  drawWrappedLine(`Address: ${customer.address || '—'}`);
-  drawWrappedLine(`Loan Type: ${customer.loanType || '—'}`);
-  drawWrappedLine(`Loan Amount: ${customer.loanAmount || '—'}`);
-  drawWrappedLine(`Status: ${customer.status}`);
-  drawWrappedLine(
-    `Created: ${new Date(customer.createdAt).toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    })}`
-  );
-
   let details: Record<string, unknown> = {};
   try {
     details = JSON.parse(customer.applicationDetails || '{}');
@@ -110,6 +92,33 @@ export function exportCustomerProfilePdf(customer: Customer): void {
     delete details.customerId;
     delete details.loanId;
   }
+
+  drawWrappedLine('CUBE', 17, [15, 118, 110], true, 24);
+  drawWrappedLine('COMPLETE CUSTOMER PROFILE', 12.5, [38, 31, 55], true, 22);
+
+  drawSection('Customer Details');
+  drawWrappedLine(`Name: ${customer.name}`);
+  drawWrappedLine(`Mobile: ${customer.mobile}`);
+  if (typeof details.aadhaarNumber === 'string' && details.aadhaarNumber.trim()) {
+    drawWrappedLine(`Aadhaar Card Number: ${details.aadhaarNumber.trim()}`);
+  }
+  if (typeof details.panNumber === 'string' && details.panNumber.trim()) {
+    drawWrappedLine(`PAN Card Number: ${details.panNumber.trim()}`);
+  }
+  drawWrappedLine(`Address: ${customer.address || '—'}`);
+  if (typeof details.propertyAddress === 'string' && details.propertyAddress.trim()) {
+    drawWrappedLine(`Property Address: ${details.propertyAddress.trim()}`);
+  }
+  drawWrappedLine(`Loan Type: ${customer.loanType || '—'}`);
+  drawWrappedLine(`Loan Amount: ${customer.loanAmount || '—'}`);
+  drawWrappedLine(`Status: ${customer.status}`);
+  drawWrappedLine(
+    `Created: ${new Date(customer.createdAt).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })}`
+  );
 
   drawSection('Applicant – Complete Details');
   appendObject(details);

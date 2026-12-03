@@ -57,6 +57,7 @@ import {
   toggleSelectionItem,
   useLongPressController,
 } from '../utils/fileActions';
+import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -446,7 +447,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const saveBucketUpdate = async (
     bucketType: BucketType,
     updater: (bucket: ChecklistBucket) => ChecklistBucket
-  ) => {
+  ): Promise<Customer> => {
     const bucketName = getBucketName(bucketType);
     const currentBucket = { ...getBucket(bucketType) };
     const nextBucket = updater(currentBucket);
@@ -457,10 +458,95 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         [bucketName]: nextBucket,
       },
     };
-    await onCustomerUpdate({
+    const updatedCustomer: Customer = {
       ...customer,
       applicationDetails: JSON.stringify(nextDetails),
-    });
+    };
+    await onCustomerUpdate(updatedCustomer);
+    return updatedCustomer;
+  };
+
+  const tryAutoExtractIdentityFromUpload = async (
+    baseCustomer: Customer,
+    bucketType: BucketType,
+    docKey: string,
+    personIndex: number,
+    newUris: string[]
+  ) => {
+    if (bucketType !== 'person' || newUris.length === 0) return;
+    const lowerKey = docKey.toLowerCase();
+    const isAadhaarSlot = lowerKey.includes('aadhaar') || lowerKey.includes('aadhar');
+    const isPanSlot = lowerKey.includes('pan card') || /_pan\b/.test(lowerKey) || lowerKey.endsWith('pan');
+    if (!isAadhaarSlot && !isPanSlot) return;
+
+    try {
+      const scanResult = await scanIdentityNumbersFromDocs({
+        aadhaarUris: isAadhaarSlot ? newUris : [],
+        panUris: isPanSlot ? newUris : [],
+      });
+      const foundAadhaar = scanResult.aadhaarNumber?.trim() || '';
+      const foundPan = scanResult.panNumber?.trim() || '';
+      if (!foundAadhaar && !foundPan) return;
+
+      if (personIndex === 0) {
+        const parsedDetails = JSON.parse(baseCustomer.applicationDetails || '{}') as ApplicationDetails;
+        const currentAadhaar = (parsedDetails.aadhaarNumber || '').trim();
+        const currentPan = (parsedDetails.panNumber || '').trim();
+        const nextAadhaar =
+          foundAadhaar && (!currentAadhaar || currentAadhaar.toUpperCase().startsWith('XXXX') || !foundAadhaar.startsWith('XXXX'))
+            ? foundAadhaar
+            : currentAadhaar;
+        const nextPan = foundPan || currentPan;
+        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
+          await onCustomerUpdate({
+            ...baseCustomer,
+            applicationDetails: JSON.stringify({
+              ...parsedDetails,
+              aadhaarNumber: nextAadhaar,
+              panNumber: nextPan,
+            }),
+          });
+          flashNotice(
+            foundAadhaar && foundPan
+              ? 'Aadhaar & PAN numbers fetched into Details.'
+              : foundAadhaar
+                ? 'Aadhaar Card number fetched into Details.'
+                : 'PAN Card number fetched into Details.'
+          );
+        }
+      } else {
+        const parsedCo = JSON.parse(baseCustomer.coApplicantsJson || '[]') as Array<Record<string, unknown>>;
+        const coIdx = personIndex - 1;
+        if (!Array.isArray(parsedCo) || !parsedCo[coIdx]) return;
+        const currentAadhaar = String(parsedCo[coIdx].aadhaarNumber ?? '').trim();
+        const currentPan = String(parsedCo[coIdx].panNumber ?? '').trim();
+        const nextAadhaar =
+          foundAadhaar && (!currentAadhaar || currentAadhaar.toUpperCase().startsWith('XXXX') || !foundAadhaar.startsWith('XXXX'))
+            ? foundAadhaar
+            : currentAadhaar;
+        const nextPan = foundPan || currentPan;
+        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
+          parsedCo[coIdx] = {
+            ...parsedCo[coIdx],
+            aadhaarNumber: nextAadhaar,
+            panNumber: nextPan,
+          };
+          await onCustomerUpdate({
+            ...baseCustomer,
+            coApplicantsJson: JSON.stringify(parsedCo),
+          });
+          flashNotice(
+            foundAadhaar && foundPan
+              ? 'Co-applicant Aadhaar & PAN fetched into Details.'
+              : foundAadhaar
+                ? 'Co-applicant Aadhaar number fetched into Details.'
+                : 'Co-applicant PAN number fetched into Details.'
+          );
+        }
+      }
+    } catch {
+      // Non-fatal: Details tab still offers manual "Fetch from Docs"
+    }
   };
 
   const openPdfEditorForDoc = async (
@@ -678,7 +764,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
         added.push({ uri, name: file.name, source: 'Imported' });
       }
-      await saveBucketUpdate(activeBucketType, (bucket) => {
+      const updatedCustomer = await saveBucketUpdate(activeBucketType, (bucket) => {
         const existing = getBucketFiles(bucket, activeDocKey);
         return {
           ...bucket,
@@ -686,7 +772,17 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
           [`files_${activeDocKey}`]: [...existing, ...added],
         };
       });
+      const uploadBucketType = activeBucketType;
+      const uploadDocKey = activeDocKey;
+      const uploadPersonIdx = selectedPerson;
       setActionOpen(false);
+      void tryAutoExtractIdentityFromUpload(
+        updatedCustomer,
+        uploadBucketType,
+        uploadDocKey,
+        uploadPersonIdx,
+        added.map((item) => item.uri)
+      );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to import document');
     } finally {
@@ -702,7 +798,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       const stamp = new Date().toISOString().slice(0, 10);
       const pdfName = `${activeDocTitle} (Scanned ${pageCount}p ${stamp}).pdf`;
       const uri = await saveMediaBlob(pdfBlob, pdfName, 'application/pdf');
-      await saveBucketUpdate(activeBucketType, (bucket) => {
+      const updatedCustomer = await saveBucketUpdate(activeBucketType, (bucket) => {
         const existing = getBucketFiles(bucket, activeDocKey);
         return {
           ...bucket,
@@ -713,8 +809,18 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
           ],
         };
       });
+      const uploadBucketType = activeBucketType;
+      const uploadDocKey = activeDocKey;
+      const uploadPersonIdx = selectedPerson;
       setScannerOpen(false);
       setActionOpen(false);
+      void tryAutoExtractIdentityFromUpload(
+        updatedCustomer,
+        uploadBucketType,
+        uploadDocKey,
+        uploadPersonIdx,
+        [uri]
+      );
     } finally {
       setBusyUpload(false);
     }
