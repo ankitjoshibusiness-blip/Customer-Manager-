@@ -1676,7 +1676,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   <div
                     key={tab.id}
                     data-profile-tab-row={tab.id}
-                    className={`flex items-center gap-2.5 rounded-xl px-2 py-2 text-sm text-[#0F172A] ${dragOverTabId === tab.id ? 'bg-[#E6FFFA] ring-1 ring-[#0F766E]/30' : 'bg-[#F8FAFC]'}`}
+                    className={`flex items-center gap-2.5 rounded-xl px-2 py-2 text-sm text-[#0F172A] transition-all duration-200 ease-out will-change-transform ${draggingTabId === tab.id ? 'bg-[#E6FFFA] ring-2 ring-[#0F766E]/40 shadow-md scale-[1.02] z-10' : dragOverTabId === tab.id ? 'bg-[#E6FFFA] ring-1 ring-[#0F766E]/30' : 'bg-[#F8FAFC]'}`}
                   >
                     <button
                       type="button"
@@ -1700,13 +1700,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         const targetId = target ? Number(target.dataset.profileTabRow) : NaN;
                         if (Number.isInteger(targetId) && visibleTabs.includes(targetId) && targetId !== dragOverTabId) {
                           setDragOverTabId(targetId);
+                          // Reorder only when crossing into a different row; CSS transitions
+                          // animate the surrounding rows instead of making the list jump.
                           reorderProfileTabs(draggingTabId, targetId);
                         }
                       }}
                       onPointerUp={() => finishTabDrag()}
                       onPointerCancel={() => finishTabDrag()}
                       onLostPointerCapture={() => finishTabDrag()}
-                      className={`p-1 rounded-md touch-none ${checked ? 'text-[#667085] cursor-grab active:cursor-grabbing' : 'text-[#D0D5DD]'}`}
+                      className={`p-1 rounded-md touch-none select-none transition-colors duration-150 ${checked ? 'text-[#667085] cursor-grab active:cursor-grabbing hover:bg-[#E4E7EC]' : 'text-[#D0D5DD]'}`}
                     >
                       <GripVertical className="w-4 h-4" />
                     </button>
