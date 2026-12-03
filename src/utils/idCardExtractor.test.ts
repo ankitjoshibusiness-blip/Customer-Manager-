@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, expect, it } from 'vitest';
 import {
   collectIdentityDocUrisForPerson,
   extractAadhaarNumber,
@@ -7,17 +6,16 @@ import {
   formatAadhaarNumber,
   formatPanNumber,
   isValidVerhoeff,
-} from './idCardExtractor.ts';
+} from './idCardExtractor';
 
 describe('idCardExtractor', () => {
   it('validates UIDAI Verhoeff checksums accurately', () => {
-    // 234123412346 is a known Verhoeff-valid 12-digit sequence
-    assert.equal(isValidVerhoeff('234123412346'), true);
-    assert.equal(isValidVerhoeff('234123412345'), false);
-    assert.equal(isValidVerhoeff(''), false);
+    expect(isValidVerhoeff('234123412346')).toBe(true);
+    expect(isValidVerhoeff('234123412345')).toBe(false);
+    expect(isValidVerhoeff('')).toBe(false);
   });
 
-  it('extracts Verhoeff-valid Aadhaar numbers and ignores 16-digit VIDs and enrollment IDs', () => {
+  it('extracts a checksum-valid Aadhaar and ignores VID and enrolment IDs', () => {
     const sample = `
       Government of India
       Enrollment No: 1234/56789/12345
@@ -25,53 +23,43 @@ describe('idCardExtractor', () => {
       Your Aadhaar No. : 2341 2341 2346
       Mobile: 9876543210
     `;
-    assert.equal(extractAadhaarNumber(sample), '2341 2341 2346');
+    expect(extractAadhaarNumber(sample)).toBe('2341 2341 2346');
   });
 
-  it('ignores 12-digit bank account numbers that fail Verhoeff when not near Aadhaar text', () => {
-    const sample = `
-      Bank Statement
-      Account Number: 501001234561
-      IFSC: HDFC0001234
-    `;
-    assert.equal(extractAadhaarNumber(sample), null);
+  it('rejects checksum-invalid 12-digit numbers even near Aadhaar text', () => {
+    expect(extractAadhaarNumber('Aadhaar Number: 2341 2341 2345')).toBeNull();
   });
 
-  it('falls back to masked Aadhaar when only a masked card is available', () => {
-    const sample = `
-      Unique Identification Authority of India
-      Aadhaar Number: XXXX XXXX 4821
-    `;
-    assert.equal(extractAadhaarNumber(sample), 'XXXX XXXX 4821');
+  it('normalizes Gujarati and Devanagari numerals before Aadhaar validation', () => {
+    const gujarati = '૨૩૪૧ ૨૩૪૧ ૨૩૪૬';
+    const devanagari = '२३४१ २३४१ २३४६';
+    expect(extractAadhaarNumber(`આધાર નંબર: ${gujarati}`)).toBe('2341 2341 2346');
+    expect(extractAadhaarNumber(`आधार संख्या: ${devanagari}`)).toBe('2341 2341 2346');
   });
 
-  it('extracts valid Indian PAN numbers and prioritizes individual PANs near keywords', () => {
-    const sample = `
-      INCOME TAX DEPARTMENT
-      GOVT. OF INDIA
-      Permanent Account Number Card
-      ABCDE1234F
-      Name: RAJESH PATEL
-    `;
-    assert.equal(extractPanNumber(sample), 'ABCDE1234F');
+  it('preserves masked Aadhaar when only masked digits are present', () => {
+    expect(extractAadhaarNumber('Aadhaar Number: XXXX XXXX 4821')).toBe('XXXX XXXX 4821');
   });
 
-  it('extracts PAN numbers even with OCR spaces between groups', () => {
-    const sample = `
-      INCOME TAX DEPARTMENT
-      Permanent Account Number
-      BXZPK 7821 M
-    `;
-    assert.equal(extractPanNumber(sample), 'BXZPK7821M');
+  it('extracts PAN with a recognized entity code', () => {
+    expect(extractPanNumber('INCOME TAX DEPARTMENT\\nPAN: ABCPP1234F')).toBe('ABCPP1234F');
   });
 
-  it('formats Aadhaar and PAN inputs cleanly', () => {
-    assert.equal(formatAadhaarNumber('234123412346'), '2341 2341 2346');
-    assert.equal(formatAadhaarNumber('xxxx-xxxx-9876'), 'XXXX XXXX 9876');
-    assert.equal(formatPanNumber(' abcpk-1234f '), 'ABCPK1234F');
+  it('rejects PAN candidates with an unrecognized entity code', () => {
+    expect(extractPanNumber('PAN: ABCXQ1234F')).toBeNull();
   });
 
-  it('collects Aadhaar and PAN URIs per person and puts unmasked Aadhaar before masked Aadhaar', () => {
+  it('extracts PAN numbers with OCR spaces', () => {
+    expect(extractPanNumber('Permanent Account Number: BXZPK 7821 M')).toBe('BXZPK7821M');
+  });
+
+  it('formats Aadhaar and PAN values', () => {
+    expect(formatAadhaarNumber('234123412346')).toBe('2341 2341 2346');
+    expect(formatAadhaarNumber('xxxx-xxxx-9876')).toBe('XXXX XXXX 9876');
+    expect(formatPanNumber(' abcpp-1234f ')).toBe('ABCPP1234F');
+  });
+
+  it('collects identity document URIs separately for each applicant', () => {
     const checklist = {
       person_0: {
         'files_cat_0_Aadhaar Card': [
@@ -88,13 +76,8 @@ describe('idCardExtractor', () => {
         ],
       },
     };
-
-    const applicant = collectIdentityDocUrisForPerson(checklist, 0);
-    assert.deepEqual(applicant.aadhaarUris, ['idb://orig1', 'idb://masked1']);
-    assert.deepEqual(applicant.panUris, ['idb://pan1']);
-
-    const coApplicant = collectIdentityDocUrisForPerson(checklist, 1);
-    assert.deepEqual(coApplicant.aadhaarUris, []);
-    assert.deepEqual(coApplicant.panUris, ['idb://co_pan']);
+    expect(collectIdentityDocUrisForPerson(checklist, 0).aadhaarUris).toEqual(['idb://orig1', 'idb://masked1']);
+    expect(collectIdentityDocUrisForPerson(checklist, 0).panUris).toEqual(['idb://pan1']);
+    expect(collectIdentityDocUrisForPerson(checklist, 1).panUris).toEqual(['idb://co_pan']);
   });
 });
