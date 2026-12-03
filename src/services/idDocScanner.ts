@@ -88,7 +88,7 @@ async function runOcrOnAllPdfPages(blob: Blob, existingText = ''): Promise<strin
         });
         const pageText = await Promise.race([recognition, timeout]);
         if (pageText.trim()) chunks.push(pageText);
-        const combined = [existingText, ...chunks].join('\\n');
+        const combined = [existingText, ...chunks].join('\n');
         if (extractAadhaarNumber(combined) && extractPanNumber(combined)) break;
       } finally {
         if (timer !== undefined) window.clearTimeout(timer);
@@ -98,7 +98,7 @@ async function runOcrOnAllPdfPages(blob: Blob, existingText = ''): Promise<strin
     await worker.terminate().catch(() => undefined);
     await pdf.destroy().catch(() => undefined);
   }
-  return chunks.join('\\n');
+  return chunks.join('\n');
 }
 
 async function extractTextFromUri(
@@ -122,7 +122,7 @@ async function extractTextFromUri(
     if (allowOcrFallback && (!extractAadhaarNumber(text) || !extractPanNumber(text))) {
       try {
         const ocrText = await runOcrOnAllPdfPages(record.blob, text);
-        text = `${text}\\n${ocrText}`.trim();
+        text = `${text}\n${ocrText}`.trim();
       } catch {
         // Keep any partial embedded text if OCR fails or times out.
       }
