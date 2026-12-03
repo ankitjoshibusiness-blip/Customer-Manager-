@@ -365,6 +365,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Auto-fetch Aadhaar & PAN numbers from uploaded documents in Details tab
   const [identityScanning, setIdentityScanning] = useState(false);
   const [identityScanNote, setIdentityScanNote] = useState('');
+  const [pendingIdentityResult, setPendingIdentityResult] = useState<{
+    targetIdx: number;
+    aadhaarNumber: string;
+    panNumber: string;
+  } | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const autoScannedKeysRef = useRef<Set<string>>(new Set());
 
@@ -391,83 +396,111 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     const docs = collectIdentityDocUrisForPerson(details.documentChecklist, targetIdx);
     if (docs.aadhaarUris.length === 0 && docs.panUris.length === 0) {
       if (manual) {
-        setIdentityScanNote('Upload Aadhaar Card or PAN Card in Documents tab to auto-fetch.');
+        setIdentityScanNote('Upload Aadhaar Card or PAN Card in Documents tab to fetch.');
       }
       return;
     }
 
     setIdentityScanning(true);
     setIdentityScanNote('');
+    setPendingIdentityResult(null);
     try {
       const result = await scanIdentityNumbersFromDocs({
         aadhaarUris: docs.aadhaarUris,
         panUris: docs.panUris,
       });
-
       const foundAadhaar = result.aadhaarNumber?.trim() || '';
       const foundPan = result.panNumber?.trim() || '';
 
       if (!foundAadhaar && !foundPan) {
-        if (manual) {
-          setIdentityScanNote('Could not detect Aadhaar or PAN number from the uploaded documents.');
-        }
+        setIdentityScanNote('Could not detect a valid Aadhaar or PAN number. Please check the document and enter it manually if needed.');
         return;
       }
 
-      if (targetIdx === 0) {
-        const currentAadhaar = (details.aadhaarNumber || '').trim();
-        const currentPan = (details.panNumber || '').trim();
-        const isCurrentMasked = currentAadhaar.toUpperCase().startsWith('XXXX');
-        const nextAadhaar =
-          foundAadhaar && (manual || !currentAadhaar || (isCurrentMasked && !foundAadhaar.startsWith('XXXX')))
-            ? foundAadhaar
-            : currentAadhaar;
-        const nextPan = foundPan && (manual || !currentPan) ? foundPan : currentPan;
+      setPendingIdentityResult({
+        targetIdx,
+        aadhaarNumber: foundAadhaar,
+        panNumber: foundPan,
+      });
+      setIdentityScanNote('Review the detected numbers below. Nothing has been saved yet.');
+    } catch {
+      if (manual) {
+        setIdentityScanNote('Could not read identity numbers from uploaded documents.');
+      }
+    } finally {
+      setIdentityScanning(false);
+    }
+  };
 
-        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
-          const nextDetails: ApplicationDetails = {
-            ...details,
-            aadhaarNumber: nextAadhaar,
-            panNumber: nextPan,
-          };
-          await onCustomerUpdate({
-            ...customer,
-            applicationDetails: JSON.stringify(nextDetails),
-          });
-          setIdentityScanNote('Fetched from uploaded documents');
-          if (manual) flashMediaToast('Aadhaar / PAN details updated from documents.');
-        } else if (manual) {
-          setIdentityScanNote('Details already match uploaded documents.');
-        }
+  const confirmIdentityNumbers = async () => {
+    if (!pendingIdentityResult) return;
+    const { targetIdx, aadhaarNumber, panNumber } = pendingIdentityResult;
+    try {
+      if (targetIdx === 0) {
+        const nextDetails: ApplicationDetails = {
+          ...details,
+          ...(aadhaarNumber ? { aadhaarNumber } : {}),
+          ...(panNumber ? { panNumber } : {}),
+        };
+        await onCustomerUpdate({
+          ...customer,
+          applicationDetails: JSON.stringify(nextDetails),
+        });
       } else {
         const coIdx = targetIdx - 1;
-        const targetCo = coApplicants[coIdx];
-        if (!targetCo) return;
-        const currentAadhaar = (targetCo.aadhaarNumber || '').trim();
-        const currentPan = (targetCo.panNumber || '').trim();
-        const isCurrentMasked = currentAadhaar.toUpperCase().startsWith('XXXX');
-        const nextAadhaar =
-          foundAadhaar && (manual || !currentAadhaar || (isCurrentMasked && !foundAadhaar.startsWith('XXXX')))
-            ? foundAadhaar
-            : currentAadhaar;
-        const nextPan = foundPan && (manual || !currentPan) ? foundPan : currentPan;
-
-        if (nextAadhaar !== currentAadhaar || nextPan !== currentPan) {
-          const nextCoList = coApplicants.map((item, idx) =>
-            idx === coIdx
-              ? { ...item, aadhaarNumber: nextAadhaar, panNumber: nextPan }
-              : item
-          );
-          await onCustomerUpdate({
-            ...customer,
-            coApplicantsJson: JSON.stringify(nextCoList),
-          });
-          setIdentityScanNote('Fetched from uploaded documents');
-          if (manual) flashMediaToast('Co-applicant Aadhaar / PAN updated from documents.');
-        } else if (manual) {
-          setIdentityScanNote('Details already match uploaded documents.');
-        }
+        const nextCoList = coApplicants.map((item, idx) =>
+          idx === coIdx
+            ? {
+                ...item,
+                ...(aadhaarNumber ? { aadhaarNumber } : {}),
+                ...(panNumber ? { panNumber } : {}),
+              }
+            : item
+        );
+        if (!nextCoList[coIdx]) return;
+        await onCustomerUpdate({
+          ...customer,
+          coApplicantsJson: JSON.stringify(nextCoList),
+        });
       }
+      setPendingIdentityResult(null);
+      setIdentityScanNote('Identity details saved after your confirmation.');
+      flashMediaToast('Aadhaar / PAN details saved.');
+    } catch {
+      setIdentityScanNote('Could not save the confirmed identity details. Please try again.');
+    }
+  };
+
+  const renderIdentityReview = () => {
+    if (!pendingIdentityResult || pendingIdentityResult.targetIdx !== selectedPersonIdx) return null;
+    return (
+      <div className="mt-3 rounded-xl border border-[#99D6C9] bg-[#F0FDFA] p-3 space-y-2.5">
+        <p className="text-xs font-bold text-[#0F766E]">Review detected identity details</p>
+        {pendingIdentityResult.aadhaarNumber && (
+          <div className="flex justify-between gap-2 text-xs">
+            <span className="text-[#475467]">Aadhaar</span>
+            <span className="font-mono font-semibold text-[#0F172A]">{pendingIdentityResult.aadhaarNumber}</span>
+          </div>
+        )}
+        {pendingIdentityResult.panNumber && (
+          <div className="flex justify-between gap-2 text-xs">
+            <span className="text-[#475467]">PAN</span>
+            <span className="font-mono font-semibold text-[#0F172A]">{pendingIdentityResult.panNumber}</span>
+          </div>
+        )}
+        <p className="text-[11px] text-[#667085]">Verify these values against the uploaded document before saving.</p>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => void confirmIdentityNumbers()} className="flex-1 rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-bold text-white">
+            Confirm &amp; Save
+          </button>
+          <button type="button" onClick={() => { setPendingIdentityResult(null); setIdentityScanNote('Detected values discarded.'); }} className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#475467]">
+            Discard
+          </button>
+        </div>
+      </div>
+    );
+  };
+
     } catch {
       if (manual) {
         setIdentityScanNote('Could not read identity numbers from uploaded documents.');
@@ -479,6 +512,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
 
   useEffect(() => {
     setIdentityScanNote('');
+    setPendingIdentityResult(null);
   }, [customer.id, selectedPersonIdx, profileTab]);
 
   useEffect(() => {
@@ -1086,6 +1120,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         copied={copiedField === 'applicant-pan'}
                       />
                     </div>
+                    {renderIdentityReview()}
                     {identityScanning ? (
                       <p className="text-[11px] text-[#0F766E] mt-1.5">
                         Reading Aadhaar &amp; PAN numbers from uploaded documents…
@@ -1199,6 +1234,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                             copied={copiedField === `co-${selectedPersonIdx}-pan`}
                           />
                         </div>
+                        {renderIdentityReview()}
                         {identityScanning ? (
                           <p className="text-[11px] text-[#0F766E] mt-1.5">
                             Reading Aadhaar &amp; PAN numbers from uploaded documents…
