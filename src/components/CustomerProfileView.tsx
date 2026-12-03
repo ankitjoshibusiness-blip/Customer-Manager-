@@ -185,7 +185,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
 
   const switchProfileTab = (nextTabId: number) => {
     if (nextTabId === profileTab) return;
-    const orderedIds = PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((t) => t.id);
+    const orderedIds = [...visibleTabs];
     const currentIdx = orderedIds.indexOf(profileTab);
     const nextIdx = orderedIds.indexOf(nextTabId);
     setTabSlideDir(nextIdx >= currentIdx ? 'right' : 'left');
@@ -1667,7 +1667,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <div className="bg-white rounded-2xl border border-[#E4E7EC] max-w-sm w-full p-5 space-y-4 shadow-xl">
             <h4 className="text-base font-bold text-[#0F172A]">Customize profile tabs</h4>
             <p className="text-xs text-[#667085]">
-              Choose which sections appear in the customer profile tab bar.
+              Choose which sections appear. Hold the grip icon and drag to change their order.
             </p>
             <div className="space-y-2.5">
               {[...visibleTabs.map((id) => PROFILE_TABS.find((tab) => tab.id === id)).filter((tab): tab is (typeof PROFILE_TABS)[number] => Boolean(tab)), ...PROFILE_TABS.filter((tab) => !visibleTabs.includes(tab.id))].map((tab) => {
@@ -1686,11 +1686,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       onPointerDown={(event) => {
                         if (!checked) return;
                         dragPointerIdRef.current = event.pointerId;
-                        const pointerId = event.pointerId;
+                        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture may be unavailable */ }
                         dragHoldTimerRef.current = window.setTimeout(() => {
                           setDraggingTabId(tab.id);
                           setDragOverTabId(tab.id);
-                          try { event.currentTarget.setPointerCapture(pointerId); } catch { /* pointer may have ended */ }
                         }, 350);
                       }}
                       onPointerMove={(event) => {
