@@ -65,6 +65,7 @@ import {
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
+import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { CustomerChecklist } from './CustomerChecklist';
 import { PdfEditorModal } from './PdfEditorModal';
 import { FileActionMenu, RenameModal } from './FileActionMenu';
@@ -1592,9 +1593,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <CustomerChecklist
             customer={customer}
             onCustomerUpdate={onCustomerUpdate}
-            onOpenDocumentPreview={(url, mimeType, name, mediaUri) =>
-              setDocViewerState({ url, mimeType, name, mediaUri })
-            }
+            onOpenDocumentPreview={async (url, mimeType, name, mediaUri) => {
+              if (isPdfFile(name, mimeType)) {
+                try {
+                  const record = await getMediaRecord(mediaUri);
+                  if (!record || !isPdfFile(name, record.mimeType)) {
+                    flashMediaToast('PDF ફાઇલ ખોલી શકાતી નથી.');
+                    return;
+                  }
+                  setEditingPdf({ uri: mediaUri, name, blob: record.blob });
+                  setDocViewerState(null);
+                } catch (error) {
+                  flashMediaToast(error instanceof Error ? error.message : 'PDF Editor ખોલી શકાયો નથી.');
+                }
+                return;
+              }
+              setDocViewerState({ url, mimeType, name, mediaUri });
+            }}
           />
         )}
 

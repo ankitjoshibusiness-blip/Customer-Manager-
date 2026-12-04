@@ -438,8 +438,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   };
 
   const openFile = async (file: ExtraDocItem) => {
+    const record = await getMediaRecord(file.uri);
+    if (record && isPdfFile(file.name, record.mimeType)) {
+      await openPdfEditor(file);
+      return;
+    }
     const resolved = await resolveMediaUrl(file.uri);
-    if (resolved) setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
+    if (resolved) {
+      if (isPdfFile(file.name, resolved.mimeType)) {
+        await openPdfEditor(file);
+        return;
+      }
+      setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
+    }
   };
 
   const openPdfEditor = async (file: ExtraDocItem) => {

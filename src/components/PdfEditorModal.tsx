@@ -26,6 +26,7 @@ import {
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PdfPageCurlWebGL } from './PdfPageCurlWebGL';
 import {
   BASE_PDF_EDIT_WIDTH,
   buildEditedPdfFileName,
@@ -100,7 +101,11 @@ type PageCurlState = {
   targetPage: number;
   pointerId: number;
   startX: number;
+  startY: number;
+  pointerX: number;
+  pointerY: number;
   width: number;
+  height: number;
   preview: string | null;
 };
 
@@ -537,7 +542,11 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       targetPage,
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
+      pointerX: x,
+      pointerY: y,
       width: rect.width,
+      height: rect.height,
       preview: null,
     };
     pageCurlRef.current = initial;
@@ -617,9 +626,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     const curl = pageCurlRef.current;
     if (curl && curl.pointerId === event.pointerId && curl.phase === 'dragging') {
       event.preventDefault();
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const pointerX = rect ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : curl.pointerX;
+      const pointerY = rect ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : curl.pointerY;
       const distance = curl.direction === 'next' ? curl.startX - event.clientX : event.clientX - curl.startX;
-      const progress = Math.max(0, Math.min(1, distance / Math.max(1, curl.width * 0.72)));
-      const next = { ...curl, progress };
+      const verticalLift = Math.max(0, (curl.startY - event.clientY) * 0.22);
+      const progress = Math.max(0, Math.min(1, (distance + verticalLift) / Math.max(1, curl.width * 0.72)));
+      const next = { ...curl, progress, pointerX, pointerY };
       pageCurlRef.current = next;
       setPageCurl(next);
       return;
@@ -1734,56 +1747,25 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               src={pageCurl.preview}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 block w-full h-full object-fill bg-white"
-            />
-          )}
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 z-[1]"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 1)}%`,
-                width: `${Math.max(7, pageCurl.progress * 22)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))'
-                  : 'linear-gradient(270deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))',
-                opacity: Math.min(0.9, pageCurl.progress * 1.25),
-                filter: 'blur(9px)',
-                transform: `scaleX(${0.72 + pageCurl.progress * 0.5})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
+              className="absolute inset-0 z-0 block w-full h-full object-fill bg-white"
             />
           )}
           <canvas
             ref={canvasRef}
             className="block bg-white"
-            style={pageCurl ? {
-              transform: `perspective(1200px) rotateY(${(pageCurl.direction === 'next' ? -1 : 1) * pageCurl.progress * 155}deg)`,
-              transformOrigin: pageCurl.direction === 'next' ? '100% 100%' : '0% 100%',
-              transition: pageCurl.phase === 'settling' ? 'transform 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              backfaceVisibility: 'hidden',
-              boxShadow: pageCurl.progress > 0 ? `0 0 ${Math.round(pageCurl.progress * 28)}px rgba(0,0,0,0.38)` : 'none',
-            } : undefined}
+            style={pageCurl?.preview ? { visibility: 'hidden' } : undefined}
           />
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 3)}%`,
-                width: `${Math.max(3, pageCurl.progress * 13)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))'
-                  : 'linear-gradient(270deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))',
-                opacity: Math.min(0.95, pageCurl.progress * 1.15),
-                filter: 'blur(1.4px)',
-                borderRadius: pageCurl.direction === 'next' ? '58% 0 0 58%' : '0 58% 58% 0',
-                boxShadow: pageCurl.direction === 'next'
-                  ? '-10px 0 18px rgba(2,6,23,0.32), inset 7px 0 12px rgba(255,255,255,0.35)'
-                  : '10px 0 18px rgba(2,6,23,0.32), inset -7px 0 12px rgba(255,255,255,0.35)',
-                transform: `scaleY(${0.94 + pageCurl.progress * 0.06})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
+          {pageCurl?.preview && canvasRef.current && (
+            <PdfPageCurlWebGL
+              currentCanvas={canvasRef.current}
+              nextPageDataUrl={pageCurl.preview}
+              progress={pageCurl.progress}
+              phase={pageCurl.phase}
+              direction={pageCurl.direction}
+              pointerX={pageCurl.pointerX}
+              pointerY={pageCurl.pointerY}
+              width={pageCurl.width}
+              height={pageCurl.height}
             />
           )}
           {renderingPage && !initialLoading && (
