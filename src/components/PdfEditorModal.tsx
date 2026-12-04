@@ -1748,6 +1748,22 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               boxShadow: pageCurl.progress > 0 ? `0 0 ${Math.round(pageCurl.progress * 28)}px rgba(0,0,0,0.38)` : 'none',
             } : undefined}
           />
+          {pageCurl && pageCurl.progress > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 bottom-0"
+              style={{
+                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 3)}%`,
+                width: `${Math.max(3, pageCurl.progress * 13)}%`,
+                background: pageCurl.direction === 'next'
+                  ? 'linear-gradient(90deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))'
+                  : 'linear-gradient(270deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))',
+                opacity: Math.min(0.95, pageCurl.progress * 1.15),
+                filter: 'blur(1px)',
+                borderRadius: pageCurl.direction === 'next' ? '55% 0 0 55%' : '0 55% 55% 0',
+              }}
+            />
+          )}
           {renderingPage && !initialLoading && (
             <div className="pointer-events-none absolute top-2 right-2 rounded-lg bg-slate-900/75 px-2 py-1 text-[10px] font-semibold text-white/90">
               Rendering…
