@@ -118,7 +118,6 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
     let buffer: WebGLBuffer | null = null;
     let indexBuffer: WebGLBuffer | null = null;
     let nextImage: HTMLImageElement | null = null;
-    let drawFrame = 0;
     let draw: () => void = () => {};
 
     try {
