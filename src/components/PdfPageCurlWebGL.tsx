@@ -22,9 +22,6 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
   const outputRef = useRef<HTMLCanvasElement | null>(null);
   const drawRef = useRef<(() => void) | null>(null);
   const animatedProgressRef = useRef(progress);
-  const animatedProgressRef = useRef(progress);
-  const latestRef = useRef({ progress, direction, pointerX, pointerY });
-  latestRef.current = { progress, direction, pointerX, pointerY };
 
   useEffect(() => {
     const output = outputRef.current;
