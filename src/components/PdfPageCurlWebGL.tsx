@@ -4,6 +4,7 @@ type Props = {
   currentCanvas: HTMLCanvasElement | null;
   nextPageDataUrl: string | null;
   progress: number;
+  phase: 'dragging' | 'settling';
   direction: 'next' | 'previous';
   pointerX: number;
   pointerY: number;
@@ -16,10 +17,11 @@ type Props = {
  * this component only displays a temporary, GPU-deformed page during a drag.
  */
 export const PdfPageCurlWebGL: React.FC<Props> = ({
-  currentCanvas, nextPageDataUrl, progress, direction, pointerX, pointerY, width, height,
+  currentCanvas, nextPageDataUrl, progress, phase, direction, pointerX, pointerY, width, height,
 }) => {
   const outputRef = useRef<HTMLCanvasElement | null>(null);
   const drawRef = useRef<(() => void) | null>(null);
+  const animatedProgressRef = useRef(progress);
   const latestRef = useRef({ progress, direction, pointerX, pointerY });
   latestRef.current = { progress, direction, pointerX, pointerY };
 
