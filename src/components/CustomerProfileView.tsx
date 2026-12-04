@@ -64,6 +64,7 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
+import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
 import { PdfEditorModal } from './PdfEditorModal';
@@ -1592,9 +1593,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <CustomerChecklist
             customer={customer}
             onCustomerUpdate={onCustomerUpdate}
-            onOpenDocumentPreview={(url, mimeType, name, mediaUri) =>
-              setDocViewerState({ url, mimeType, name, mediaUri })
-            }
+            onOpenDocumentPreview={(url, mimeType, name, mediaUri) => {
+              if (isPdfFile(name, mimeType)) {
+                void getMediaRecord(mediaUri)
+                  .then((record) => {
+                    if (!record) {
+                      flashMediaToast('Could not open this PDF file.');
+                      return;
+                    }
+                    setEditingPdf({ uri: mediaUri, name, blob: record.blob });
+                  })
+                  .catch((err) => {
+                    flashMediaToast(err instanceof Error ? err.message : 'Could not open this PDF file.');
+                  });
+                return;
+              }
+              setDocViewerState({ url, mimeType, name, mediaUri });
+            }}
           />
         )}
 
@@ -1898,15 +1913,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           mimeType={docViewerState.mimeType}
           name={docViewerState.name}
           onClose={() => setDocViewerState(null)}
-          onEditPdf={async () => {
-            if (!docViewerState) return;
-            try {
-              const record = await getMediaRecord(docViewerState.mediaUri);
-              if (!record) { flashMediaToast('PDF ફાઇલ ખોલી શકાતી નથી.'); return; }
-              setEditingPdf({ uri: docViewerState.mediaUri, name: docViewerState.name, blob: record.blob });
-              setDocViewerState(null);
-            } catch (error) { flashMediaToast(error instanceof Error ? error.message : 'PDF Editor ખોલી શકાયો નથી.'); }
-          }}
         />
       )}
 

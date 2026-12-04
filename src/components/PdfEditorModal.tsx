@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   FilePlus2,
   Highlighter,
   ImagePlus,
@@ -18,6 +19,7 @@ import {
   Save,
   Scissors,
   Search,
+  Share2,
   Trash2,
   Type,
   Undo2,
@@ -35,8 +37,18 @@ import {
   needsUnicodeRasterization,
   stripPdfExtension,
 } from '../utils/pdfEditorHelpers';
+import {
+  computePageCurlGeometry,
+  renderPageCurl3D,
+  sampleAutoCurlPoint,
+  type CurlDirection,
+  type Vec2,
+} from '../utils/pageCurl3d';
+import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+const CURL_OVERFLOW_PAD = 64;
 
 type Tool = 'hand' | 'pen' | 'highlight' | 'text' | 'signature';
 type Point = { x: number; y: number };
@@ -93,15 +105,21 @@ type SearchMatch = {
   snippet: string;
 };
 
-type PageCurlState = {
-  direction: 'next' | 'previous';
-  progress: number;
-  phase: 'dragging' | 'settling';
+type RealisticCurlSession = {
+  mode: 'drag' | 'animate';
+  direction: CurlDirection;
   targetPage: number;
-  pointerId: number;
-  startX: number;
+  pointerId: number | null;
+  anchorTop: boolean;
   width: number;
-  preview: string | null;
+  height: number;
+  dpr: number;
+  peelPoint: Vec2;
+  frontCanvas: HTMLCanvasElement;
+  underCanvas: HTMLCanvasElement | null;
+  lastClientX: number;
+  lastTime: number;
+  velocityX: number;
 };
 
 type Props = {
@@ -242,9 +260,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [zoom, setZoom] = useState(1);
   const [pinchPreviewScale, setPinchPreviewScale] = useState(1);
   const pinchRef = useRef<{ distance: number; startZoom: number; latestZoom: number } | null>(null);
-  const [pageCurl, setPageCurl] = useState<PageCurlState | null>(null);
-  const pageCurlRef = useRef<PageCurlState | null>(null);
-  const pageCurlTimerRef = useRef<number | null>(null);
+  const [curlActive, setCurlActive] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const curlCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const curlSessionRef = useRef<RealisticCurlSession | null>(null);
+  const curlRafRef = useRef<number | null>(null);
+  const curlTokenRef = useRef(0);
   const [showTextDialog, setShowTextDialog] = useState(false);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState('');
@@ -303,7 +325,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-      if (pageCurlTimerRef.current !== null) window.clearTimeout(pageCurlTimerRef.current);
+      if (curlRafRef.current !== null) window.cancelAnimationFrame(curlRafRef.current);
     };
   }, []);
 
@@ -514,85 +536,436 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setRedoHistory([]);
   };
 
-  const beginPageCurl = async (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract) return false;
-    const canvas = canvasRef.current;
-    const rect = canvas?.getBoundingClientRect();
-    if (!canvas || !rect || rect.width < 1 || rect.height < 1) return false;
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
-    const activePages = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
-    const currentIndex = activePages.indexOf(page);
-    const direction = x >= 0.68 && y >= 0.72 && currentIndex < activePages.length - 1
-      ? 'next'
-      : x <= 0.32 && y >= 0.72 && currentIndex > 0
-      ? 'previous'
-      : null;
-    if (!direction) return false;
-    const targetPage = activePages[currentIndex + (direction === 'next' ? 1 : -1)];
-    const initial: PageCurlState = {
-      direction,
-      progress: 0,
-      phase: 'dragging',
-      targetPage,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      width: rect.width,
-      preview: null,
-    };
-    pageCurlRef.current = initial;
-    setPageCurl(initial);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
-
-    try {
-      const target = await pdfDoc.getPage(targetPage);
-      const effectiveRotation = computePdfPageRotation(target.rotate, rotation[targetPage] || 0);
-      const base = target.getViewport({ scale: 1, rotation: effectiveRotation });
-      const availableWidth = Math.max(260, Math.min(window.innerWidth - 24, 920));
-      const scale = Math.min(3.2, (availableWidth / base.width) * zoom);
-      const viewport = target.getViewport({ scale, rotation: effectiveRotation });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const previewCanvas = document.createElement('canvas');
-      previewCanvas.width = Math.ceil(viewport.width * dpr);
-      previewCanvas.height = Math.ceil(viewport.height * dpr);
-      const context = previewCanvas.getContext('2d');
-      if (!context) return true;
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      context.fillStyle = '#FFFFFF';
-      context.fillRect(0, 0, viewport.width, viewport.height);
-      await target.render({ canvasContext: context, viewport }).promise;
-      const preview = previewCanvas.toDataURL('image/jpeg', 0.92);
-      const current = pageCurlRef.current;
-      if (current && current.pointerId === event.pointerId) {
-        const next = { ...current, preview };
-        pageCurlRef.current = next;
-        setPageCurl(next);
-      }
-    } catch {
-      // The page still changes normally if the preview cannot be rendered.
+  const clearRealisticCurl = useCallback(() => {
+    curlTokenRef.current += 1;
+    if (curlRafRef.current !== null) {
+      window.cancelAnimationFrame(curlRafRef.current);
+      curlRafRef.current = null;
     }
-    return true;
+    curlSessionRef.current = null;
+    const overlay = curlCanvasRef.current;
+    if (overlay) {
+      const ctx = overlay.getContext('2d');
+      ctx?.clearRect(0, 0, overlay.width, overlay.height);
+    }
+    setCurlActive(false);
+  }, []);
+
+  const drawCurlSession = useCallback((session: RealisticCurlSession) => {
+    const overlay = curlCanvasRef.current;
+    if (!overlay) return;
+    const totalW = session.width + CURL_OVERFLOW_PAD * 2;
+    const totalH = session.height + CURL_OVERFLOW_PAD * 2;
+    const pixelW = Math.max(1, Math.ceil(totalW * session.dpr));
+    const pixelH = Math.max(1, Math.ceil(totalH * session.dpr));
+    if (overlay.width !== pixelW || overlay.height !== pixelH) {
+      overlay.width = pixelW;
+      overlay.height = pixelH;
+      overlay.style.width = `${totalW}px`;
+      overlay.style.height = `${totalH}px`;
+    }
+    const ctx = overlay.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(session.dpr, 0, 0, session.dpr, 0, 0);
+    const geom = computePageCurlGeometry(
+      session.width,
+      session.height,
+      session.peelPoint,
+      session.anchorTop
+    );
+    renderPageCurl3D(
+      ctx,
+      session.frontCanvas,
+      session.underCanvas,
+      session.width,
+      session.height,
+      geom,
+      CURL_OVERFLOW_PAD
+    );
+  }, []);
+
+  const snapshotCurrentPageCanvas = useCallback((): {
+    canvas: HTMLCanvasElement;
+    width: number;
+    height: number;
+    dpr: number;
+  } | null => {
+    const src = canvasRef.current;
+    if (!src || src.width < 1 || src.height < 1) return null;
+    const rect = src.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const copy = document.createElement('canvas');
+    copy.width = src.width;
+    copy.height = src.height;
+    const ctx = copy.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0);
+    return { canvas: copy, width, height, dpr };
+  }, []);
+
+  const renderTargetPageCanvas = useCallback(
+    async (
+      targetPageNo: number,
+      width: number,
+      height: number,
+      dpr: number
+    ): Promise<HTMLCanvasElement | null> => {
+      if (!pdfDoc) return null;
+      try {
+        const target = await pdfDoc.getPage(targetPageNo);
+        const effectiveRotation = computePdfPageRotation(target.rotate, rotation[targetPageNo] || 0);
+        const base = target.getViewport({ scale: 1, rotation: effectiveRotation });
+        const scale = Math.min(3.2, width / Math.max(1, base.width));
+        const viewport = target.getViewport({ scale, rotation: effectiveRotation });
+        const off = document.createElement('canvas');
+        off.width = Math.max(1, Math.ceil(width * dpr));
+        off.height = Math.max(1, Math.ceil(height * dpr));
+        const ctx = off.getContext('2d');
+        if (!ctx) return null;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        const drawX = (width - viewport.width) * 0.5;
+        const drawY = (height - viewport.height) * 0.5;
+        if (drawX !== 0 || drawY !== 0) ctx.translate(drawX, drawY);
+        await target.render({ canvasContext: ctx, viewport }).promise;
+        return off;
+      } catch {
+        return null;
+      }
+    },
+    [pdfDoc, rotation]
+  );
+
+  const settleCurlSession = useCallback(
+    (commit: boolean) => {
+      const session = curlSessionRef.current;
+      if (!session) return;
+      if (curlRafRef.current !== null) {
+        window.cancelAnimationFrame(curlRafRef.current);
+        curlRafRef.current = null;
+      }
+
+      const geom = computePageCurlGeometry(
+        session.width,
+        session.height,
+        session.peelPoint,
+        session.anchorTop
+      );
+      const isNext = session.direction === 'next';
+      const shouldFlip =
+        commit &&
+        (isNext
+          ? geom.progress >= 0.28 || session.velocityX < -0.45
+          : geom.progress <= 0.72 || session.velocityX > 0.45);
+
+      const startPt: Vec2 = { ...session.peelPoint };
+      const cornerY = session.anchorTop ? 0 : session.height;
+      // For 'next': flip finishes past left spine (-W), cancel returns to right edge (+W).
+      // For 'previous': flip flattens previous page to right edge (+W), cancel folds back to left (-W).
+      const targetX = isNext
+        ? shouldFlip
+          ? -session.width * 1.04
+          : session.width
+        : shouldFlip
+          ? session.width
+          : -session.width * 1.04;
+      const endPt: Vec2 = { x: targetX, y: cornerY };
+      const controlPt: Vec2 = {
+        x: (startPt.x + endPt.x) * 0.5,
+        y: session.anchorTop
+          ? Math.max(0, Math.min(startPt.y, session.height * 0.2))
+          : Math.min(session.height, Math.max(startPt.y - session.height * 0.08, session.height * 0.74)),
+      };
+
+      session.mode = 'animate';
+      session.pointerId = null;
+      const token = ++curlTokenRef.current;
+      const startTime = performance.now();
+      const durationMs = shouldFlip ? 300 : 240;
+
+      const step = (now: number) => {
+        if (curlTokenRef.current !== token || curlSessionRef.current !== session) return;
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const eased = 1 - Math.pow(1 - rawT, 3);
+        const inv = 1 - eased;
+        session.peelPoint = {
+          x: inv * inv * startPt.x + 2 * inv * eased * controlPt.x + eased * eased * endPt.x,
+          y: inv * inv * startPt.y + 2 * inv * eased * controlPt.y + eased * eased * endPt.y,
+        };
+        drawCurlSession(session);
+        if (rawT < 1) {
+          curlRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          curlRafRef.current = null;
+          if (shouldFlip) {
+            const nextCanvas = isNext ? session.underCanvas : session.frontCanvas;
+            if (nextCanvas && canvasRef.current) {
+              const mainCtx = canvasRef.current.getContext('2d');
+              if (mainCtx) {
+                mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+                mainCtx.drawImage(nextCanvas, 0, 0, canvasRef.current.width, canvasRef.current.height);
+              }
+            }
+            setPage(session.targetPage);
+          }
+          clearRealisticCurl();
+        }
+      };
+
+      curlRafRef.current = window.requestAnimationFrame(step);
+    },
+    [clearRealisticCurl, drawCurlSession]
+  );
+
+  const animateCurlToPage = useCallback(
+    async (targetPageNo: number) => {
+      if (targetPageNo === page) return;
+      if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract) {
+        setPage(targetPageNo);
+        return;
+      }
+      const snap = snapshotCurrentPageCanvas();
+      if (!snap) {
+        setPage(targetPageNo);
+        return;
+      }
+
+      clearRealisticCurl();
+      const token = ++curlTokenRef.current;
+      const currentIdx = pageOrder.indexOf(page);
+      const targetIdx = pageOrder.indexOf(targetPageNo);
+      const direction: CurlDirection = targetIdx >= currentIdx ? 'next' : 'previous';
+      const targetCanvas = await renderTargetPageCanvas(targetPageNo, snap.width, snap.height, snap.dpr);
+      if (curlTokenRef.current !== token) return;
+
+      const frontCanvas = direction === 'next' ? snap.canvas : targetCanvas || snap.canvas;
+      const underCanvas = direction === 'next' ? targetCanvas : snap.canvas;
+      const startT = direction === 'next' ? 0.01 : 0.99;
+
+      const session: RealisticCurlSession = {
+        mode: 'animate',
+        direction,
+        targetPage: targetPageNo,
+        pointerId: null,
+        anchorTop: false,
+        width: snap.width,
+        height: snap.height,
+        dpr: snap.dpr,
+        peelPoint: sampleAutoCurlPoint(snap.width, snap.height, startT, false),
+        frontCanvas,
+        underCanvas,
+        lastClientX: 0,
+        lastTime: performance.now(),
+        velocityX: 0,
+      };
+      curlSessionRef.current = session;
+      setCurlActive(true);
+      drawCurlSession(session);
+
+      const startTime = performance.now();
+      const durationMs = 380;
+
+      const tick = (now: number) => {
+        if (curlTokenRef.current !== token || curlSessionRef.current !== session) return;
+        const raw = Math.min(1, (now - startTime) / durationMs);
+        // Smooth S-curve acceleration for natural paper weight
+        const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+        const curveT = direction === 'next' ? eased : 1 - eased;
+        session.peelPoint = sampleAutoCurlPoint(session.width, session.height, curveT, false);
+        drawCurlSession(session);
+
+        if (raw < 1) {
+          curlRafRef.current = window.requestAnimationFrame(tick);
+        } else {
+          curlRafRef.current = null;
+          if (targetCanvas && canvasRef.current) {
+            const mainCtx = canvasRef.current.getContext('2d');
+            if (mainCtx) {
+              mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+              mainCtx.drawImage(targetCanvas, 0, 0, canvasRef.current.width, canvasRef.current.height);
+            }
+          }
+          setPage(targetPageNo);
+          clearRealisticCurl();
+        }
+      };
+
+      curlRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [
+      arrangeMode,
+      clearRealisticCurl,
+      drawCurlSession,
+      initialLoading,
+      page,
+      pageOrder,
+      pdfDoc,
+      renderTargetPageCanvas,
+      renderingPage,
+      showExtract,
+      snapshotCurrentPageCanvas,
+    ]
+  );
+
+  const beginCurlDrag = useCallback(
+    async (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract || zoom > 1.2) {
+        return false;
+      }
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) return false;
+
+      const normX = (event.clientX - rect.left) / rect.width;
+      const normY = (event.clientY - rect.top) / rect.height;
+      const activePages = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
+      const currentIndex = activePages.indexOf(page);
+
+      const direction: CurlDirection | null =
+        normX >= 0.7 && currentIndex < activePages.length - 1
+          ? 'next'
+          : normX <= 0.3 && currentIndex > 0
+            ? 'previous'
+            : null;
+      if (!direction) return false;
+
+      const snap = snapshotCurrentPageCanvas();
+      if (!snap) return false;
+
+      const targetPage = activePages[currentIndex + (direction === 'next' ? 1 : -1)];
+      const anchorTop = normY < 0.42;
+      clearRealisticCurl();
+      const token = ++curlTokenRef.current;
+
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      const initialPeel: Vec2 =
+        direction === 'next'
+          ? { x: Math.min(snap.width - 8, localX), y: localY }
+          : { x: -snap.width + Math.max(8, localX * 2), y: localY };
+
+      const blankTarget = document.createElement('canvas');
+      blankTarget.width = snap.canvas.width;
+      blankTarget.height = snap.canvas.height;
+      const bctx = blankTarget.getContext('2d');
+      if (bctx) {
+        bctx.fillStyle = '#FFFFFF';
+        bctx.fillRect(0, 0, blankTarget.width, blankTarget.height);
+      }
+
+      const session: RealisticCurlSession = {
+        mode: 'drag',
+        direction,
+        targetPage,
+        pointerId: event.pointerId,
+        anchorTop,
+        width: snap.width,
+        height: snap.height,
+        dpr: snap.dpr,
+        peelPoint: initialPeel,
+        frontCanvas: direction === 'next' ? snap.canvas : blankTarget,
+        underCanvas: direction === 'next' ? blankTarget : snap.canvas,
+        lastClientX: event.clientX,
+        lastTime: performance.now(),
+        velocityX: 0,
+      };
+      curlSessionRef.current = session;
+      setCurlActive(true);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // ignore synthetic events
+      }
+      event.preventDefault();
+      drawCurlSession(session);
+
+      const renderedTarget = await renderTargetPageCanvas(targetPage, snap.width, snap.height, snap.dpr);
+      if (renderedTarget && curlTokenRef.current === token && curlSessionRef.current === session) {
+        if (direction === 'next') session.underCanvas = renderedTarget;
+        else session.frontCanvas = renderedTarget;
+        drawCurlSession(session);
+      }
+      return true;
+    },
+    [
+      arrangeMode,
+      clearRealisticCurl,
+      deletedPages,
+      drawCurlSession,
+      initialLoading,
+      page,
+      pageOrder,
+      pdfDoc,
+      renderTargetPageCanvas,
+      renderingPage,
+      showExtract,
+      snapshotCurrentPageCanvas,
+      zoom,
+    ]
+  );
+
+  // Keyboard arrow navigation triggers realistic 3D page curl when viewing
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (showTextDialog || showSignatureDialog || showExtractDialog || confirmSaveOriginal) return;
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const idx = pageOrder.indexOf(page);
+      if (event.key === 'ArrowRight' && idx >= 0 && idx < pageOrder.length - 1) {
+        event.preventDefault();
+        void animateCurlToPage(pageOrder[idx + 1]);
+      } else if (event.key === 'ArrowLeft' && idx > 0) {
+        event.preventDefault();
+        void animateCurlToPage(pageOrder[idx - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    animateCurlToPage,
+    confirmSaveOriginal,
+    onClose,
+    page,
+    pageOrder,
+    showExtractDialog,
+    showSignatureDialog,
+    showTextDialog,
+  ]);
+
+  const handleSharePdf = async () => {
+    if (sharingPdf) return;
+    setSharingPdf(true);
+    try {
+      const outcome = await shareDocumentBlob(blob, fileName || 'Document.pdf', 'application/pdf');
+      if (outcome === 'downloaded') {
+        flashNotice('Saved to device — ready to share.');
+      }
+    } catch (e) {
+      flashNotice(e instanceof Error ? e.message : 'Could not share this PDF.');
+    } finally {
+      setSharingPdf(false);
+    }
   };
 
-  const finishPageCurl = (commit: boolean) => {
-    const current = pageCurlRef.current;
-    if (!current) return;
-    const shouldFlip = commit && current.progress >= 0.28;
-    const next = {
-      ...current,
-      phase: 'settling' as const,
-      progress: shouldFlip ? 1 : 0,
-    };
-    pageCurlRef.current = next;
-    setPageCurl(next);
-    if (pageCurlTimerRef.current !== null) window.clearTimeout(pageCurlTimerRef.current);
-    pageCurlTimerRef.current = window.setTimeout(() => {
-      if (shouldFlip) setPage(current.targetPage);
-      pageCurlRef.current = null;
-      setPageCurl(null);
-      pageCurlTimerRef.current = null;
-    }, 300);
+  const handleDownloadPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadDocumentBlob(blob, fileName || 'Document.pdf', 'application/pdf');
+      flashNotice('PDF downloaded.');
+    } catch (e) {
+      flashNotice(e instanceof Error ? e.message : 'Could not download this PDF.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const localPoint = (event: React.PointerEvent<HTMLDivElement>): Point => {
@@ -614,14 +987,35 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const pointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const curl = pageCurlRef.current;
-    if (curl && curl.pointerId === event.pointerId && curl.phase === 'dragging') {
+    const curl = curlSessionRef.current;
+    if (curl && curl.mode === 'drag' && curl.pointerId === event.pointerId) {
       event.preventDefault();
-      const distance = curl.direction === 'next' ? curl.startX - event.clientX : event.clientX - curl.startX;
-      const progress = Math.max(0, Math.min(1, distance / Math.max(1, curl.width * 0.72)));
-      const next = { ...curl, progress };
-      pageCurlRef.current = next;
-      setPageCurl(next);
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width < 1) return;
+      const now = performance.now();
+      const dt = Math.max(1, now - curl.lastTime);
+      curl.velocityX = (event.clientX - curl.lastClientX) / dt;
+      curl.lastClientX = event.clientX;
+      curl.lastTime = now;
+
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      if (curl.direction === 'next') {
+        // Map drag from right edge (W) across left edge (0) cleanly into spine range [W .. -W]
+        const normFromRight = Math.max(0, Math.min(1.15, (curl.width - localX) / curl.width));
+        curl.peelPoint = {
+          x: curl.width * (1 - normFromRight * 2.0),
+          y: localY,
+        };
+      } else {
+        // Map drag from left edge (0) across right edge (W) cleanly into [-W .. W]
+        const normFromLeft = Math.max(0, Math.min(1.05, localX / curl.width));
+        curl.peelPoint = {
+          x: -curl.width + normFromLeft * curl.width * 2.0,
+          y: localY,
+        };
+      }
+      drawCurlSession(curl);
       return;
     }
     if (pinchRef.current) return;
@@ -671,8 +1065,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const pointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (pageCurlRef.current?.pointerId === event.pointerId) {
-      finishPageCurl(true);
+    if (curlSessionRef.current?.mode === 'drag' && curlSessionRef.current.pointerId === event.pointerId) {
+      settleCurlSession(true);
       return;
     }
     if (objectDragRef.current) {
@@ -1251,14 +1645,24 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold truncate">{fileName}</p>
           <p className="text-[10px] text-white/60 tabular-nums truncate">
-            PDF Editor · {pageCount} {pageCount === 1 ? 'page' : 'pages'} · {Math.round(zoom * 100)}%
+            {pageCount} {pageCount === 1 ? 'page' : 'pages'} · {Math.round(zoom * 100)}%
           </p>
         </div>
         <button
           type="button"
+          onClick={() => void handleSharePdf()}
+          disabled={sharingPdf || initialLoading}
+          className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white disabled:opacity-40 shrink-0"
+          aria-label="Share PDF"
+          title="Share PDF"
+        >
+          <Share2 size={17} />
+        </button>
+        <button
+          type="button"
           onClick={() => void savePdf('new')}
           disabled={saving || initialLoading}
-          className="px-3 py-2 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0"
+          className="px-2.5 sm:px-3 py-2 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <Save size={14} className="inline mr-1" />
           Save as New
@@ -1541,6 +1945,32 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               Delete Page
             </button>
           </div>
+          <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              disabled={sharingPdf}
+              onClick={() => {
+                setShowPageMenu(false);
+                void handleSharePdf();
+              }}
+              className="px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+            >
+              <Share2 size={14} />
+              <span>Share PDF</span>
+            </button>
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={() => {
+                setShowPageMenu(false);
+                void handleDownloadPdf();
+              }}
+              className="px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+            >
+              <Download size={14} />
+              <span>Download</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1627,7 +2057,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               type="button"
               data-pdf-page={pageNo}
               draggable={arrangeMode && !showExtract}
-              onClick={() => setPage(pageNo)}
+              onClick={() => void animateCurlToPage(pageNo)}
               onDragStart={(e) => {
                 if (!arrangeMode || showExtract) {
                   e.preventDefault();
@@ -1707,7 +2137,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         ))}
       </div>
 
-      <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start relative" style={{ perspective: '1200px' }}>
+      <main className="flex-1 min-h-0 overflow-auto bg-[#374151] px-3 py-5 flex justify-center items-start relative">
         {initialLoading && <p className="text-xs text-white/70 mt-10">Loading PDF page…</p>}
         {error && (
           <div className="max-w-md text-xs text-red-100 bg-red-950/80 border border-red-400/30 p-3 rounded-xl flex items-center gap-2 mb-2">
@@ -1722,71 +2152,26 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           </div>
         )}
         <div
-          className="relative shadow-2xl origin-top-left"
+          data-testid="pdf-editor-stage"
+          className="relative my-auto shadow-2xl origin-top-left"
           style={{
             display: initialLoading ? 'none' : 'block',
             transform: pinchPreviewScale !== 1 ? `scale(${pinchPreviewScale})` : undefined,
-            transformStyle: 'preserve-3d',
           }}
         >
-          {pageCurl?.preview && (
-            <img
-              src={pageCurl.preview}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 block w-full h-full object-fill bg-white"
-            />
-          )}
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 z-[1]"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 1)}%`,
-                width: `${Math.max(7, pageCurl.progress * 22)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))'
-                  : 'linear-gradient(270deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))',
-                opacity: Math.min(0.9, pageCurl.progress * 1.25),
-                filter: 'blur(9px)',
-                transform: `scaleX(${0.72 + pageCurl.progress * 0.5})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
-            />
-          )}
+          <canvas ref={canvasRef} className="block bg-white" />
           <canvas
-            ref={canvasRef}
-            className="block bg-white"
-            style={pageCurl ? {
-              transform: `perspective(1200px) rotateY(${(pageCurl.direction === 'next' ? -1 : 1) * pageCurl.progress * 155}deg)`,
-              transformOrigin: pageCurl.direction === 'next' ? '100% 100%' : '0% 100%',
-              transition: pageCurl.phase === 'settling' ? 'transform 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              backfaceVisibility: 'hidden',
-              boxShadow: pageCurl.progress > 0 ? `0 0 ${Math.round(pageCurl.progress * 28)}px rgba(0,0,0,0.38)` : 'none',
-            } : undefined}
+            ref={curlCanvasRef}
+            data-testid="pdf-3d-page-curl"
+            aria-hidden="true"
+            className="pointer-events-none absolute z-[30]"
+            style={{
+              left: -CURL_OVERFLOW_PAD,
+              top: -CURL_OVERFLOW_PAD,
+              display: curlActive ? 'block' : 'none',
+            }}
           />
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 3)}%`,
-                width: `${Math.max(3, pageCurl.progress * 13)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))'
-                  : 'linear-gradient(270deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))',
-                opacity: Math.min(0.95, pageCurl.progress * 1.15),
-                filter: 'blur(1.4px)',
-                borderRadius: pageCurl.direction === 'next' ? '58% 0 0 58%' : '0 58% 58% 0',
-                boxShadow: pageCurl.direction === 'next'
-                  ? '-10px 0 18px rgba(2,6,23,0.32), inset 7px 0 12px rgba(255,255,255,0.35)'
-                  : '10px 0 18px rgba(2,6,23,0.32), inset -7px 0 12px rgba(255,255,255,0.35)',
-                transform: `scaleY(${0.94 + pageCurl.progress * 0.06})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
-            />
-          )}
-          {renderingPage && !initialLoading && (
+          {renderingPage && !initialLoading && !curlActive && (
             <div className="pointer-events-none absolute top-2 right-2 rounded-lg bg-slate-900/75 px-2 py-1 text-[10px] font-semibold text-white/90">
               Rendering…
             </div>
@@ -1795,9 +2180,10 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             className="absolute inset-0 touch-none"
             onTouchStart={(e) => {
               if (e.touches.length === 2) {
-                // Cancel any accidental single-finger stroke when 2nd finger lands
+                // Cancel any accidental single-finger stroke or curl when 2nd finger lands
                 pointerRef.current = null;
                 setDraftStroke(null);
+                if (curlSessionRef.current) clearRealisticCurl();
                 const dx = e.touches[0].clientX - e.touches[1].clientX;
                 const dy = e.touches[0].clientY - e.touches[1].clientY;
                 pinchRef.current = {
@@ -1838,14 +2224,17 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               else if (tool === 'signature') addTextAt(e, true);
               else if (tool === 'hand') {
                 setSelectedObject(null);
-                void beginPageCurl(e);
+                void beginCurlDrag(e);
               } else pointerDown(e);
             }}
             onPointerMove={pointerMove}
             onPointerUp={pointerUp}
             onPointerCancel={(e) => {
-              if (pageCurlRef.current?.pointerId === e.pointerId) finishPageCurl(false);
-              else pointerUp(e);
+              if (curlSessionRef.current?.mode === 'drag' && curlSessionRef.current.pointerId === e.pointerId) {
+                settleCurlSession(false);
+              } else {
+                pointerUp(e);
+              }
             }}
           >
             <svg
@@ -1978,8 +2367,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       <footer className="shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 bg-[#0F172A] border-t border-white/10">
         <button
           type="button"
+          aria-label="Previous page"
           disabled={pageOrder.indexOf(page) <= 0}
-          onClick={() => setPage(pageOrder[Math.max(0, pageOrder.indexOf(page) - 1)])}
+          onClick={() => void animateCurlToPage(pageOrder[Math.max(0, pageOrder.indexOf(page) - 1)])}
           className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs disabled:opacity-30"
         >
           <ChevronLeft size={15} className="inline" /> Prev
@@ -1991,8 +2381,11 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </span>
         <button
           type="button"
+          aria-label="Next page"
           disabled={pageOrder.indexOf(page) >= pageOrder.length - 1}
-          onClick={() => setPage(pageOrder[Math.min(pageOrder.length - 1, pageOrder.indexOf(page) + 1)])}
+          onClick={() =>
+            void animateCurlToPage(pageOrder[Math.min(pageOrder.length - 1, pageOrder.indexOf(page) + 1)])
+          }
           className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs disabled:opacity-30"
         >
           Next <ChevronRight size={15} className="inline" />

@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pencil } from 'lucide-react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -675,7 +674,6 @@ interface DocumentViewerModalProps {
   mimeType: string;
   name: string;
   onClose: () => void;
-  onEditPdf?: () => void;
 }
 
 export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
@@ -683,57 +681,29 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   mimeType,
   name,
   onClose,
-  onEditPdf,
 }) => {
   const isImage = mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
-  const isPdf = mimeType.toLowerCase().includes('pdf') || /\.pdf$/i.test(name);
-  const [pdfDocument, setPdfDocument] = useState<any>(null);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [rotation, setRotation] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [downloadError, setDownloadError] = useState('');
   const [shareStatus, setShareStatus] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [rendering, setRendering] = useState(false);
 
-  // Interactive focal-point pinch zoom & pan state (shared for both PDF and image documents)
+  // Interactive focal-point pinch zoom & pan state for image documents
   const [transform, setTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
-  const [settledQualityScale, setSettledQualityScale] = useState(1);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
-  const [pageSlideDir, setPageSlideDir] = useState<'next' | 'prev' | null>(null);
-  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
 
   const stageRef = useRef<HTMLElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const transformRef = useRef<ZoomTransform>(transform);
   const pointersRef = useRef<Map<number, Point2D>>(new Map());
   const pinchRef = useRef<PinchGestureState | null>(null);
   const panRef = useRef<PanGestureState | null>(null);
-  const swipeStartRef = useRef<Point2D | null>(null);
   const lastTapRef = useRef<number>(0);
-
-  const goToPage = useCallback(
-    (targetPage: number) => {
-      if (!pdfDocument) return;
-      const clamped = Math.min(pdfDocument.numPages, Math.max(1, Math.round(targetPage)));
-      setSwipeOffsetX(0);
-      setPageNumber((prev) => {
-        if (clamped === prev) return prev;
-        setPageSlideDir(clamped > prev ? 'next' : 'prev');
-        return clamped;
-      });
-    },
-    [pdfDocument]
-  );
 
   useEffect(() => {
     transformRef.current = transform;
   }, [transform]);
 
-  // Track stage container size for accurate fit-to-width & symmetric centering
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -806,153 +776,18 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     [getMetrics]
   );
 
-  // Debounce high-resolution PDF re-rendering so pinch stays silky 60fps and text sharpens on settle
-  useEffect(() => {
-    if (!isPdf) return;
-    const targetQuality = Math.min(3, Math.max(1, Number(transform.scale.toFixed(2))));
-    if (Math.abs(targetQuality - settledQualityScale) < 0.15) return;
-    const timer = window.setTimeout(() => {
-      setSettledQualityScale(targetQuality);
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [isPdf, transform.scale, settledQualityScale]);
-
-  useEffect(() => {
-    if (!isPdf) return;
-    let active = true;
-    let loadedDocument: any = null;
-    setLoading(true);
-    setError('');
-    setPdfDocument(null);
-    setPageNumber(1);
-    setPageSlideDir(null);
-    setSwipeOffsetX(0);
-    setSettledQualityScale(1);
-
-    import('pdfjs-dist')
-      .then(async (pdfjs: any) => {
-        const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-        const task = pdfjs.getDocument({ url });
-        loadedDocument = await task.promise;
-        if (!active) {
-          await loadedDocument.destroy();
-          return;
-        }
-        setPdfDocument(loadedDocument);
-        setLoading(false);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        setError(reason instanceof Error ? reason.message : 'Unable to open this PDF');
-        setLoading(false);
-      });
-
-    return () => {
-      active = false;
-      if (loadedDocument) void loadedDocument.destroy();
-    };
-  }, [url, isPdf]);
-
-  // Reset zoom cleanly whenever switching PDF page or rotation
-  useEffect(() => {
-    if (!isPdf) return;
-    setSettledQualityScale(1);
-    resetZoom();
-  }, [isPdf, pageNumber, rotation]);
-
-  useEffect(() => {
-    if (!pdfDocument || !canvasRef.current || stageSize.width <= 1) return;
-    let cancelled = false;
-    let renderTask: any = null;
-
-    const drawPage = async () => {
-      setRendering(true);
-      setError('');
-      try {
-        const page = await pdfDocument.getPage(pageNumber);
-        if (cancelled || !canvasRef.current) return;
-
-        // Fit page width comfortably inside the viewport (with padding) at scale = 1
-        const unscaledViewport = page.getViewport({ scale: 1, rotation });
-        const maxDisplayWidth = Math.max(220, stageSize.width - 24);
-        const maxDisplayHeight = Math.max(260, stageSize.height - 24);
-        const fitWidthScale = maxDisplayWidth / unscaledViewport.width;
-        const fitHeightScale = maxDisplayHeight / unscaledViewport.height;
-        const fitScale = Math.min(fitWidthScale, Math.max(fitHeightScale, fitWidthScale * 0.85));
-        const displayWidth = Math.round(unscaledViewport.width * fitScale);
-        const displayHeight = Math.round(unscaledViewport.height * fitScale);
-
-        const nextBaseSize = { width: displayWidth, height: displayHeight };
-        setBaseSize((prev) =>
-          prev.width === nextBaseSize.width && prev.height === nextBaseSize.height ? prev : nextBaseSize
-        );
-        setTransform((prev) => {
-          const clamped = clampZoomTransform(
-            prev,
-            {
-              viewWidth: stageSize.width,
-              viewHeight: stageSize.height,
-              contentWidth: displayWidth,
-              contentHeight: displayHeight,
-            },
-            MIN_VIEWER_SCALE,
-            MAX_VIEWER_SCALE
-          );
-          transformRef.current = clamped;
-          return clamped;
-        });
-
-        const viewport = page.getViewport({ scale: fitScale, rotation });
-        const canvas = canvasRef.current;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Canvas rendering is not supported on this device');
-
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const renderMultiplier = Math.min(3.5, dpr * settledQualityScale);
-        canvas.width = Math.max(1, Math.floor(viewport.width * renderMultiplier));
-        canvas.height = Math.max(1, Math.floor(viewport.height * renderMultiplier));
-        canvas.style.width = `${displayWidth}px`;
-        canvas.style.height = `${displayHeight}px`;
-
-        renderTask = page.render({
-          canvasContext: context,
-          viewport,
-          transform: renderMultiplier !== 1 ? [renderMultiplier, 0, 0, renderMultiplier, 0, 0] : null,
-        });
-        await renderTask.promise;
-      } catch (reason: any) {
-        if (!cancelled && reason?.name !== 'RenderingCancelledException') {
-          setError(reason instanceof Error ? reason.message : 'Unable to render this PDF page');
-        }
-      } finally {
-        if (!cancelled) setRendering(false);
-      }
-    };
-
-    void drawPage();
-    return () => {
-      cancelled = true;
-      if (renderTask) renderTask.cancel();
-    };
-  }, [pdfDocument, pageNumber, rotation, stageSize.width, stageSize.height, settledQualityScale]);
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowLeft') goToPage(pageNumber - 1);
-      if (event.key === 'ArrowRight' && pdfDocument) {
-        goToPage(pageNumber + 1);
-      }
       if (event.key === '+' || event.key === '=') zoomBy(0.35);
       if (event.key === '-') zoomBy(-0.35);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, pdfDocument, pageNumber, goToPage, zoomBy]);
+  }, [onClose, zoomBy]);
 
   const handleStagePointerDown = (event: React.PointerEvent<HTMLElement>) => {
-    if (!isPdf && !isImage) return;
+    if (!isImage) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if ((event.target as HTMLElement | null)?.closest('button')) return;
 
@@ -968,8 +803,6 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
     if (pointersRef.current.size >= 2) {
       panRef.current = null;
-      swipeStartRef.current = null;
-      setSwipeOffsetX(0);
       const entries = Array.from(pointersRef.current.entries());
       pinchRef.current = {
         startTransform: currentTransform,
@@ -995,25 +828,17 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
     lastTapRef.current = now;
 
-    const metrics = getMetrics();
-    const canPan =
-      currentTransform.scale > 1.01 ||
-      metrics.contentWidth * currentTransform.scale > metrics.viewWidth + 1 ||
-      metrics.contentHeight * currentTransform.scale > metrics.viewHeight + 1;
-
-    if (canPan) {
+    if (currentTransform.scale > 1.01) {
       panRef.current = {
         pointerId: event.pointerId,
         startTransform: currentTransform,
         startPoint: pt,
       };
-    } else if (isPdf && pdfDocument?.numPages > 1) {
-      swipeStartRef.current = pt;
     }
   };
 
   const handleStagePointerMove = (event: React.PointerEvent<HTMLElement>) => {
-    if (!isPdf && !isImage) return;
+    if (!isImage) return;
     const pt = getLocalPoint(event.clientX, event.clientY);
     if (pointersRef.current.has(event.pointerId)) {
       pointersRef.current.set(event.pointerId, pt);
@@ -1050,48 +875,22 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       );
       transformRef.current = next;
       setTransform(next);
-      return;
-    }
-
-    if (swipeStartRef.current && isPdf && pdfDocument?.numPages > 1 && transformRef.current.scale <= 1.02) {
-      const dx = pt.x - swipeStartRef.current.x;
-      const dy = pt.y - swipeStartRef.current.y;
-      if (Math.abs(dx) > Math.abs(dy)) {
-        const atEdge = (dx > 0 && pageNumber <= 1) || (dx < 0 && pageNumber >= pdfDocument.numPages);
-        setSwipeOffsetX(atEdge ? dx * 0.22 : Math.max(-180, Math.min(180, dx * 0.72)));
-      }
     }
   };
 
   const handleStagePointerEnd = (event: React.PointerEvent<HTMLElement>) => {
-    if (!isPdf && !isImage) return;
-    const pt = getLocalPoint(event.clientX, event.clientY);
+    if (!isImage) return;
     pointersRef.current.delete(event.pointerId);
-
     if (pinchRef.current && pointersRef.current.size < 2) {
       pinchRef.current = null;
     }
     if (panRef.current && panRef.current.pointerId === event.pointerId) {
       panRef.current = null;
     }
-    if (swipeStartRef.current && isPdf && pdfDocument && transformRef.current.scale <= 1.02 && pointersRef.current.size === 0) {
-      const dx = pt.x - swipeStartRef.current.x;
-      const dy = pt.y - swipeStartRef.current.y;
-      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
-        if (dx < 0 && pageNumber < pdfDocument.numPages) goToPage(pageNumber + 1);
-        else if (dx > 0 && pageNumber > 1) goToPage(pageNumber - 1);
-        else setSwipeOffsetX(0);
-      } else {
-        setSwipeOffsetX(0);
-      }
-    } else {
-      setSwipeOffsetX(0);
-    }
-    swipeStartRef.current = null;
   };
 
   const handleStageWheel = (event: React.WheelEvent<HTMLElement>) => {
-    if (!isPdf && !isImage) return;
+    if (!isImage) return;
     event.preventDefault();
     zoomBy(event.deltaY < 0 ? 0.25 : -0.25, getLocalPoint(event.clientX, event.clientY));
   };
@@ -1105,11 +904,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       const response = await fetch(url);
       if (!response.ok) throw new Error('Could not read the document for download');
       const blob = await response.blob();
-      const fileName = name || 'Scanned_Document.pdf';
+      const fileName = name || 'Document';
       await downloadDocumentBlob(
         blob,
         fileName,
-        mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
+        mimeType || blob.type || 'application/octet-stream'
       );
       setShareStatus('Document downloaded');
       window.setTimeout(() => setShareStatus(''), 2500);
@@ -1129,11 +928,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       const response = await fetch(url);
       if (!response.ok) throw new Error('Could not read the document for sharing');
       const blob = await response.blob();
-      const fileName = name || 'Scanned_Document.pdf';
+      const fileName = name || 'Document';
       const outcome = await shareDocumentBlob(
         blob,
         fileName,
-        mimeType || blob.type || (isPdf ? 'application/pdf' : 'application/octet-stream')
+        mimeType || blob.type || 'application/octet-stream'
       );
       if (outcome === 'downloaded') {
         setShareStatus('Saved to device — ready to share');
@@ -1160,28 +959,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium truncate">{name}</p>
-            <p className="text-[10px] text-white/60">
-              {isPdf
-                ? pdfDocument?.numPages > 1
-                  ? 'PDF · Swipe page · Pinch to zoom'
-                  : 'PDF document · Pinch to zoom'
-                : 'Document preview · Pinch to zoom'}
-            </p>
+            <p className="text-[10px] text-white/60">Document preview · Pinch to zoom</p>
           </div>
-          {isPdf && onEditPdf && (
-            <button
-              type="button"
-              onClick={onEditPdf}
-              disabled={!pdfDocument || loading || rendering}
-              title="Edit PDF"
-              aria-label="Edit PDF"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/15 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Edit PDF</span>
-              <span className="sm:hidden">Edit</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void shareFile()}
@@ -1205,52 +984,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
         </header>
 
-        {(isPdf || isImage) && (
+        {isImage && (
           <div className="min-h-11 shrink-0 bg-[#1E293B] text-white flex items-center justify-center gap-1 sm:gap-2.5 px-2 py-1.5 overflow-x-auto">
-            {isPdf && (
-              <>
-                <button
-                  type="button"
-                  disabled={!pdfDocument || pageNumber <= 1}
-                  onClick={() => goToPage(pageNumber - 1)}
-                  aria-label="Previous page"
-                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0 transition-transform active:scale-90"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <div className="flex items-center gap-1 text-xs shrink-0">
-                  <input
-                    aria-label="Page number"
-                    type="number"
-                    min={1}
-                    max={pdfDocument?.numPages || 1}
-                    value={pageNumber}
-                    onChange={(event) => {
-                      const value = Number(event.target.value);
-                      if (Number.isFinite(value) && pdfDocument) {
-                        goToPage(value);
-                      }
-                    }}
-                    className="w-9 rounded bg-[#0F172A] border border-white/20 px-1 py-0.5 text-center text-xs text-white"
-                  />
-                  <span className="text-white/70">/ {pdfDocument?.numPages || '—'}</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={!pdfDocument || pageNumber >= pdfDocument.numPages}
-                  onClick={() => goToPage(pageNumber + 1)}
-                  aria-label="Next page"
-                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0 transition-transform active:scale-90"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <span className="h-4 w-px bg-white/20 mx-0.5 shrink-0" />
-              </>
-            )}
-
             <button
               type="button"
-              disabled={(isPdf && !pdfDocument) || transform.scale <= MIN_VIEWER_SCALE}
+              disabled={transform.scale <= MIN_VIEWER_SCALE}
               onClick={() => zoomBy(-0.35)}
               title="Zoom out"
               aria-label="Zoom out document"
@@ -1266,7 +1004,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             </span>
             <button
               type="button"
-              disabled={(isPdf && !pdfDocument) || transform.scale >= MAX_VIEWER_SCALE}
+              disabled={transform.scale >= MAX_VIEWER_SCALE}
               onClick={() => zoomBy(0.35)}
               title="Zoom in"
               aria-label="Zoom in document"
@@ -1284,18 +1022,6 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
-              </button>
-            )}
-            {isPdf && (
-              <button
-                type="button"
-                disabled={!pdfDocument}
-                onClick={() => setRotation((r) => (r + 90) % 360)}
-                title="Rotate page"
-                aria-label="Rotate page"
-                className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 shrink-0"
-              >
-                <RotateCw className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -1321,10 +1047,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           data-scale={transform.scale}
           data-tx={transform.tx}
           data-ty={transform.ty}
-          data-page-num={pageNumber}
-          data-slide-dir={pageSlideDir || ''}
           className={`relative flex-1 min-h-0 overflow-hidden bg-[#E5E7EB] ${
-            isPdf || isImage ? 'touch-none select-none' : 'overflow-auto p-3 sm:p-6'
+            isImage ? 'touch-none select-none' : 'overflow-auto p-3 sm:p-6'
           }`}
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
@@ -1353,55 +1077,6 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 className="max-w-full max-h-full object-contain bg-white shadow-lg pointer-events-none select-none animate-modal-pop"
               />
             </div>
-          ) : isPdf ? (
-            <>
-              {(loading || rendering) && (
-                <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 text-xs text-[#475467] bg-white/95 border border-[#E4E7EC] rounded-full px-3.5 py-1.5 shadow-sm">
-                  {loading ? 'Opening PDF…' : 'Rendering crisp page…'}
-                </div>
-              )}
-              {error ? (
-                <div className="w-full h-full flex items-center justify-center p-4">
-                  <div className="max-w-md bg-white rounded-2xl border border-[#E4E7EC] p-5 text-center shadow-sm">
-                    <p className="text-sm font-semibold text-[#B91C1C]">Could not open PDF</p>
-                    <p className="text-xs text-[#667085] mt-2 break-words">{error}</p>
-                    <button
-                      type="button"
-                      onClick={downloadFile}
-                      className="mt-4 px-4 py-2 rounded-lg bg-[#0F766E] text-white text-xs font-semibold"
-                    >
-                      Download PDF
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className="absolute top-0 left-0 will-change-transform"
-                  style={{
-                    transform: `translate3d(${transform.tx + swipeOffsetX}px, ${transform.ty}px, 0) scale(${transform.scale})`,
-                    transformOrigin: '0 0',
-                    transition:
-                      swipeStartRef.current || pinchRef.current || panRef.current
-                        ? 'none'
-                        : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  }}
-                >
-                  <div
-                    key={`pdf-page-${pageNumber}`}
-                    data-testid="pdf-page-slide-wrapper"
-                    className={
-                      pageSlideDir === 'next'
-                        ? 'animate-page-slide-next'
-                        : pageSlideDir === 'prev'
-                          ? 'animate-page-slide-prev'
-                          : ''
-                    }
-                  >
-                    <canvas ref={canvasRef} className="block bg-white shadow-lg rounded-sm" />
-                  </div>
-                </div>
-              )}
-            </>
           ) : (
             <iframe src={url} title={name} className="w-full h-full rounded-lg bg-white border border-[#DADCE0]" />
           )}

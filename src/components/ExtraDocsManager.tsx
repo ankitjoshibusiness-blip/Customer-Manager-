@@ -439,7 +439,12 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
   const openFile = async (file: ExtraDocItem) => {
     const resolved = await resolveMediaUrl(file.uri);
-    if (resolved) setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
+    if (!resolved) return;
+    if (isPdfFile(file.name, resolved.mimeType)) {
+      await openPdfEditor(file);
+      return;
+    }
+    setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
   };
 
   const openPdfEditor = async (file: ExtraDocItem) => {
@@ -1073,7 +1078,6 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
           mimeType={viewer.mimeType}
           name={viewer.name}
           onClose={() => setViewer(null)}
-          onEditPdf={() => { const file = data.files.find((item) => item.uri === viewer.uri); setViewer(null); if (file) void openPdfEditor(file); }}
         />
       )}
       {editingPdf && (
