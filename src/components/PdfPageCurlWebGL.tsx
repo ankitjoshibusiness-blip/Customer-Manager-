@@ -22,6 +22,8 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
   const outputRef = useRef<HTMLCanvasElement | null>(null);
   const drawRef = useRef<(() => void) | null>(null);
   const animatedProgressRef = useRef(progress);
+  const latestRef = useRef({ direction, pointerX, pointerY });
+  latestRef.current = { direction, pointerX, pointerY };
 
   useEffect(() => {
     const output = outputRef.current;
@@ -221,8 +223,9 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, nextTexture);
         gl.uniform1f(gl.getUniformLocation(program, 'u_progress'), animatedProgressRef.current);
-        gl.uniform1f(gl.getUniformLocation(program, 'u_direction'), direction === 'next' ? 1 : -1);
-        gl.uniform2f(gl.getUniformLocation(program, 'u_pointer'), pointerX, pointerY);
+        const live = latestRef.current;
+        gl.uniform1f(gl.getUniformLocation(program, 'u_direction'), live.direction === 'next' ? 1 : -1);
+        gl.uniform2f(gl.getUniformLocation(program, 'u_pointer'), live.pointerX, live.pointerY);
         gl.uniform1f(gl.getUniformLocation(program, 'u_aspect'), width / Math.max(1, height));
         gl.drawElements(gl.TRIANGLES, 64 * 64 * 6, gl.UNSIGNED_SHORT, 0);
       };
