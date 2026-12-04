@@ -1771,14 +1771,19 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             className="block bg-white"
             style={pageCurl ? (() => {
               const p = pageCurl.progress;
-              const edge = pageCurl.direction === 'next' ? 100 - p * 100 : p * 100;
-              const lift = Math.max(-8, Math.min(8, (0.5 - pageCurl.pointerY) * 16));
-              const bulge = Math.sin(p * Math.PI) * 12;
-              const top = pageCurl.direction === 'next' ? Math.min(100, edge + p * 24 + lift) : Math.max(0, edge - p * 24 - lift);
-              const mid = pageCurl.direction === 'next' ? Math.min(100, edge + bulge) : Math.max(0, edge - bulge);
+              const w = pageCurl.width;
+              const h = pageCurl.height;
+              const lift = (0.5 - pageCurl.pointerY) * h * 0.18;
+              const bulge = Math.sin(p * Math.PI) * w * 0.12;
+              const topX = pageCurl.direction === 'next'
+                ? Math.max(0, w - p * w * 0.76 + lift)
+                : Math.min(w, p * w * 0.76 - lift);
+              const bottomX = pageCurl.direction === 'next' ? Math.max(0, w - p * w) : Math.min(w, p * w);
+              const controlX = (topX + bottomX) / 2 + (pageCurl.direction === 'next' ? bulge : -bulge);
+              const controlY = Math.max(0, Math.min(h, pageCurl.pointerY * h));
               const clip = pageCurl.direction === 'next'
-                ? `polygon(0 0, ${top}% 0, ${mid}% 34%, ${edge}% 70%, ${Math.max(0, edge - p * 3)}% 100%, 0 100%)`
-                : `polygon(${top}% 0, 100% 0, 100% 100%, ${edge}% 100%, ${mid}% 70%, ${top}% 34%)`;
+                ? `path('M 0 0 L ${topX} 0 Q ${controlX} ${controlY} ${bottomX} ${h} L 0 ${h} Z')`
+                : `path('M ${topX} 0 L ${w} 0 L ${w} ${h} L ${bottomX} ${h} Q ${controlX} ${controlY} ${topX} 0 Z')`;
               return {
                 clipPath: clip,
                 filter: p > 0 ? `drop-shadow(${pageCurl.direction === 'next' ? '-' : ''}${Math.round(4 + p * 13)}px 2px ${Math.round(5 + p * 13)}px rgba(2,6,23,${0.2 + p * 0.3}))` : 'none',
