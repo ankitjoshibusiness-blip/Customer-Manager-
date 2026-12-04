@@ -1747,12 +1747,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               src={pageCurl.preview}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 block w-full h-full object-fill bg-white"
+              className="absolute inset-0 z-0 block w-full h-full object-fill bg-white"
             />
           )}
           <canvas
             ref={canvasRef}
             className="block bg-white"
+            style={pageCurl?.preview ? { visibility: 'hidden' } : undefined}
           />
           {pageCurl?.preview && canvasRef.current && (
             <PdfPageCurlWebGL
