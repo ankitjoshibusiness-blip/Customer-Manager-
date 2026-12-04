@@ -1106,6 +1106,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
 
   return (
     <div className="fixed inset-0 z-[110] bg-[#101828] text-white flex flex-col">
+      <style>{`@keyframes pdf-page-flip-in { from { opacity: .72; transform: perspective(1400px) rotateY(-82deg) translateX(10px); transform-origin: left center; } to { opacity: 1; transform: perspective(1400px) rotateY(0deg) translateX(0); transform-origin: left center; } }`}</style>
       <header className="h-14 shrink-0 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 border-b border-white/10 bg-[#0F172A] relative">
         <button
           type="button"
@@ -1598,7 +1599,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         ))}
       </div>
 
-      <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start relative">
+      <main className="flex-1 min-h-0 overflow-auto bg-[#374151] p-3 flex justify-center items-start relative" style={{ perspective: '1400px' }}>
         {initialLoading && <p className="text-xs text-white/70 mt-10">Loading PDF page…</p>}
         {error && (
           <div className="max-w-md text-xs text-red-100 bg-red-950/80 border border-red-400/30 p-3 rounded-xl flex items-center gap-2 mb-2">
@@ -1613,10 +1614,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           </div>
         )}
         <div
+          key={page}
           className="relative shadow-2xl origin-top-left"
           style={{
             display: initialLoading ? 'none' : 'block',
             transform: pinchPreviewScale !== 1 ? `scale(${pinchPreviewScale})` : undefined,
+            transformStyle: 'preserve-3d',
+            backfaceVisibility: 'hidden',
+            animation: 'pdf-page-flip-in 150ms cubic-bezier(0.2, 0.7, 0.3, 1) both',
           }}
         >
           <canvas ref={canvasRef} className="block bg-white" />
