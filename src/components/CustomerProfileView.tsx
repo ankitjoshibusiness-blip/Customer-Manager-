@@ -64,6 +64,7 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
+import { isMarriedStatus } from '../utils/customerFormHelpers';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
@@ -1110,13 +1111,21 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   </div>
                   <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
                     <ProfileRow label="Relationship" value={details.relationship} />
+                    <ProfileRow label="Father's Name" value={details.fatherName} />
+                    <ProfileRow label="Mother's Name" value={details.motherName} />
+                    <ProfileRow label="Marital Status" value={details.maritalStatus} />
+                    {isMarriedStatus(details.maritalStatus) && (
+                      <ProfileRow label="Spouse's Name" value={details.spouseName} />
+                    )}
                     <ProfileRow label="Mobile Number" value={customer.mobile} mono />
-                    <ProfileRow label="Address" value={customer.address} />
+                    <ProfileRow label="Current Address" value={customer.address} />
                     <ProfileRow label="Property Address" value={details.propertyAddress} />
                     <ProfileRow label="Work Status" value={details.workStatus} />
                     {details.workStatus && details.workStatus !== 'Not Working' && (
                       <>
-                        <ProfileRow label="Business" value={details.business} />
+                        <ProfileRow label="Business Name" value={details.businessName} />
+                        <ProfileRow label="Business Address" value={details.businessAddress} />
+                        <ProfileRow label="Business Description" value={details.business} />
                         <ProfileRow label="Salary" value={details.salary} mono />
                         <ProfileRow label="Salary Mode" value={details.salaryMode} />
                       </>
@@ -1224,12 +1233,20 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       </div>
                       <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
                         <ProfileRow label="Relationship" value={p.relationship} />
+                        <ProfileRow label="Father's Name" value={p.fatherName} />
+                        <ProfileRow label="Mother's Name" value={p.motherName} />
+                        <ProfileRow label="Marital Status" value={p.maritalStatus} />
+                        {isMarriedStatus(p.maritalStatus) && (
+                          <ProfileRow label="Spouse's Name" value={p.spouseName} />
+                        )}
                         <ProfileRow label="Mobile Number" value={p.mobile} mono />
-                        <ProfileRow label="Address" value={p.address} />
+                        <ProfileRow label="Current Address" value={p.address} />
                         <ProfileRow label="Work Status" value={p.workStatus} />
                         {p.workStatus && p.workStatus !== 'Not Working' && (
                           <>
-                            <ProfileRow label="Business" value={p.business} />
+                            <ProfileRow label="Business Name" value={p.businessName} />
+                            <ProfileRow label="Business Address" value={p.businessAddress} />
+                            <ProfileRow label="Business Description" value={p.business} />
                             <ProfileRow label="Salary" value={p.salary} mono />
                             <ProfileRow label="Salary Mode" value={p.salaryMode} />
                           </>

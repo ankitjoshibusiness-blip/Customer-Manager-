@@ -105,7 +105,7 @@ export function exportCustomerProfilePdf(customer: Customer): void {
   if (typeof details.panNumber === 'string' && details.panNumber.trim()) {
     drawWrappedLine(`PAN Card Number: ${details.panNumber.trim()}`);
   }
-  drawWrappedLine(`Address: ${customer.address || '—'}`);
+  drawWrappedLine(`Current Address: ${customer.address || '—'}`);
   if (typeof details.propertyAddress === 'string' && details.propertyAddress.trim()) {
     drawWrappedLine(`Property Address: ${details.propertyAddress.trim()}`);
   }

@@ -28,9 +28,15 @@ export interface ApplicationDetails {
   customerId?: string;
   loanId?: string;
   relationship?: string;
+  maritalStatus?: string;
+  fatherName?: string;
+  motherName?: string;
+  spouseName?: string;
   aadhaarNumber?: string;
   panNumber?: string;
   workStatus?: string;
+  businessName?: string;
+  businessAddress?: string;
   business?: string;
   salary?: string;
   salaryMode?: string;
@@ -67,6 +73,10 @@ export interface ApplicationDetails {
 export interface CoApplicantData {
   name: string;
   relationship: string;
+  maritalStatus?: string;
+  fatherName?: string;
+  motherName?: string;
+  spouseName?: string;
   aadhaarNumber?: string;
   panNumber?: string;
   mobile: string;
@@ -80,6 +90,8 @@ export interface CoApplicantData {
   addressPinCode: string;
   sameAsApplicant: boolean;
   workStatus: string;
+  businessName?: string;
+  businessAddress?: string;
   business: string;
   salary: string;
   salaryMode: string;

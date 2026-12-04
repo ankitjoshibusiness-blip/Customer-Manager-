@@ -7,6 +7,12 @@ import type {
   Customer,
 } from '../types/customer';
 import { formatAadhaarNumber, formatPanNumber } from '../utils/idCardExtractor';
+import {
+  hasCoApplicantContent,
+  isMarriedStatus,
+  MARITAL_STATUS_OPTIONS,
+  normalizeSpouseName,
+} from '../utils/customerFormHelpers';
 
 interface CustomerFormModalProps {
   initial: Customer | null;
@@ -82,12 +88,18 @@ function propertyAddressFromObj(obj: Record<string, unknown>): AddressDraft {
 interface CoApplicantDraft {
   name: string;
   relationship: string;
+  maritalStatus: string;
+  fatherName: string;
+  motherName: string;
+  spouseName: string;
   aadhaarNumber: string;
   panNumber: string;
   mobile: string;
   address: AddressDraft;
   sameAsApplicant: boolean;
   workStatus: string;
+  businessName: string;
+  businessAddress: string;
   business: string;
   salary: string;
   salaryMode: string;
@@ -104,12 +116,18 @@ interface CoApplicantDraft {
 const emptyCoApplicant = (): CoApplicantDraft => ({
   name: '',
   relationship: '',
+  maritalStatus: '',
+  fatherName: '',
+  motherName: '',
+  spouseName: '',
   aadhaarNumber: '',
   panNumber: '',
   mobile: '',
   address: emptyAddress(),
   sameAsApplicant: false,
   workStatus: 'Not Working',
+  businessName: '',
+  businessAddress: '',
   business: '',
   salary: '',
   salaryMode: '',
@@ -391,6 +409,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [selectedTab, setSelectedTab] = useState(0);
   const [name, setName] = useState(initial?.name ?? '');
   const [relationship, setRelationship] = useState(saved.relationship ?? '');
+  const [maritalStatus, setMaritalStatus] = useState(saved.maritalStatus ?? '');
+  const [fatherName, setFatherName] = useState(saved.fatherName ?? '');
+  const [motherName, setMotherName] = useState(saved.motherName ?? '');
+  const [spouseName, setSpouseName] = useState(
+    normalizeSpouseName(saved.maritalStatus, saved.spouseName)
+  );
   const [aadhaarNumber, setAadhaarNumber] = useState(saved.aadhaarNumber ?? '');
   const [panNumber, setPanNumber] = useState(saved.panNumber ?? '');
   const [mobile, setMobile] = useState(initial?.mobile ?? '');
@@ -406,6 +430,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   );
   const [propertyAddress, setPropertyAddress] = useState<AddressDraft>(initialPropertyAddress);
   const [workStatus, setWorkStatus] = useState(saved.workStatus ?? 'Not Working');
+  const [businessName, setBusinessName] = useState(saved.businessName ?? '');
+  const [businessAddress, setBusinessAddress] = useState(saved.businessAddress ?? '');
   const [business, setBusiness] = useState(saved.business ?? '');
   const [salary, setSalary] = useState(saved.salary ?? '');
   const [salaryMode, setSalaryMode] = useState(saved.salaryMode ?? '');
@@ -429,27 +455,36 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     try {
       const arr = JSON.parse(initial?.coApplicantsJson || '[]');
       if (Array.isArray(arr) && arr.length > 0) {
-        return arr.map((p: Record<string, unknown>) => ({
-          name: String(p.name ?? ''),
-          relationship: String(p.relationship ?? ''),
-          aadhaarNumber: String(p.aadhaarNumber ?? ''),
-          panNumber: String(p.panNumber ?? ''),
-          mobile: String(p.mobile ?? ''),
-          address: addressFromObj(p, String(p.address ?? '')),
-          sameAsApplicant: Boolean(p.sameAsApplicant),
-          workStatus: String(p.workStatus ?? 'Not Working'),
-          business: String(p.business ?? ''),
-          salary: String(p.salary ?? ''),
-          salaryMode: String(p.salaryMode ?? ''),
-          email: String(p.email ?? ''),
-          bankAccountNumber: String(p.bankAccountNumber ?? ''),
-          bankName: String(p.bankName ?? ''),
-          accountHolderName: String(p.accountHolderName ?? ''),
-          ifsc: String(p.ifsc ?? ''),
-          branchName: String(p.bankBranch ?? ''),
-          checkAvailable: String(p.checkAvailable ?? ''),
-          itrStatus: p.itrStatus === 'Yes' || p.itrStatus === 'Filed' ? 'Yes' : 'No',
-        }));
+        return arr.map((p: Record<string, unknown>) => {
+          const coMaritalStatus = String(p.maritalStatus ?? '');
+          return {
+            name: String(p.name ?? ''),
+            relationship: String(p.relationship ?? ''),
+            maritalStatus: coMaritalStatus,
+            fatherName: String(p.fatherName ?? ''),
+            motherName: String(p.motherName ?? ''),
+            spouseName: normalizeSpouseName(coMaritalStatus, String(p.spouseName ?? '')),
+            aadhaarNumber: String(p.aadhaarNumber ?? ''),
+            panNumber: String(p.panNumber ?? ''),
+            mobile: String(p.mobile ?? ''),
+            address: addressFromObj(p, String(p.address ?? '')),
+            sameAsApplicant: Boolean(p.sameAsApplicant),
+            workStatus: String(p.workStatus ?? 'Not Working'),
+            businessName: String(p.businessName ?? ''),
+            businessAddress: String(p.businessAddress ?? ''),
+            business: String(p.business ?? ''),
+            salary: String(p.salary ?? ''),
+            salaryMode: String(p.salaryMode ?? ''),
+            email: String(p.email ?? ''),
+            bankAccountNumber: String(p.bankAccountNumber ?? ''),
+            bankName: String(p.bankName ?? ''),
+            accountHolderName: String(p.accountHolderName ?? ''),
+            ifsc: String(p.ifsc ?? ''),
+            branchName: String(p.bankBranch ?? ''),
+            checkAvailable: String(p.checkAvailable ?? ''),
+            itrStatus: p.itrStatus === 'Yes' || p.itrStatus === 'Filed' ? 'Yes' : 'No',
+          };
+        });
       }
     } catch {
       // ignore
@@ -474,12 +509,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const isEmailValid = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
   const handleSave = async () => {
-    const filledCo = coApplicants.filter(
-      (p) =>
-        p.name.trim() ||
-        p.mobile.trim() ||
-        formatAddressDisplay(p.address) ||
-        p.email.trim()
+    const filledCo = coApplicants.filter((p) =>
+      hasCoApplicantContent({
+        name: p.name,
+        mobile: p.mobile,
+        formattedAddress: formatAddressDisplay(p.address),
+        email: p.email,
+        fatherName: p.fatherName,
+        motherName: p.motherName,
+        spouseName: normalizeSpouseName(p.maritalStatus, p.spouseName),
+        businessName: p.businessName,
+        businessAddress: p.businessAddress,
+      })
     );
 
     if (!name.trim()) {
@@ -513,9 +554,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       customerId: customerId.trim(),
       loanId: loanId.trim(),
       relationship,
+      maritalStatus,
+      fatherName: fatherName.trim(),
+      motherName: motherName.trim(),
+      spouseName: normalizeSpouseName(maritalStatus, spouseName),
       aadhaarNumber: formatAadhaarNumber(aadhaarNumber),
       panNumber: formatPanNumber(panNumber),
       workStatus,
+      businessName: businessName.trim(),
+      businessAddress: businessAddress.trim(),
       business,
       salary,
       salaryMode,
@@ -550,6 +597,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     const coList: CoApplicantData[] = filledCo.map((p) => ({
       name: p.name,
       relationship: p.relationship,
+      maritalStatus: p.maritalStatus,
+      fatherName: p.fatherName.trim(),
+      motherName: p.motherName.trim(),
+      spouseName: normalizeSpouseName(p.maritalStatus, p.spouseName),
       aadhaarNumber: formatAadhaarNumber(p.aadhaarNumber),
       panNumber: formatPanNumber(p.panNumber),
       mobile: p.mobile,
@@ -563,6 +614,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       addressPinCode: p.address.pinCode,
       sameAsApplicant: p.sameAsApplicant,
       workStatus: p.workStatus,
+      businessName: p.businessName.trim(),
+      businessAddress: p.businessAddress.trim(),
       business: p.business,
       salary: p.salary,
       salaryMode: p.salaryMode,
@@ -698,6 +751,77 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 </div>
               </div>
 
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="applicant-father-name" className="block text-xs font-semibold text-[#475467] mb-1">
+                    Father&apos;s Name
+                  </label>
+                  <input
+                    id="applicant-father-name"
+                    type="text"
+                    value={fatherName}
+                    onChange={(e) => setFatherName(e.target.value)}
+                    placeholder="Enter father's full name"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="applicant-mother-name" className="block text-xs font-semibold text-[#475467] mb-1">
+                    Mother&apos;s Name
+                  </label>
+                  <input
+                    id="applicant-mother-name"
+                    type="text"
+                    value={motherName}
+                    onChange={(e) => setMotherName(e.target.value)}
+                    placeholder="Enter mother's full name"
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="applicant-marital-status" className="block text-xs font-semibold text-[#475467] mb-1">
+                    Marital Status
+                  </label>
+                  <select
+                    id="applicant-marital-status"
+                    value={maritalStatus}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMaritalStatus(val);
+                      if (!isMarriedStatus(val)) {
+                        setSpouseName('');
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  >
+                    <option value="">Select marital status</option>
+                    {MARITAL_STATUS_OPTIONS.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {isMarriedStatus(maritalStatus) && (
+                  <div>
+                    <label htmlFor="applicant-spouse-name" className="block text-xs font-semibold text-[#475467] mb-1">
+                      Spouse&apos;s Name
+                    </label>
+                    <input
+                      id="applicant-spouse-name"
+                      type="text"
+                      value={spouseName}
+                      onChange={(e) => setSpouseName(e.target.value)}
+                      placeholder="Enter spouse's full name"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-[#475467] mb-1">
                   Mobile Number * (10 digits)
@@ -750,7 +874,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
 
               <AddressFields
-                title="ADDRESS DETAILS • સરનામાની વિગતો"
+                title="CURRENT ADDRESS • વર્તમાન સરનામું"
                 value={applicantAddress}
                 onChange={(updated) => {
                   setApplicantAddress(updated);
@@ -802,7 +926,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         }}
                         className="w-4 h-4 accent-[#0F766E]"
                       />
-                      Same as Home Address • રહેઠાણ જેવું જ મિલકતનું સરનામું
+                      Same as Current Address • વર્તમાન સરનામા જેવું જ મિલકતનું સરનામું
                     </label>
                     <AddressFields
                       title="PROPERTY ADDRESS DETAILS • મિલકતની વિગતો"
@@ -827,6 +951,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       const val = e.target.value;
                       setWorkStatus(val);
                       if (val === 'Not Working') {
+                        setBusinessName('');
+                        setBusinessAddress('');
                         setBusiness('');
                         setSalary('');
                         setSalaryMode('');
@@ -866,10 +992,37 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               {workStatus !== 'Not Working' && (
                 <div className="space-y-3 p-4 rounded-xl bg-white border border-[#E4E7EC]">
                   <div>
-                    <label className="block text-xs font-semibold text-[#475467] mb-1">
+                    <label htmlFor="applicant-business-name" className="block text-xs font-semibold text-[#475467] mb-1">
+                      Business Name
+                    </label>
+                    <input
+                      id="applicant-business-name"
+                      type="text"
+                      value={businessName}
+                      onChange={(e) => setBusinessName(e.target.value)}
+                      placeholder="Enter business or company name"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="applicant-business-address" className="block text-xs font-semibold text-[#475467] mb-1">
+                      Business Address
+                    </label>
+                    <textarea
+                      id="applicant-business-address"
+                      rows={2}
+                      value={businessAddress}
+                      onChange={(e) => setBusinessAddress(e.target.value)}
+                      placeholder="Enter business or office address"
+                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="applicant-business-description" className="block text-xs font-semibold text-[#475467] mb-1">
                       Business Description
                     </label>
                     <textarea
+                      id="applicant-business-description"
                       rows={2}
                       value={business}
                       onChange={(e) => setBusiness(e.target.value)}
@@ -1076,6 +1229,77 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     </div>
                   </div>
 
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor={`co-${idx}-father-name`} className="block text-xs font-semibold text-[#475467] mb-1">
+                        Father&apos;s Name
+                      </label>
+                      <input
+                        id={`co-${idx}-father-name`}
+                        type="text"
+                        value={person.fatherName}
+                        onChange={(e) => updateCo(idx, { fatherName: e.target.value })}
+                        placeholder="Enter father's full name"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`co-${idx}-mother-name`} className="block text-xs font-semibold text-[#475467] mb-1">
+                        Mother&apos;s Name
+                      </label>
+                      <input
+                        id={`co-${idx}-mother-name`}
+                        type="text"
+                        value={person.motherName}
+                        onChange={(e) => updateCo(idx, { motherName: e.target.value })}
+                        placeholder="Enter mother's full name"
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor={`co-${idx}-marital-status`} className="block text-xs font-semibold text-[#475467] mb-1">
+                        Marital Status
+                      </label>
+                      <select
+                        id={`co-${idx}-marital-status`}
+                        value={person.maritalStatus}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateCo(idx, {
+                            maritalStatus: val,
+                            spouseName: isMarriedStatus(val) ? person.spouseName : '',
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      >
+                        <option value="">Select marital status</option>
+                        {MARITAL_STATUS_OPTIONS.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {isMarriedStatus(person.maritalStatus) && (
+                      <div>
+                        <label htmlFor={`co-${idx}-spouse-name`} className="block text-xs font-semibold text-[#475467] mb-1">
+                          Spouse&apos;s Name
+                        </label>
+                        <input
+                          id={`co-${idx}-spouse-name`}
+                          type="text"
+                          value={person.spouseName}
+                          onChange={(e) => updateCo(idx, { spouseName: e.target.value })}
+                          placeholder="Enter spouse's full name"
+                          className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-[#475467] mb-1">
                       Mobile Number (10 digits)
@@ -1149,7 +1373,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   </label>
 
                   <AddressFields
-                    title="ADDRESS DETAILS • સરનામાની વિગતો"
+                    title="CURRENT ADDRESS • વર્તમાન સરનામું"
                     value={person.address}
                     onChange={(updated) =>
                       updateCo(idx, { address: updated, sameAsApplicant: false })
@@ -1168,6 +1392,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           if (val === 'Not Working') {
                             updateCo(idx, {
                               workStatus: val,
+                              businessName: '',
+                              businessAddress: '',
                               business: '',
                               salary: '',
                               salaryMode: '',
@@ -1209,10 +1435,37 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   {person.workStatus !== 'Not Working' && (
                     <div className="space-y-3 p-4 rounded-xl bg-white border border-[#E4E7EC]">
                       <div>
-                        <label className="block text-xs font-semibold text-[#475467] mb-1">
+                        <label htmlFor={`co-${idx}-business-name`} className="block text-xs font-semibold text-[#475467] mb-1">
+                          Business Name
+                        </label>
+                        <input
+                          id={`co-${idx}-business-name`}
+                          type="text"
+                          value={person.businessName}
+                          onChange={(e) => updateCo(idx, { businessName: e.target.value })}
+                          placeholder="Enter business or company name"
+                          className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`co-${idx}-business-address`} className="block text-xs font-semibold text-[#475467] mb-1">
+                          Business Address
+                        </label>
+                        <textarea
+                          id={`co-${idx}-business-address`}
+                          rows={2}
+                          value={person.businessAddress}
+                          onChange={(e) => updateCo(idx, { businessAddress: e.target.value })}
+                          placeholder="Enter business or office address"
+                          className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`co-${idx}-business-description`} className="block text-xs font-semibold text-[#475467] mb-1">
                           Business Description
                         </label>
                         <textarea
+                          id={`co-${idx}-business-description`}
                           rows={2}
                           value={person.business}
                           onChange={(e) => updateCo(idx, { business: e.target.value })}
