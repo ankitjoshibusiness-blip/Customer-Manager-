@@ -1621,7 +1621,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             transform: pinchPreviewScale !== 1 ? `scale(${pinchPreviewScale})` : undefined,
             transformStyle: 'preserve-3d',
             backfaceVisibility: 'hidden',
-            animation: 'pdf-page-flip-in 150ms cubic-bezier(0.2, 0.7, 0.3, 1) both',
+            animation: 'pdf-page-flip-in 150ms cubic-bezier(0.2, 0.7, 0.3, 1)',
           }}
         >
           <canvas ref={canvasRef} className="block bg-white" />
