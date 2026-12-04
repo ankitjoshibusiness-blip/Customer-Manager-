@@ -61,6 +61,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   onClose,
 }) => {
   const [transform, setTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
+  const transformRef = useRef<ZoomTransform>(transform);
   const [rotation, setRotation] = useState(0);
   const [showControls, setShowControls] = useState(true);
   const [photoSlideDir, setPhotoSlideDir] = useState<'next' | 'prev' | null>(null);
@@ -72,6 +73,11 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   const swipeStartRef = useRef<Point2D | null>(null);
   const lastTapRef = useRef<number>(0);
   const currentUrl = urls[currentIndex];
+
+  const commitTransform = useCallback((next: ZoomTransform) => {
+    transformRef.current = next;
+    setTransform(next);
+  }, []);
 
   const changePhoto = useCallback(
     (nextIndex: number) => {
@@ -98,27 +104,27 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   };
 
   const resetView = useCallback(() => {
-    setTransform({ ...IDENTITY_ZOOM_TRANSFORM });
+    commitTransform({ ...IDENTITY_ZOOM_TRANSFORM });
     setRotation(0);
     setSwipeOffsetX(0);
-  }, []);
+  }, [commitTransform]);
 
   const zoomBy = useCallback(
     (delta: number, focal?: Point2D) => {
       const metrics = getMetrics();
       const targetFocal = focal || { x: metrics.viewWidth / 2, y: metrics.viewHeight / 2 };
-      setTransform((prev) =>
-        zoomAroundFocalPoint(
-          prev,
-          Number((prev.scale + delta).toFixed(2)),
-          targetFocal,
-          metrics,
-          MIN_VIEWER_SCALE,
-          MAX_VIEWER_SCALE
-        )
+      const prev = transformRef.current;
+      const next = zoomAroundFocalPoint(
+        prev,
+        Number((prev.scale + delta).toFixed(2)),
+        targetFocal,
+        metrics,
+        MIN_VIEWER_SCALE,
+        MAX_VIEWER_SCALE
       );
+      commitTransform(next);
     },
-    [getMetrics]
+    [commitTransform, getMetrics]
   );
 
   useEffect(() => {
@@ -182,7 +188,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
       setSwipeOffsetX(0);
       const entries = Array.from(pointersRef.current.entries());
       pinchRef.current = {
-        startTransform: transform,
+        startTransform: transformRef.current,
         pointerA: entries[0][0],
         startA: entries[0][1],
         pointerB: entries[1][0],
@@ -195,7 +201,8 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     if (now - lastTapRef.current < 280) {
       lastTapRef.current = 0;
       const metrics = getMetrics();
-      setTransform((prev) =>
+      const prev = transformRef.current;
+      commitTransform(
         prev.scale > 1.05
           ? { ...IDENTITY_ZOOM_TRANSFORM }
           : zoomAroundFocalPoint(prev, 2.25, pt, metrics, MIN_VIEWER_SCALE, MAX_VIEWER_SCALE)
@@ -204,10 +211,10 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     }
     lastTapRef.current = now;
 
-    if (transform.scale > 1.01) {
+    if (transformRef.current.scale > 1.01) {
       panRef.current = {
         pointerId: event.pointerId,
-        startTransform: transform,
+        startTransform: transformRef.current,
         startPoint: pt,
       };
     } else {
@@ -235,7 +242,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
           MIN_VIEWER_SCALE,
           MAX_VIEWER_SCALE
         );
-        setTransform(next);
+        commitTransform(next);
       }
       return;
     }
@@ -249,11 +256,11 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         MIN_VIEWER_SCALE,
         MAX_VIEWER_SCALE
       );
-      setTransform(next);
+      commitTransform(next);
       return;
     }
 
-    if (swipeStartRef.current && transform.scale <= 1.02 && urls.length > 1) {
+    if (swipeStartRef.current && transformRef.current.scale <= 1.02 && urls.length > 1) {
       const dx = pt.x - swipeStartRef.current.x;
       const dy = pt.y - swipeStartRef.current.y;
       if (Math.abs(dx) > Math.abs(dy)) {
@@ -375,7 +382,10 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
           style={{
             transform: `translate3d(${transform.tx + swipeOffsetX}px, ${transform.ty}px, 0) scale(${transform.scale})`,
             transformOrigin: '0 0',
-            transition: swipeStartRef.current ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition:
+              pinchRef.current || panRef.current || swipeStartRef.current
+                ? 'none'
+                : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           <div
@@ -1077,8 +1087,17 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 className="max-w-full max-h-full object-contain bg-white shadow-lg pointer-events-none select-none animate-modal-pop"
               />
             </div>
+          ) : /^(blob:|https?:)/i.test(url) ? (
+            <iframe
+              src={url}
+              title={name}
+              sandbox="allow-same-origin"
+              className="w-full h-full rounded-lg bg-white border border-[#DADCE0]"
+            />
           ) : (
-            <iframe src={url} title={name} className="w-full h-full rounded-lg bg-white border border-[#DADCE0]" />
+            <div className="w-full h-full rounded-lg bg-white border border-[#DADCE0] flex items-center justify-center p-6 text-sm text-[#667085]">
+              Preview unavailable for this file format. Use Download to open it on your device.
+            </div>
           )}
         </main>
       </div>

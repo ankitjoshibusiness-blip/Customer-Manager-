@@ -189,25 +189,38 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
   const mediaRecords: StoredMediaRecord[] = [];
   const mediaIndexFile = zip.file('media_index.json');
   if (mediaIndexFile) {
-    const indexList = JSON.parse(await mediaIndexFile.async('string')) as Array<{
-      id: string;
-      mimeType: string;
-      name: string;
-      createdAt: number;
-      entry: string;
-    }>;
+    const parsedIndex = JSON.parse(await mediaIndexFile.async('string')) as unknown;
+    const indexList = Array.isArray(parsedIndex)
+      ? (parsedIndex as Array<{
+          id?: unknown;
+          mimeType?: unknown;
+          name?: unknown;
+          createdAt?: unknown;
+          entry?: unknown;
+        }>)
+      : [];
     for (const meta of indexList) {
+      if (
+        !meta ||
+        typeof meta.id !== 'string' ||
+        typeof meta.entry !== 'string' ||
+        !meta.entry.startsWith('attachments/') ||
+        meta.entry.includes('..')
+      ) {
+        continue;
+      }
       const entryFile = zip.file(meta.entry);
       if (!entryFile) continue;
       const bytes = await entryFile.async('uint8array');
       const buf = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(buf).set(bytes);
+      const mimeType = typeof meta.mimeType === 'string' && meta.mimeType ? meta.mimeType : 'application/octet-stream';
       mediaRecords.push({
         id: meta.id,
-        mimeType: meta.mimeType,
-        name: meta.name,
-        createdAt: meta.createdAt,
-        blob: new Blob([buf], { type: meta.mimeType }),
+        mimeType,
+        name: typeof meta.name === 'string' && meta.name ? meta.name : meta.id,
+        createdAt: typeof meta.createdAt === 'number' && Number.isFinite(meta.createdAt) ? meta.createdAt : Date.now(),
+        blob: new Blob([buf], { type: mimeType }),
       });
     }
   }
@@ -318,7 +331,10 @@ function uniqueEntryPath(used: Set<string>, dir: string, fileName: string): stri
 }
 
 function csvCell(value: unknown): string {
-  const str = String(value ?? '');
+  const raw = String(value ?? '');
+  const trimmed = raw.trimStart();
+  const isPureNumber = /^[+-]?\d+(\.\d+)?$/.test(trimmed);
+  const str = !isPureNumber && /^[=+\-@\t\r]/.test(trimmed) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

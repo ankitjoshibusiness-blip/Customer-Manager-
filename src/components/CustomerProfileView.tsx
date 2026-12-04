@@ -1926,12 +1926,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             const newUri = await saveMediaBlob(blob, name, 'application/pdf');
             try {
               const parsed = JSON.parse(customer.applicationDetails || '{}') as Record<string, any>;
+              let matchedInChecklist = false;
               const updateNode = (node: unknown): unknown => {
                 if (Array.isArray(node)) {
                   const found = node.find(
                     (item) => item && typeof item === 'object' && (item as { uri?: string }).uri === current.uri
                   );
                   if (found) {
+                    matchedInChecklist = true;
                     return mode === 'original'
                       ? node.map((item) =>
                           item && typeof item === 'object' && (item as { uri?: string }).uri === current.uri
@@ -1950,8 +1952,21 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                 return node;
               };
               parsed.documentChecklist = updateNode(parsed.documentChecklist);
-              await onCustomerUpdate({ ...customer, applicationDetails: JSON.stringify(parsed) });
-              if (mode === 'original') await deleteMediaRecord(current.uri);
+              const legacyDocs = (customer.documents || '').split('|').filter(Boolean);
+              const matchedInLegacy = !matchedInChecklist && legacyDocs.includes(current.uri);
+              const updatedDocuments = matchedInLegacy
+                ? mode === 'original'
+                  ? legacyDocs.map((u) => (u === current.uri ? newUri : u)).join('|')
+                  : [...legacyDocs, newUri].join('|')
+                : customer.documents;
+              await onCustomerUpdate({
+                ...customer,
+                documents: updatedDocuments,
+                applicationDetails: JSON.stringify(parsed),
+              });
+              if (mode === 'original' && (matchedInChecklist || matchedInLegacy)) {
+                await deleteMediaRecord(current.uri);
+              }
               setEditingPdf(null);
               flashMediaToast(mode === 'original' ? 'Original PDF updated.' : `Saved "${name}".`);
             } catch (error) {

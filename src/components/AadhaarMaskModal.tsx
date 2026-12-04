@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
-import { Check, Hand, Pencil, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Eye, EyeOff, Hand, Lock, Pencil, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   IDENTITY_ZOOM_TRANSFORM,
   applyPanGesture,
@@ -19,6 +19,7 @@ import {
   translateMaskWithinBounds,
   type MaskRect,
 } from '../utils/maskTransform';
+import { getPdfPasswordPromptMessage, isPdfPasswordError } from '../utils/pdfEditorHelpers';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -102,11 +103,24 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     [pages]
   );
 
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [pdfPassword, setPdfPassword] = useState('');
+  const [showPdfPassword, setShowPdfPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [unlockingPdf, setUnlockingPdf] = useState(false);
+  const passwordUpdateRef = useRef<((password: string) => void) | null>(null);
+  const loadingTaskRef = useRef<ReturnType<typeof getDocument> | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       setLoading(true);
       setError('');
+      setPasswordNeeded(false);
+      setPdfPassword('');
+      setPasswordError('');
+      setUnlockingPdf(false);
+      passwordUpdateRef.current = null;
       try {
         const response = await fetch(fileUrl);
         if (!response.ok) throw new Error('Could not read the selected Aadhaar file.');
@@ -114,7 +128,25 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
         const buffer = await blob.arrayBuffer();
         const rendered: HTMLCanvasElement[] = [];
         if (blob.type === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf')) {
-          const pdf = await getDocument({ data: new Uint8Array(buffer) }).promise;
+          const loadingTask = getDocument({ data: new Uint8Array(buffer) });
+          loadingTaskRef.current = loadingTask;
+          loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+            if (cancelled) return;
+            passwordUpdateRef.current = updatePassword;
+            setPasswordNeeded(true);
+            setUnlockingPdf(false);
+            setLoading(false);
+            setPasswordError(getPdfPasswordPromptMessage(reason));
+          };
+          const pdf = await loadingTask.promise;
+          loadingTaskRef.current = null;
+          passwordUpdateRef.current = null;
+          if (!cancelled) {
+            setPasswordNeeded(false);
+            setPasswordError('');
+            setUnlockingPdf(false);
+            setLoading(true);
+          }
           for (let pageNo = 1; pageNo <= pdf.numPages; pageNo += 1) {
             const page = await pdf.getPage(pageNo);
             const base = page.getViewport({ scale: 1 });
@@ -128,6 +160,7 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
             await page.render({ canvasContext: context, viewport }).promise;
             rendered.push(canvas);
           }
+          void pdf.destroy();
         } else {
           const image = await createImageBitmap(blob);
           const scale = Math.min(1, 1800 / image.width);
@@ -150,7 +183,15 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
           setTransforms(initialTransforms);
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Unable to open this Aadhaar file.');
+        if (!cancelled) {
+          setUnlockingPdf(false);
+          if (isPdfPasswordError(e)) {
+            setPasswordNeeded(true);
+            setPasswordError('This Aadhaar PDF is password protected. Enter the password to open it.');
+          } else {
+            setError(e instanceof Error ? e.message : 'Unable to open this Aadhaar file.');
+          }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -158,8 +199,30 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
     void load();
     return () => {
       cancelled = true;
+      passwordUpdateRef.current = null;
+      if (loadingTaskRef.current) {
+        try {
+          void loadingTaskRef.current.destroy();
+        } catch {
+          // ignore destroy error
+        }
+        loadingTaskRef.current = null;
+      }
     };
   }, [fileUrl, fileName]);
+
+  const submitAadhaarPassword = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (unlockingPdf) return;
+    if (!pdfPassword) {
+      setPasswordError('Please enter the PDF password.');
+      return;
+    }
+    if (!passwordUpdateRef.current) return;
+    setUnlockingPdf(true);
+    setPasswordError('');
+    passwordUpdateRef.current(pdfPassword);
+  };
 
   const getViewportMetrics = (pageIndex: number): ViewportMetrics => {
     const viewportEl = viewportRefs.current[pageIndex];
@@ -600,8 +663,68 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
 
         <div className="p-4 overflow-y-auto space-y-4">
           {loading ? <p className="text-sm text-[#667085] text-center py-10">Aadhaar file loading…</p> : null}
+          {passwordNeeded && (
+            <form
+              onSubmit={submitAadhaarPassword}
+              className="max-w-sm mx-auto my-4 rounded-2xl border border-[#E4E7EC] bg-[#F8FAFC] p-5 space-y-3.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#0F766E] shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#0F172A]">Password Protected Aadhaar PDF</h4>
+                  <p className="text-[11px] text-[#667085]">Enter password to unlock and mask</p>
+                </div>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPdfPassword ? 'text' : 'password'}
+                  value={pdfPassword}
+                  onChange={(e) => {
+                    setPdfPassword(e.target.value);
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="Enter PDF password"
+                  autoFocus
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-[#D0D5DD] bg-white px-3.5 py-2.5 pr-10 text-sm text-[#0F172A] focus:border-[#0F766E] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPdfPassword((v) => !v)}
+                  aria-label={showPdfPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#667085] hover:text-[#0F172A]"
+                >
+                  {showPdfPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {passwordError && (
+                <p role="alert" className="rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-1.5 text-xs text-[#B91C1C]">
+                  {passwordError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-[#475467] hover:bg-[#E4E7EC]/60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={unlockingPdf}
+                  className="px-4 py-2 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {unlockingPdf ? 'Unlocking…' : 'Unlock PDF'}
+                </button>
+              </div>
+            </form>
+          )}
           {error && <p className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#B91C1C] animate-switch-pop">{error}</p>}
           {!loading &&
+            !passwordNeeded &&
             pages.map((page, index) => {
               const transform = transforms[index] || IDENTITY_ZOOM_TRANSFORM;
               const zoomPct = Math.round(transform.scale * 100);

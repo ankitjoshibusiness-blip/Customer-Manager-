@@ -7,10 +7,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
+  EyeOff,
   FilePlus2,
   Highlighter,
   ImagePlus,
   Layers,
+  Lock,
   Menu,
   MoreVertical,
   Pen,
@@ -33,7 +36,10 @@ import {
   buildEditedPdfFileName,
   computePdfPageRotation,
   cssToPdfRotationDegrees,
+  getPdfPasswordPromptMessage,
+  isEncryptedPdfLibError,
   isPdfFile,
+  isPdfPasswordError,
   needsUnicodeRasterization,
   stripPdfExtension,
 } from '../utils/pdfEditorHelpers';
@@ -44,11 +50,23 @@ import {
   type CurlDirection,
   type Vec2,
 } from '../utils/pageCurl3d';
+import {
+  IDENTITY_ZOOM_TRANSFORM,
+  applyPanGesture,
+  applyPinchGesture,
+  clampZoomTransform,
+  zoomAroundFocalPoint,
+  type Point2D,
+  type ViewportMetrics,
+  type ZoomTransform,
+} from '../utils/pinchZoom';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const CURL_OVERFLOW_PAD = 64;
+const MIN_PDF_ZOOM = 1;
+const MAX_PDF_ZOOM = 4;
 
 type Tool = 'hand' | 'pen' | 'highlight' | 'text' | 'signature';
 type Point = { x: number; y: number };
@@ -257,9 +275,28 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     mode: 'move' | 'resize' | 'rotate';
   } | null>(null);
   const [draftStroke, setDraftStroke] = useState<Point[] | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [pinchPreviewScale, setPinchPreviewScale] = useState(1);
-  const pinchRef = useRef<{ distance: number; startZoom: number; latestZoom: number } | null>(null);
+  const viewportRef = useRef<HTMLElement | null>(null);
+  const [pageBaseSize, setPageBaseSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const pageBaseSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [viewTransform, setViewTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
+  const viewTransformRef = useRef<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
+  const [renderZoomQuality, setRenderZoomQuality] = useState(1);
+  const lastRenderedPageRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Map<number, Point2D>>(new Map());
+  const pinchRef = useRef<{
+    startTransform: ZoomTransform;
+    pointerA: number;
+    pointerB: number;
+    startA: Point2D;
+    startB: Point2D;
+  } | null>(null);
+  const panRef = useRef<{
+    pointerId: number;
+    startTransform: ZoomTransform;
+    startPoint: Point2D;
+  } | null>(null);
+  const lastTapRef = useRef<number>(0);
+  const zoom = viewTransform.scale;
   const [curlActive, setCurlActive] = useState(false);
   const [sharingPdf, setSharingPdf] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -285,6 +322,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [penWidth, setPenWidth] = useState(2.5);
   const [initialLoading, setInitialLoading] = useState(true);
   const [renderingPage, setRenderingPage] = useState(false);
+  const [passwordPromptOpen, setPasswordPromptOpen] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPasswordText, setShowPasswordText] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [unlockingPdf, setUnlockingPdf] = useState(false);
+  const [isPasswordProtected, setIsPasswordProtected] = useState(false);
+  const passwordUpdateRef = useRef<((password: string) => void) | null>(null);
+  const loadingTaskRef = useRef<ReturnType<typeof getDocument> | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmSaveOriginal, setConfirmSaveOriginal] = useState(false);
   const [error, setError] = useState('');
@@ -329,21 +374,47 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     };
   }, []);
 
-  // Load the PDF document once per blob and destroy it cleanly on unmount.
+  // Load the PDF document once per blob and prompt for password if encrypted.
   useEffect(() => {
     let active = true;
     let loadedDoc: PDFDocumentProxy | null = null;
     setInitialLoading(true);
     setError('');
+    setPasswordPromptOpen(false);
+    setPasswordInput('');
+    setShowPasswordText(false);
+    setPasswordError('');
+    setUnlockingPdf(false);
+    setIsPasswordProtected(false);
+    passwordUpdateRef.current = null;
+
     blob
       .arrayBuffer()
       .then(async (data) => {
-        const doc = await getDocument({ data: new Uint8Array(data.slice(0)) }).promise;
+        if (!active) return;
+        const loadingTask = getDocument({ data: new Uint8Array(data.slice(0)) });
+        loadingTaskRef.current = loadingTask;
+        loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+          if (!active) return;
+          passwordUpdateRef.current = updatePassword;
+          setIsPasswordProtected(true);
+          setInitialLoading(false);
+          setUnlockingPdf(false);
+          setPasswordPromptOpen(true);
+          setPasswordError(getPdfPasswordPromptMessage(reason));
+        };
+        const doc = await loadingTask.promise;
         if (!active) {
           void doc.destroy();
           return;
         }
+        loadingTaskRef.current = null;
+        passwordUpdateRef.current = null;
         loadedDoc = doc;
+        setPasswordPromptOpen(false);
+        setPasswordInput('');
+        setPasswordError('');
+        setUnlockingPdf(false);
         setBytes(data);
         setPdfDoc(doc);
         setPageCount(doc.numPages);
@@ -352,13 +423,23 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         setInitialLoading(false);
       })
       .catch((e: unknown) => {
-        if (active) {
-          setError(e instanceof Error ? e.message : 'Could not open this PDF file.');
+        if (!active) return;
+        loadingTaskRef.current = null;
+        passwordUpdateRef.current = null;
+        setUnlockingPdf(false);
+        if (isPdfPasswordError(e)) {
+          setIsPasswordProtected(true);
+          setPasswordPromptOpen(true);
+          setPasswordError('This PDF is password protected. Enter the password to open it.');
           setInitialLoading(false);
+          return;
         }
+        setError(e instanceof Error ? e.message : 'Could not open this PDF file.');
+        setInitialLoading(false);
       });
     return () => {
       active = false;
+      passwordUpdateRef.current = null;
       if (renderTaskRef.current) {
         try {
           renderTaskRef.current.cancel();
@@ -367,11 +448,35 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         }
         renderTaskRef.current = null;
       }
+      if (loadingTaskRef.current) {
+        try {
+          void loadingTaskRef.current.destroy();
+        } catch {
+          // Ignore destroy error
+        }
+        loadingTaskRef.current = null;
+      }
       if (loadedDoc) {
         void loadedDoc.destroy();
       }
     };
   }, [blob]);
+
+  const submitPdfPassword = (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (unlockingPdf) return;
+    if (!passwordInput) {
+      setPasswordError('Please enter the PDF password.');
+      return;
+    }
+    if (!passwordUpdateRef.current) {
+      setPasswordError('Unable to submit password. Close and reopen this PDF.');
+      return;
+    }
+    setUnlockingPdf(true);
+    setPasswordError('');
+    passwordUpdateRef.current(passwordInput);
+  };
 
   // Android Back closes inner editor dialogs/menus first before closing the editor.
   useEffect(() => {
@@ -425,6 +530,91 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     onClose,
   ]);
 
+  const getViewportMetrics = useCallback(
+    (overrideContent?: { width: number; height: number }): ViewportMetrics => {
+      const vp = viewportRef.current;
+      const viewWidth = Math.max(1, vp?.clientWidth || window.innerWidth || 360);
+      const viewHeight = Math.max(1, vp?.clientHeight || Math.max(300, window.innerHeight - 170));
+      const content = overrideContent || pageBaseSizeRef.current;
+      const contentWidth = content.width > 0 ? content.width : Math.max(240, Math.min(viewWidth - 24, 920));
+      const contentHeight = content.height > 0 ? content.height : Math.max(240, viewHeight - 24);
+      return { viewWidth, viewHeight, contentWidth, contentHeight };
+    },
+    []
+  );
+
+  const commitViewTransform = useCallback((next: ZoomTransform) => {
+    viewTransformRef.current = next;
+    setViewTransform(next);
+  }, []);
+
+  const resetPdfZoom = useCallback(
+    (overrideContent?: { width: number; height: number }) => {
+      const centered = clampZoomTransform(
+        { ...IDENTITY_ZOOM_TRANSFORM },
+        getViewportMetrics(overrideContent),
+        MIN_PDF_ZOOM,
+        MAX_PDF_ZOOM
+      );
+      commitViewTransform(centered);
+      setRenderZoomQuality(1);
+    },
+    [commitViewTransform, getViewportMetrics]
+  );
+
+  const zoomPdfBy = useCallback(
+    (delta: number, focal?: Point2D) => {
+      const metrics = getViewportMetrics();
+      const targetFocal = focal || { x: metrics.viewWidth / 2, y: metrics.viewHeight / 2 };
+      const current = viewTransformRef.current;
+      const next = zoomAroundFocalPoint(
+        current,
+        Number((current.scale + delta).toFixed(2)),
+        targetFocal,
+        metrics,
+        MIN_PDF_ZOOM,
+        MAX_PDF_ZOOM
+      );
+      commitViewTransform(next);
+    },
+    [commitViewTransform, getViewportMetrics]
+  );
+
+  const getViewportLocalPoint = (clientX: number, clientY: number): Point2D => {
+    const vp = viewportRef.current;
+    if (!vp) return { x: 0, y: 0 };
+    const rect = vp.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+
+  // Debounce high-DPI vector sharpening after a pinch or button zoom settles.
+  useEffect(() => {
+    const targetQuality = Math.min(3, Math.max(1, Number(viewTransform.scale.toFixed(2))));
+    if (Math.abs(targetQuality - renderZoomQuality) < 0.08) return;
+    const timer = window.setTimeout(() => {
+      setRenderZoomQuality(targetQuality);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [renderZoomQuality, viewTransform.scale]);
+
+  // Keep PDF centered and clamped cleanly when the viewport resizes (e.g. phone orientation change).
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pageBaseSizeRef.current.width <= 0) return;
+      const clamped = clampZoomTransform(
+        viewTransformRef.current,
+        getViewportMetrics(),
+        MIN_PDF_ZOOM,
+        MAX_PDF_ZOOM
+      );
+      commitViewTransform(clamped);
+    });
+    observer.observe(vp);
+    return () => observer.disconnect();
+  }, [commitViewTransform, getViewportMetrics]);
+
   const renderPage = useCallback(async () => {
     if (!pdfDoc || !canvasRef.current || !pageCount) return;
     if (renderTaskRef.current) {
@@ -436,32 +626,78 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       renderTaskRef.current = null;
     }
     try {
-      setRenderingPage(true);
+      const isNewPage = lastRenderedPageRef.current !== page;
+      if (isNewPage) {
+        setRenderingPage(true);
+      }
       setError('');
       const pdfPage = await pdfDoc.getPage(page);
       const effectiveRotation = computePdfPageRotation(pdfPage.rotate, rotation[page] || 0);
       const base = pdfPage.getViewport({ scale: 1, rotation: effectiveRotation });
-      const availableWidth = Math.max(260, Math.min(window.innerWidth - 24, 920));
-      const scale = Math.min(3.2, (availableWidth / base.width) * zoom);
-      const viewport = pdfPage.getViewport({ scale, rotation: effectiveRotation });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas unavailable');
-      canvas.width = Math.ceil(viewport.width * dpr);
-      canvas.height = Math.ceil(viewport.height * dpr);
-      canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      context.fillStyle = '#FFFFFF';
-      context.fillRect(0, 0, viewport.width, viewport.height);
-      const task = pdfPage.render({ canvasContext: context, viewport });
+      const vp = viewportRef.current;
+      const vpW = vp?.clientWidth || window.innerWidth || 390;
+      const vpH = vp?.clientHeight || Math.max(320, window.innerHeight - 170);
+      const maxW = Math.max(240, Math.min(vpW - 24, 920));
+      const maxH = Math.max(240, vpH - 24);
+      const fitScale = Math.min(maxW / Math.max(1, base.width), maxH / Math.max(1, base.height));
+      const baseViewport = pdfPage.getViewport({ scale: fitScale, rotation: effectiveRotation });
+      const baseW = Math.max(1, Math.round(baseViewport.width));
+      const baseH = Math.max(1, Math.round(baseViewport.height));
+
+      const sizeChanged =
+        pageBaseSizeRef.current.width !== baseW || pageBaseSizeRef.current.height !== baseH;
+      if (sizeChanged) {
+        pageBaseSizeRef.current = { width: baseW, height: baseH };
+        setPageBaseSize({ width: baseW, height: baseH });
+      }
+      if (isNewPage) {
+        lastRenderedPageRef.current = page;
+        resetPdfZoom({ width: baseW, height: baseH });
+      } else if (sizeChanged) {
+        const clamped = clampZoomTransform(
+          viewTransformRef.current,
+          getViewportMetrics({ width: baseW, height: baseH }),
+          MIN_PDF_ZOOM,
+          MAX_PDF_ZOOM
+        );
+        commitViewTransform(clamped);
+      }
+
+      const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const qualityBoost = isNewPage ? 1 : renderZoomQuality;
+      const maxCanvasPixels = 2400;
+      const maxScaleCap = maxCanvasPixels / Math.max(1, baseW, baseH);
+      const effectiveDpr = Math.min(baseDpr * qualityBoost, Math.max(1, maxScaleCap));
+      const renderViewport = pdfPage.getViewport({
+        scale: fitScale * effectiveDpr,
+        rotation: effectiveRotation,
+      });
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = Math.max(1, Math.ceil(renderViewport.width));
+      offscreen.height = Math.max(1, Math.ceil(renderViewport.height));
+      const offCtx = offscreen.getContext('2d');
+      if (!offCtx) throw new Error('Canvas unavailable');
+      offCtx.fillStyle = '#FFFFFF';
+      offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
+
+      const task = pdfPage.render({ canvasContext: offCtx, viewport: renderViewport });
       renderTaskRef.current = task;
       await task.promise;
       if (renderTaskRef.current === task) {
         renderTaskRef.current = null;
       }
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.width = offscreen.width;
+      canvas.height = offscreen.height;
+      canvas.style.width = `${baseW}px`;
+      canvas.style.height = `${baseH}px`;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas unavailable');
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.drawImage(offscreen, 0, 0);
       setRenderingPage(false);
     } catch (e: unknown) {
       const name = (e as { name?: string })?.name;
@@ -469,7 +705,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       setError(e instanceof Error ? e.message : 'Page render failed.');
       setRenderingPage(false);
     }
-  }, [pdfDoc, page, pageCount, rotation, zoom]);
+  }, [commitViewTransform, getViewportMetrics, page, pageCount, pdfDoc, renderZoomQuality, resetPdfZoom, rotation]);
 
   useEffect(() => {
     void renderPage();
@@ -723,6 +959,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const animateCurlToPage = useCallback(
     async (targetPageNo: number) => {
       if (targetPageNo === page) return;
+      if (viewTransformRef.current.scale > 1.05) {
+        resetPdfZoom();
+      }
       if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract) {
         setPage(targetPageNo);
         return;
@@ -805,6 +1044,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       pdfDoc,
       renderTargetPageCanvas,
       renderingPage,
+      resetPdfZoom,
       showExtract,
       snapshotCurrentPageCanvas,
     ]
@@ -812,7 +1052,16 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
 
   const beginCurlDrag = useCallback(
     async (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract || zoom > 1.2) {
+      if (
+        !pdfDoc ||
+        initialLoading ||
+        renderingPage ||
+        arrangeMode ||
+        showExtract ||
+        viewTransformRef.current.scale > 1.05 ||
+        activePointersRef.current.size >= 2 ||
+        pinchRef.current
+      ) {
         return false;
       }
       const rect = canvasRef.current?.getBoundingClientRect();
@@ -879,6 +1128,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         // ignore synthetic events
       }
       event.preventDefault();
+      event.stopPropagation();
       drawCurlSession(session);
 
       const renderedTarget = await renderTargetPageCanvas(targetPage, snap.width, snap.height, snap.dpr);
@@ -902,7 +1152,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       renderingPage,
       showExtract,
       snapshotCurrentPageCanvas,
-      zoom,
     ]
   );
 
@@ -1212,22 +1461,73 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setRedoHistory((prev) => prev.slice(0, -1));
   };
 
+  /**
+   * Copies pages into `output`. For normal PDFs this uses vector pdf-lib copying.
+   * For password-protected PDFs unlocked via pdfjs-dist, rasterizes decrypted pages
+   * cleanly at high resolution so edits, extractions, and merges succeed without encryption errors.
+   */
+  const appendSourcePagesToPdf = async (
+    output: PDFDocument,
+    targetPageNumbers: number[]
+  ): Promise<void> => {
+    if (!bytes) throw new Error('PDF data is not ready.');
+    if (!isPasswordProtected) {
+      try {
+        const sourcePdf = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
+        const copiedPages = await output.copyPages(
+          sourcePdf,
+          targetPageNumbers.map((pageNo) => pageNo - 1)
+        );
+        copiedPages.forEach((copiedPage) => output.addPage(copiedPage));
+        return;
+      } catch (err) {
+        if (!isEncryptedPdfLibError(err) || !pdfDoc) {
+          throw err;
+        }
+      }
+    }
+    if (!pdfDoc) {
+      throw new Error('Unlock the password-protected PDF before saving.');
+    }
+    for (const pageNo of targetPageNumbers) {
+      const pdfPage = await pdfDoc.getPage(pageNo);
+      const baseViewport = pdfPage.getViewport({ scale: 1 });
+      const maxEdge = Math.max(baseViewport.width, baseViewport.height, 1);
+      const renderScale = Math.min(2.2, 2000 / maxEdge);
+      const renderViewport = pdfPage.getViewport({ scale: renderScale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(renderViewport.width));
+      canvas.height = Math.max(1, Math.ceil(renderViewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable for PDF export.');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await pdfPage.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      const binary = window.atob(dataUrl.split(',')[1]);
+      const jpgBytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+      const embedded = await output.embedJpg(jpgBytes);
+      const newPage = output.addPage([baseViewport.width, baseViewport.height]);
+      newPage.drawImage(embedded, {
+        x: 0,
+        y: 0,
+        width: baseViewport.width,
+        height: baseViewport.height,
+      });
+    }
+  };
+
   const savePdf = async (mode: 'original' | 'new') => {
-    if (!bytes || saving) return;
+    if (!bytes || saving || passwordPromptOpen) return;
     setSaving(true);
     setError('');
     try {
-      const sourcePdf = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
       const pdf = await PDFDocument.create();
       const originalPageNumbers = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
       if (!originalPageNumbers.length) {
         throw new Error('At least one page must remain in the PDF.');
       }
-      const copiedPages = await pdf.copyPages(
-        sourcePdf,
-        originalPageNumbers.map((pageNo) => pageNo - 1)
-      );
-      copiedPages.forEach((copiedPage) => pdf.addPage(copiedPage));
+      await appendSourcePagesToPdf(pdf, originalPageNumbers);
 
       const fontCache = new Map<FontKey, Awaited<ReturnType<PDFDocument['embedFont']>>>();
       const getFont = async (name: FontKey) => {
@@ -1366,7 +1666,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const extractSelectedPages = async () => {
-    if (!bytes || saving) return;
+    if (!bytes || saving || passwordPromptOpen) return;
     const selected = pageOrder.filter(
       (pageNo) => extractPages.includes(pageNo) && !deletedPages.includes(pageNo)
     );
@@ -1377,19 +1677,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setSaving(true);
     setError('');
     try {
-      const source = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
       const output = await PDFDocument.create();
-      const copied = await output.copyPages(
-        source,
-        selected.map((pageNo) => pageNo - 1)
-      );
-      copied.forEach((p, index) => {
+      await appendSourcePagesToPdf(output, selected);
+      output.getPages().forEach((p, index) => {
         const originalNo = selected[index];
         const turn = rotation[originalNo] || 0;
         if (turn) {
           p.setRotation(degrees(computePdfPageRotation(p.getRotation().angle, turn)));
         }
-        output.addPage(p);
       });
       const saved = await output.save();
       const outBytes = new Uint8Array(saved.length);
@@ -1407,24 +1702,20 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const mergeSelectedFiles = async (files: FileList | null) => {
-    if (!files?.length || !bytes || saving) return;
+    if (!files?.length || !bytes || saving || passwordPromptOpen) return;
     setSaving(true);
     setError('');
     try {
       const output = await PDFDocument.create();
-      const current = await PDFDocument.load(bytes.slice(0), { updateMetadata: false });
       const keptPages = pageOrder.filter((n) => !deletedPages.includes(n));
-      const currentPages = await output.copyPages(
-        current,
-        keptPages.map((n) => n - 1)
-      );
-      currentPages.forEach((p, index) => {
+      await appendSourcePagesToPdf(output, keptPages);
+      const baseCount = output.getPageCount();
+      output.getPages().forEach((p, index) => {
         const originalNo = keptPages[index];
         const turn = rotation[originalNo] || 0;
         if (turn) {
           p.setRotation(degrees(computePdfPageRotation(p.getRotation().angle, turn)));
         }
-        output.addPage(p);
       });
       for (const file of Array.from(files)) {
         if (!isPdfFile(file.name, file.type)) continue;
@@ -1432,7 +1723,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         const pages = await output.copyPages(input, input.getPageIndices());
         pages.forEach((p) => output.addPage(p));
       }
-      if (output.getPageCount() <= currentPages.length) {
+      if (output.getPageCount() <= baseCount) {
         throw new Error('Select at least one valid PDF file to merge.');
       }
       const saved = await output.save();
@@ -1645,7 +1936,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold truncate">{fileName}</p>
           <p className="text-[10px] text-white/60 tabular-nums truncate">
-            {pageCount} {pageCount === 1 ? 'page' : 'pages'} · {Math.round(zoom * 100)}%
+            {passwordPromptOpen
+              ? 'Password protected'
+              : `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} · ${Math.round(zoom * 100)}%${isPasswordProtected ? ' · Unlocked' : ''}`}
           </p>
         </div>
         <button
@@ -1661,7 +1954,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button
           type="button"
           onClick={() => void savePdf('new')}
-          disabled={saving || initialLoading}
+          disabled={saving || initialLoading || passwordPromptOpen}
           className="px-2.5 sm:px-3 py-2 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-xs font-bold disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <Save size={14} className="inline mr-1" />
@@ -1820,22 +2113,31 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 />
               </label>
             </div>
-            <div className="flex items-center gap-3 mt-3">
+            <div className="flex items-center gap-2 mt-3">
               <button
                 type="button"
-                onClick={() => setZoom((v) => Math.max(0.6, +(v - 0.15).toFixed(2)))}
+                onClick={() => zoomPdfBy(-0.25)}
                 className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs"
               >
                 − Zoom
               </button>
-              <span className="text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+              <span className="text-xs tabular-nums min-w-[40px] text-center">{Math.round(zoom * 100)}%</span>
               <button
                 type="button"
-                onClick={() => setZoom((v) => Math.min(3.2, +(v + 0.15).toFixed(2)))}
+                onClick={() => zoomPdfBy(0.25)}
                 className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs"
               >
                 + Zoom
               </button>
+              {zoom > 1.02 && (
+                <button
+                  type="button"
+                  onClick={() => resetPdfZoom()}
+                  className="px-2.5 py-2 rounded-lg bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 text-xs font-semibold ml-auto"
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2137,10 +2439,178 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         ))}
       </div>
 
-      <main className="flex-1 min-h-0 overflow-auto bg-[#374151] px-3 py-5 flex justify-center items-start relative">
-        {initialLoading && <p className="text-xs text-white/70 mt-10">Loading PDF page…</p>}
+      <main
+        ref={viewportRef}
+        data-testid="pdf-viewport"
+        data-scale={viewTransform.scale}
+        data-tx={viewTransform.tx}
+        data-ty={viewTransform.ty}
+        className="flex-1 min-h-0 overflow-hidden bg-[#374151] relative touch-none select-none"
+        onWheel={(event) => {
+          event.preventDefault();
+          zoomPdfBy(event.deltaY < 0 ? 0.25 : -0.25, getViewportLocalPoint(event.clientX, event.clientY));
+        }}
+        onPointerDownCapture={(event) => {
+          if (event.pointerType === 'mouse' && event.button !== 0) return;
+          if ((event.target as HTMLElement | null)?.closest('button')) return;
+          const pt = getViewportLocalPoint(event.clientX, event.clientY);
+          activePointersRef.current.set(event.pointerId, pt);
+
+          if (activePointersRef.current.size >= 2) {
+            // Cancel any single-finger draw, pan, object drag, or curl when 2nd finger lands
+            pointerRef.current = null;
+            setDraftStroke(null);
+            objectDragRef.current = null;
+            panRef.current = null;
+            if (curlSessionRef.current) clearRealisticCurl();
+
+            const entries = Array.from(activePointersRef.current.entries());
+            pinchRef.current = {
+              startTransform: viewTransformRef.current,
+              pointerA: entries[0][0],
+              startA: entries[0][1],
+              pointerB: entries[1][0],
+              startB: entries[1][1],
+            };
+            try {
+              event.currentTarget.setPointerCapture(entries[0][0]);
+            } catch {
+              // ignore synthetic events
+            }
+            try {
+              event.currentTarget.setPointerCapture(entries[1][0]);
+            } catch {
+              // ignore synthetic events
+            }
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onPointerMoveCapture={(event) => {
+          if (!activePointersRef.current.has(event.pointerId)) return;
+          const pt = getViewportLocalPoint(event.clientX, event.clientY);
+          activePointersRef.current.set(event.pointerId, pt);
+
+          if (pinchRef.current && activePointersRef.current.size >= 2) {
+            const a = activePointersRef.current.get(pinchRef.current.pointerA);
+            const b = activePointersRef.current.get(pinchRef.current.pointerB);
+            if (a && b) {
+              const next = applyPinchGesture(
+                pinchRef.current.startTransform,
+                pinchRef.current.startA,
+                pinchRef.current.startB,
+                a,
+                b,
+                getViewportMetrics(),
+                MIN_PDF_ZOOM,
+                MAX_PDF_ZOOM
+              );
+              commitViewTransform(next);
+            }
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onPointerUpCapture={(event) => {
+          activePointersRef.current.delete(event.pointerId);
+          if (pinchRef.current && activePointersRef.current.size < 2) {
+            pinchRef.current = null;
+            // Seamlessly hand off to single-finger pan if 1 finger stays down while zoomed
+            if (
+              activePointersRef.current.size === 1 &&
+              tool === 'hand' &&
+              viewTransformRef.current.scale > 1.02
+            ) {
+              const remaining = Array.from(activePointersRef.current.entries())[0];
+              panRef.current = {
+                pointerId: remaining[0],
+                startTransform: viewTransformRef.current,
+                startPoint: remaining[1],
+              };
+            }
+          }
+        }}
+        onPointerCancelCapture={(event) => {
+          activePointersRef.current.delete(event.pointerId);
+          if (pinchRef.current && activePointersRef.current.size < 2) {
+            pinchRef.current = null;
+          }
+          if (panRef.current?.pointerId === event.pointerId) {
+            panRef.current = null;
+          }
+        }}
+        onPointerDown={(event) => {
+          if (event.pointerType === 'mouse' && event.button !== 0) return;
+          if ((event.target as HTMLElement | null)?.closest('button')) return;
+          if (pinchRef.current || activePointersRef.current.size >= 2) return;
+          if (tool !== 'hand' || curlSessionRef.current) return;
+
+          const pt = getViewportLocalPoint(event.clientX, event.clientY);
+          const now = Date.now();
+          if (now - lastTapRef.current < 280) {
+            lastTapRef.current = 0;
+            const current = viewTransformRef.current;
+            if (current.scale > 1.05) {
+              resetPdfZoom();
+            } else {
+              const next = zoomAroundFocalPoint(
+                current,
+                2.25,
+                pt,
+                getViewportMetrics(),
+                MIN_PDF_ZOOM,
+                MAX_PDF_ZOOM
+              );
+              commitViewTransform(next);
+            }
+            return;
+          }
+          lastTapRef.current = now;
+
+          if (viewTransformRef.current.scale > 1.02) {
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } catch {
+              // ignore synthetic events
+            }
+            panRef.current = {
+              pointerId: event.pointerId,
+              startTransform: viewTransformRef.current,
+              startPoint: pt,
+            };
+          }
+        }}
+        onPointerMove={(event) => {
+          if (pinchRef.current || activePointersRef.current.size >= 2) return;
+          if (panRef.current && panRef.current.pointerId === event.pointerId) {
+            const pt = getViewportLocalPoint(event.clientX, event.clientY);
+            const next = applyPanGesture(
+              panRef.current.startTransform,
+              panRef.current.startPoint,
+              pt,
+              getViewportMetrics(),
+              MIN_PDF_ZOOM,
+              MAX_PDF_ZOOM
+            );
+            commitViewTransform(next);
+          }
+        }}
+        onPointerUp={(event) => {
+          if (panRef.current?.pointerId === event.pointerId) {
+            panRef.current = null;
+          }
+        }}
+        onPointerCancel={(event) => {
+          if (panRef.current?.pointerId === event.pointerId) {
+            panRef.current = null;
+          }
+        }}
+      >
+        {initialLoading && (
+          <p className="text-xs text-white/70 absolute inset-x-0 top-10 text-center">Loading PDF page…</p>
+        )}
         {error && (
-          <div className="max-w-md text-xs text-red-100 bg-red-950/80 border border-red-400/30 p-3 rounded-xl flex items-center gap-2 mb-2">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[40] w-[min(420px,calc(100%-1.5rem))] text-xs text-red-100 bg-red-950/90 border border-red-400/30 p-3 rounded-xl flex items-center gap-2 shadow-xl">
             <span className="flex-1">{error}</span>
             <button
               type="button"
@@ -2151,12 +2621,25 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             </button>
           </div>
         )}
+        {zoom > 1.05 && !initialLoading && (
+          <button
+            type="button"
+            onClick={() => resetPdfZoom()}
+            className="absolute bottom-3 right-3 z-[40] rounded-lg bg-[#0F172A]/90 border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-lg hover:bg-[#1E293B] tabular-nums"
+            aria-label="Reset PDF zoom"
+          >
+            {Math.round(zoom * 100)}% · Fit
+          </button>
+        )}
         <div
           data-testid="pdf-editor-stage"
-          className="relative my-auto shadow-2xl origin-top-left"
+          className="absolute top-0 left-0 shadow-2xl will-change-transform"
           style={{
             display: initialLoading ? 'none' : 'block',
-            transform: pinchPreviewScale !== 1 ? `scale(${pinchPreviewScale})` : undefined,
+            width: pageBaseSize.width > 0 ? `${pageBaseSize.width}px` : undefined,
+            height: pageBaseSize.height > 0 ? `${pageBaseSize.height}px` : undefined,
+            transform: `translate3d(${viewTransform.tx}px, ${viewTransform.ty}px, 0) scale(${viewTransform.scale})`,
+            transformOrigin: '0 0',
           }}
         >
           <canvas ref={canvasRef} className="block bg-white" />
@@ -2178,48 +2661,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           )}
           <div
             className="absolute inset-0 touch-none"
-            onTouchStart={(e) => {
-              if (e.touches.length === 2) {
-                // Cancel any accidental single-finger stroke or curl when 2nd finger lands
-                pointerRef.current = null;
-                setDraftStroke(null);
-                if (curlSessionRef.current) clearRealisticCurl();
-                const dx = e.touches[0].clientX - e.touches[1].clientX;
-                const dy = e.touches[0].clientY - e.touches[1].clientY;
-                pinchRef.current = {
-                  distance: Math.max(1, Math.hypot(dx, dy)),
-                  startZoom: zoom,
-                  latestZoom: zoom,
-                };
-              }
-            }}
-            onTouchMove={(e) => {
-              if (e.touches.length === 2 && pinchRef.current) {
-                e.preventDefault();
-                const dx = e.touches[0].clientX - e.touches[1].clientX;
-                const dy = e.touches[0].clientY - e.touches[1].clientY;
-                const distance = Math.hypot(dx, dy);
-                const nextZoom = Math.max(
-                  0.6,
-                  Math.min(3.2, (pinchRef.current.startZoom * distance) / pinchRef.current.distance)
-                );
-                pinchRef.current.latestZoom = nextZoom;
-                setPinchPreviewScale(nextZoom / pinchRef.current.startZoom);
-              }
-            }}
-            onTouchEnd={(e) => {
-              if (e.touches.length < 2 && pinchRef.current) {
-                const finalZoom = +pinchRef.current.latestZoom.toFixed(2);
-                pinchRef.current = null;
-                setPinchPreviewScale(1);
-                setZoom(finalZoom);
-              }
-            }}
-            onTouchCancel={() => {
-              pinchRef.current = null;
-              setPinchPreviewScale(1);
-            }}
             onPointerDown={(e) => {
+              if (pinchRef.current || activePointersRef.current.size >= 2) return;
               if (tool === 'text') addTextAt(e);
               else if (tool === 'signature') addTextAt(e, true);
               else if (tool === 'hand') {
@@ -2393,7 +2836,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         <button
           type="button"
           onClick={() => setConfirmSaveOriginal(true)}
-          disabled={saving || initialLoading}
+          disabled={saving || initialLoading || passwordPromptOpen}
           className="px-3 py-2 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-xs font-bold disabled:opacity-50 whitespace-nowrap"
         >
           <Check size={14} className="inline mr-1" />
@@ -2847,6 +3290,88 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               </button>
             </div>
           </section>
+        </div>
+      )}
+
+      {passwordPromptOpen && (
+        <div
+          data-testid="pdf-password-modal"
+          className="absolute inset-0 z-[132] bg-[#0B1220]/85 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop"
+        >
+          <form
+            onSubmit={submitPdfPassword}
+            className="w-full max-w-sm rounded-2xl bg-[#172033] border border-white/15 text-white p-5 shadow-2xl space-y-4 animate-modal-pop"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-500/15 border border-teal-400/25 flex items-center justify-center text-teal-300 shrink-0">
+                <Lock size={19} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-white">Password Protected PDF</h3>
+                <p className="text-xs text-white/65 mt-0.5 truncate" title={fileName}>
+                  {fileName}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-white/75 leading-relaxed">
+              Enter the password to unlock and view this PDF document.
+            </p>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pdf-unlock-password" className="block text-[11px] font-semibold text-white/75">
+                PDF Password
+              </label>
+              <div className="relative">
+                <input
+                  id="pdf-unlock-password"
+                  type={showPasswordText ? 'text' : 'password'}
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="Enter PDF password"
+                  autoFocus
+                  autoComplete="off"
+                  className="w-full rounded-xl bg-[#0F172A] border border-white/15 focus:border-teal-400 focus:outline-none px-3.5 py-2.5 pr-10 text-sm text-white placeholder:text-white/35"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordText((v) => !v)}
+                  aria-label={showPasswordText ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10"
+                >
+                  {showPasswordText ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              {passwordError && (
+                <p
+                  role="alert"
+                  className="text-xs text-red-300 bg-red-950/60 border border-red-400/30 rounded-lg px-2.5 py-1.5"
+                >
+                  {passwordError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white/75 hover:text-white hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={unlockingPdf}
+                className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {unlockingPdf ? 'Unlocking…' : 'Unlock PDF'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

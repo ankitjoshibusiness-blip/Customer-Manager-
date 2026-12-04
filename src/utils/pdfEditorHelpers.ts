@@ -56,3 +56,38 @@ export function needsUnicodeRasterization(text: string): boolean {
   }
   return false;
 }
+
+export const PDF_PASSWORD_REASON = {
+  NEED_PASSWORD: 1,
+  INCORRECT_PASSWORD: 2,
+} as const;
+
+export function getPdfPasswordPromptMessage(reason: number): string {
+  if (reason === PDF_PASSWORD_REASON.INCORRECT_PASSWORD) {
+    return 'Incorrect password. Please check and try again.';
+  }
+  return '';
+}
+
+export function isPdfPasswordError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown; message?: unknown };
+  if (err.name === 'PasswordException') return true;
+  if (
+    err.code === PDF_PASSWORD_REASON.NEED_PASSWORD ||
+    err.code === PDF_PASSWORD_REASON.INCORRECT_PASSWORD
+  ) {
+    return true;
+  }
+  const msg = typeof err.message === 'string' ? err.message.toLowerCase() : '';
+  return msg.includes('password') || msg.includes('encrypted');
+}
+
+export function isEncryptedPdfLibError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const msg = typeof (error as { message?: unknown }).message === 'string'
+    ? ((error as { message: string }).message).toLowerCase()
+    : '';
+  return msg.includes('encrypted') || msg.includes('password');
+}
+

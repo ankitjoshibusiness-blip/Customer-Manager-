@@ -26,15 +26,17 @@ export const EmiCalculator: React.FC = () => {
   const t = (en: string, gu: string) => (gujarati ? gu : en);
 
   const principal = Math.max(0, parseFloat(loanText) || 0);
-  const rate = Math.max(0, parseFloat(rateText) || 0);
+  const rate = Math.min(100, Math.max(0, parseFloat(rateText) || 0));
   const tenureValue = Math.max(1, parseInt(tenureText, 10) || 1);
   const months = Math.min(480, Math.max(1, tenureValue * (tenureUnit === 'years' ? 12 : 1)));
   const years = months / 12;
   const monthlyRate = rate / 1200;
 
   const emi = useMemo(() => {
+    if (principal <= 0) return 0;
     if (monthlyRate === 0) return principal / months;
     const factor = Math.pow(1 + monthlyRate, months);
+    if (!Number.isFinite(factor) || factor <= 1) return principal * monthlyRate;
     return (principal * monthlyRate * factor) / (factor - 1);
   }, [principal, monthlyRate, months]);
 

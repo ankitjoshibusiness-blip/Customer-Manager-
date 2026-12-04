@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  PDF_PASSWORD_REASON,
   buildEditedPdfFileName,
   computePdfPageRotation,
   cssToPdfRotationDegrees,
+  getPdfPasswordPromptMessage,
+  isEncryptedPdfLibError,
   isPdfFile,
+  isPdfPasswordError,
   needsUnicodeRasterization,
   stripPdfExtension,
 } from './pdfEditorHelpers';
@@ -49,4 +53,20 @@ test('needsUnicodeRasterization flags Gujarati/Hindi/emoji text so pdf-lib never
   assert.equal(needsUnicodeRasterization('મંજૂર - લોન ફોર્મ'), true);
   assert.equal(needsUnicodeRasterization('अनुमोदित'), true);
   assert.equal(needsUnicodeRasterization('₹ 1,00,000'), true);
+});
+
+test('getPdfPasswordPromptMessage distinguishes initial prompt from incorrect password retry', () => {
+  assert.equal(getPdfPasswordPromptMessage(PDF_PASSWORD_REASON.NEED_PASSWORD), '');
+  assert.match(getPdfPasswordPromptMessage(PDF_PASSWORD_REASON.INCORRECT_PASSWORD), /incorrect password/i);
+});
+
+test('isPdfPasswordError and isEncryptedPdfLibError detect password/encryption failures cleanly', () => {
+  assert.equal(isPdfPasswordError({ name: 'PasswordException', code: 1, message: 'No password given' }), true);
+  assert.equal(isPdfPasswordError({ name: 'PasswordException', code: 2, message: 'Incorrect Password' }), true);
+  assert.equal(isPdfPasswordError(new Error('Invalid PDF structure')), false);
+  assert.equal(
+    isEncryptedPdfLibError(new Error('Input document to `PDFDocument.load` is encrypted.')),
+    true
+  );
+  assert.equal(isEncryptedPdfLibError(new Error('Network failure')), false);
 });
