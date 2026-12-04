@@ -1737,6 +1737,23 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               className="absolute inset-0 block w-full h-full object-fill bg-white"
             />
           )}
+          {pageCurl && pageCurl.progress > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 z-[1]"
+              style={{
+                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 1)}%`,
+                width: `${Math.max(7, pageCurl.progress * 22)}%`,
+                background: pageCurl.direction === 'next'
+                  ? 'linear-gradient(90deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))'
+                  : 'linear-gradient(270deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))',
+                opacity: Math.min(0.9, pageCurl.progress * 1.25),
+                filter: 'blur(9px)',
+                transform: `scaleX(${0.72 + pageCurl.progress * 0.5})`,
+                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
+              }}
+            />
+          )}
           <canvas
             ref={canvasRef}
             className="block bg-white"
@@ -1759,8 +1776,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                   ? 'linear-gradient(90deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))'
                   : 'linear-gradient(270deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))',
                 opacity: Math.min(0.95, pageCurl.progress * 1.15),
-                filter: 'blur(1px)',
-                borderRadius: pageCurl.direction === 'next' ? '55% 0 0 55%' : '0 55% 55% 0',
+                filter: 'blur(1.4px)',
+                borderRadius: pageCurl.direction === 'next' ? '58% 0 0 58%' : '0 58% 58% 0',
+                boxShadow: pageCurl.direction === 'next'
+                  ? '-10px 0 18px rgba(2,6,23,0.32), inset 7px 0 12px rgba(255,255,255,0.35)'
+                  : '10px 0 18px rgba(2,6,23,0.32), inset -7px 0 12px rgba(255,255,255,0.35)',
+                transform: `scaleY(${0.94 + pageCurl.progress * 0.06})`,
+                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
               }}
             />
           )}
