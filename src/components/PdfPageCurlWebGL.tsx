@@ -113,7 +113,8 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
     let buffer: WebGLBuffer | null = null;
     let indexBuffer: WebGLBuffer | null = null;
     let nextImage: HTMLImageElement | null = null;
-    let frame = 0;
+    let drawFrame = 0;
+    let draw: () => void = () => {};
 
     try {
       const vs = compile(gl.VERTEX_SHADER, vertexSource);
@@ -198,7 +199,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       gl.uniform1i(gl.getUniformLocation(program, 'u_current'), 0);
       gl.uniform1i(gl.getUniformLocation(program, 'u_next'), 1);
 
-      const draw = () => {
+      draw = () => {
         if (!program || !currentTexture || !nextTexture) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         output.width = Math.max(1, Math.round(width * dpr));
@@ -229,7 +230,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
     }
 
     return () => {
-      if (frame) cancelAnimationFrame(frame);
+      if (drawFrame) cancelAnimationFrame(drawFrame);
       if (currentTexture) gl.deleteTexture(currentTexture);
       if (nextTexture) gl.deleteTexture(nextTexture);
       if (buffer) gl.deleteBuffer(buffer);
