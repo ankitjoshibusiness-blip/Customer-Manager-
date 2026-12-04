@@ -41,7 +41,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       uniform float u_aspect;
       varying vec2 v_uv;
       varying float v_light;
-      varying float v_curl;
+      varying float v_curl;\n      varying float v_turn;
       void main() {
         float p = clamp(u_progress, 0.0, 1.0);
         float x = a_position.x;
