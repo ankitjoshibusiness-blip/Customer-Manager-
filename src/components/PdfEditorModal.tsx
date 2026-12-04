@@ -1760,6 +1760,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               currentCanvas={canvasRef.current}
               nextPageDataUrl={pageCurl.preview}
               progress={pageCurl.progress}
+              phase={pageCurl.phase}
               direction={pageCurl.direction}
               pointerX={pageCurl.pointerX}
               pointerY={pageCurl.pointerY}
