@@ -22,6 +22,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
   const outputRef = useRef<HTMLCanvasElement | null>(null);
   const drawRef = useRef<(() => void) | null>(null);
   const animatedProgressRef = useRef(progress);
+  const animatedProgressRef = useRef(progress);
   const latestRef = useRef({ progress, direction, pointerX, pointerY });
   latestRef.current = { progress, direction, pointerX, pointerY };
 
@@ -74,6 +75,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         gl_Position = vec4(clip, -z, 1.0);
         v_uv = a_uv;
         v_curl = t * influence;
+        v_turn = u_direction > 0.0 ? smoothstep(anchor - 0.012, anchor + 0.012, x) : (1.0 - smoothstep(anchor - 0.012, anchor + 0.012, x));
         v_light = 0.72 + 0.28 * cos(bend) + pointerInfluence * 0.08;
       }`;
 
@@ -81,22 +83,21 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       precision mediump float;
       uniform sampler2D u_current;
       uniform sampler2D u_next;
-      uniform float u_progress;
-      uniform float u_direction;
       varying vec2 v_uv;
-      varying float v_light;
       varying float v_curl;
+      varying float v_turn;
       void main() {
         vec4 front = texture2D(u_current, v_uv);
         vec4 under = texture2D(u_next, v_uv);
-        float edge = smoothstep(0.0, 0.035, v_curl);
-        vec3 paperBack = mix(vec3(0.97, 0.965, 0.94), under.rgb, 0.10);
-        vec3 page = mix(front.rgb, paperBack, step(0.985, v_curl));
-        float foldShade = 1.0 - v_curl * 0.30;
-        float foldHighlight = exp(-pow((v_curl - 0.52) * 12.0, 2.0)) * 0.22;
+        vec3 revealed = mix(front.rgb, under.rgb, v_turn);
+        vec3 paperBack = vec3(0.975, 0.968, 0.945);
+        float backSide = smoothstep(0.02, 0.30, v_curl) * v_turn;
+        vec3 page = mix(revealed, paperBack, backSide);
+        float foldShadow = exp(-abs(v_curl - 0.055) * 30.0) * 0.34;
+        float foldHighlight = exp(-pow((v_curl - 0.42) * 11.0, 2.0)) * 0.24;
+        float foldShade = 1.0 - v_curl * 0.22 - foldShadow;
         vec3 lit = page * foldShade + vec3(foldHighlight);
-        float reveal = smoothstep(0.0, 1.0, u_progress);
-        gl_FragColor = vec4(mix(under.rgb, lit, max(0.12, 1.0 - reveal * 0.12)), 1.0);
+        gl_FragColor = vec4(lit, 1.0);
       }`;
 
     const compile = (type: number, source: string) => {
@@ -222,12 +223,13 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         gl.bindTexture(gl.TEXTURE_2D, currentTexture);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, nextTexture);
-        gl.uniform1f(gl.getUniformLocation(program, 'u_progress'), progress);
+        gl.uniform1f(gl.getUniformLocation(program, 'u_progress'), animatedProgressRef.current);
         gl.uniform1f(gl.getUniformLocation(program, 'u_direction'), direction === 'next' ? 1 : -1);
         gl.uniform2f(gl.getUniformLocation(program, 'u_pointer'), pointerX, pointerY);
         gl.uniform1f(gl.getUniformLocation(program, 'u_aspect'), width / Math.max(1, height));
         gl.drawElements(gl.TRIANGLES, 64 * 64 * 6, gl.UNSIGNED_SHORT, 0);
       };
+      drawRef.current = draw;
       draw();
     } catch (error) {
       // A WebGL failure leaves the regular PDF canvas visible as a safe fallback.
@@ -243,7 +245,27 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       if (program) gl.deleteProgram(program);
       nextImage = null;
     };
-  }, [currentCanvas, nextPageDataUrl, progress, direction, pointerX, pointerY, width, height]);
+  }, [currentCanvas, nextPageDataUrl, width, height]);
+
+  useEffect(() => {
+    if (phase === 'dragging') {
+      animatedProgressRef.current = progress;
+      drawRef.current?.();
+      return;
+    }
+    const from = animatedProgressRef.current;
+    const startedAt = performance.now();
+    let raf = 0;
+    const animate = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / 300);
+      const eased = 1 - Math.pow(1 - t, 3);
+      animatedProgressRef.current = from + (progress - from) * eased;
+      drawRef.current?.();
+      if (t < 1) raf = requestAnimationFrame(animate);
+    };
+    raf = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(raf);
+  }, [progress, phase, direction, pointerX, pointerY]);
 
   return <canvas ref={outputRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[3]" />;
 };
