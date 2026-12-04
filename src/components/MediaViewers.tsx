@@ -687,6 +687,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 }) => {
   const isImage = mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
   const isPdf = mimeType.toLowerCase().includes('pdf') || /\.pdf$/i.test(name);
+  const pdfForwardedRef = useRef(false);
+  useEffect(() => {
+    if (isPdf && !pdfForwardedRef.current) {
+      pdfForwardedRef.current = true;
+      onEditPdf?.();
+    }
+  }, [isPdf, onEditPdf]);
   const [pdfDocument, setPdfDocument] = useState<any>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -818,7 +825,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   }, [isPdf, transform.scale, settledQualityScale]);
 
   useEffect(() => {
-    if (!isPdf) return;
+    if (!isPdf || onEditPdf) return;
     let active = true;
     let loadedDocument: any = null;
     setLoading(true);
@@ -1145,6 +1152,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       setSharing(false);
     }
   };
+
+  // Never render the legacy PDF preview. All PDFs are opened in PdfEditorModal.
+  if (isPdf) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-[#202124] flex items-center justify-center animate-modal-backdrop">
