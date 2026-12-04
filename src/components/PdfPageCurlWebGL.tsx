@@ -43,7 +43,8 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       uniform float u_aspect;
       varying vec2 v_uv;
       varying float v_light;
-      varying float v_curl;\n      varying float v_turn;
+      varying float v_curl;
+      varying float v_turn;
       void main() {
         float p = clamp(u_progress, 0.0, 1.0);
         float x = a_position.x;
@@ -53,7 +54,8 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         float curlWidth = 0.28;
         float distanceFromCrease = max(0.0, (u_direction > 0.0 ? x - anchor : anchor - x));
         float t = clamp(distanceFromCrease / curlWidth, 0.0, 1.0);
-        float pointerInfluence = clamp(1.0 - abs(y - (1.0 - u_pointer.y)) * 1.35, 0.0, 1.0);\n        float horizontalPull = clamp(1.0 - abs(x - u_pointer.x) * 1.4, 0.0, 1.0);
+        float pointerInfluence = clamp(1.0 - abs(y - (1.0 - u_pointer.y)) * 1.35, 0.0, 1.0);
+        float horizontalPull = clamp(1.0 - abs(x - u_pointer.x) * 1.4, 0.0, 1.0);
         float bend = t * 3.14159265;
         float radius = curlWidth * 0.5;
         float curvedX = radius * sin(bend);
@@ -236,7 +238,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
     }
 
     return () => {
-      drawRef.current = null;\n      if (drawFrame) cancelAnimationFrame(drawFrame);
+      drawRef.current = null;
       if (currentTexture) gl.deleteTexture(currentTexture);
       if (nextTexture) gl.deleteTexture(nextTexture);
       if (buffer) gl.deleteBuffer(buffer);
