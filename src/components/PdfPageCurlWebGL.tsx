@@ -19,6 +19,9 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
   currentCanvas, nextPageDataUrl, progress, direction, pointerX, pointerY, width, height,
 }) => {
   const outputRef = useRef<HTMLCanvasElement | null>(null);
+  const drawRef = useRef<(() => void) | null>(null);
+  const latestRef = useRef({ progress, direction, pointerX, pointerY });
+  latestRef.current = { progress, direction, pointerX, pointerY };
 
   useEffect(() => {
     const output = outputRef.current;
@@ -48,19 +51,19 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         float curlWidth = 0.28;
         float distanceFromCrease = max(0.0, (u_direction > 0.0 ? x - anchor : anchor - x));
         float t = clamp(distanceFromCrease / curlWidth, 0.0, 1.0);
-        float pointerInfluence = clamp(1.0 - abs(y - (1.0 - u_pointer.y)) * 1.35, 0.0, 1.0);
+        float pointerInfluence = clamp(1.0 - abs(y - (1.0 - u_pointer.y)) * 1.35, 0.0, 1.0);\n        float horizontalPull = clamp(1.0 - abs(x - u_pointer.x) * 1.4, 0.0, 1.0);
         float bend = t * 3.14159265;
         float radius = curlWidth * 0.5;
         float curvedX = radius * sin(bend);
         float depth = radius * (1.0 - cos(bend));
-        float influence = smoothstep(0.0, 0.18, p) * (0.72 + pointerInfluence * 0.28);
+        float influence = smoothstep(0.0, 0.18, p) * (0.62 + pointerInfluence * 0.24 + horizontalPull * 0.14);
         float finalX = x;
         if (u_direction > 0.0) {
           finalX = x - curvedX * influence;
         } else {
           finalX = x + curvedX * influence;
         }
-        float verticalWarp = (u_pointer.y - (1.0 - y)) * t * 0.055 * influence;
+        float verticalWarp = ((u_pointer.y - (1.0 - y)) * 0.055 + (u_pointer.x - x) * 0.018) * t * influence;
         float finalY = y + verticalWarp;
         float z = depth * influence * 1.7;
         vec2 clip = vec2(finalX * 2.0 - 1.0, (1.0 - finalY) * 2.0 - 1.0);
@@ -230,7 +233,7 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
     }
 
     return () => {
-      if (drawFrame) cancelAnimationFrame(drawFrame);
+      drawRef.current = null;\n      if (drawFrame) cancelAnimationFrame(drawFrame);
       if (currentTexture) gl.deleteTexture(currentTexture);
       if (nextTexture) gl.deleteTexture(nextTexture);
       if (buffer) gl.deleteBuffer(buffer);
