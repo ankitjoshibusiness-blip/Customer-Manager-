@@ -89,11 +89,13 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
       varying float v_turn;
       void main() {
         vec4 front = texture2D(u_current, v_uv);
-        vec4 under = texture2D(u_next, v_uv);
-        vec3 revealed = mix(front.rgb, under.rgb, v_turn);
+        // The next page is a separate, already-rendered layer behind this
+        // transparent WebGL canvas. Remove the portion that has turned away
+        // so the real next-page pixels can show through.
+        if (v_curl > 0.76) discard;
         vec3 paperBack = vec3(0.975, 0.968, 0.945);
-        float backSide = smoothstep(0.02, 0.30, v_curl) * v_turn;
-        vec3 page = mix(revealed, paperBack, backSide);
+        float backSide = smoothstep(0.035, 0.22, v_curl);
+        vec3 page = mix(front.rgb, paperBack, backSide);
         float foldShadow = exp(-abs(v_curl - 0.055) * 30.0) * 0.34;
         float foldHighlight = exp(-pow((v_curl - 0.42) * 11.0, 2.0)) * 0.24;
         float foldShade = 1.0 - v_curl * 0.22 - foldShadow;
