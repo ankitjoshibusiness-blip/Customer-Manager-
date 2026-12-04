@@ -26,6 +26,7 @@ import {
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PdfPageCurlWebGL } from './PdfPageCurlWebGL';
 import {
   BASE_PDF_EDIT_WIDTH,
   buildEditedPdfFileName,
@@ -1749,68 +1750,21 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               className="absolute inset-0 block w-full h-full object-fill bg-white"
             />
           )}
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 z-[1]"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 1)}%`,
-                width: `${Math.max(7, pageCurl.progress * 22)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))'
-                  : 'linear-gradient(270deg, rgba(2,6,23,0), rgba(2,6,23,0.18) 32%, rgba(2,6,23,0.34) 72%, rgba(2,6,23,0.08))',
-                opacity: Math.min(0.9, pageCurl.progress * 1.25),
-                filter: 'blur(9px)',
-                transform: `scaleX(${0.72 + pageCurl.progress * 0.5})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
-            />
-          )}
           <canvas
             ref={canvasRef}
             className="block bg-white"
-            style={pageCurl ? (() => {
-              const p = pageCurl.progress;
-              const w = pageCurl.width;
-              const h = pageCurl.height;
-              const lift = (0.5 - pageCurl.pointerY) * h * 0.18;
-              const bulge = Math.sin(p * Math.PI) * w * 0.12;
-              const topX = pageCurl.direction === 'next'
-                ? Math.max(0, w - p * w * 0.76 + lift)
-                : Math.min(w, p * w * 0.76 - lift);
-              const bottomX = pageCurl.direction === 'next' ? Math.max(0, w - p * w) : Math.min(w, p * w);
-              const controlX = (topX + bottomX) / 2 + (pageCurl.direction === 'next' ? bulge : -bulge);
-              const controlY = Math.max(0, Math.min(h, pageCurl.pointerY * h));
-              const clip = pageCurl.direction === 'next'
-                ? `path('M 0 0 L ${topX} 0 Q ${controlX} ${controlY} ${bottomX} ${h} L 0 ${h} Z')`
-                : `path('M ${topX} 0 L ${w} 0 L ${w} ${h} L ${bottomX} ${h} Q ${controlX} ${controlY} ${topX} 0 Z')`;
-              return {
-                clipPath: clip,
-                filter: p > 0 ? `drop-shadow(${pageCurl.direction === 'next' ? '-' : ''}${Math.round(4 + p * 13)}px 2px ${Math.round(5 + p * 13)}px rgba(2,6,23,${0.2 + p * 0.3}))` : 'none',
-                transition: pageCurl.phase === 'settling' ? 'clip-path 300ms cubic-bezier(0.2, 0.65, 0.3, 1), filter 300ms ease' : 'none',
-                backfaceVisibility: 'hidden',
-              };
-            })() : undefined}
+            style={pageCurl?.preview ? { visibility: 'hidden' } : undefined}
           />
-          {pageCurl && pageCurl.progress > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0"
-              style={{
-                [pageCurl.direction === 'next' ? 'right' : 'left']: `${Math.max(0, (1 - pageCurl.progress) * 100 - 3)}%`,
-                width: `${Math.max(3, pageCurl.progress * 13)}%`,
-                background: pageCurl.direction === 'next'
-                  ? 'linear-gradient(90deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))'
-                  : 'linear-gradient(270deg, rgba(15,23,42,0.02), rgba(15,23,42,0.22) 38%, rgba(255,255,255,0.78) 68%, rgba(15,23,42,0.16))',
-                opacity: Math.min(0.95, pageCurl.progress * 1.15),
-                filter: 'blur(1.4px)',
-                borderRadius: pageCurl.direction === 'next' ? '58% 0 0 58%' : '0 58% 58% 0',
-                boxShadow: pageCurl.direction === 'next'
-                  ? '-10px 0 18px rgba(2,6,23,0.32), inset 7px 0 12px rgba(255,255,255,0.35)'
-                  : '10px 0 18px rgba(2,6,23,0.32), inset -7px 0 12px rgba(255,255,255,0.35)',
-                transform: `scaleY(${0.94 + pageCurl.progress * 0.06})`,
-                transition: pageCurl.phase === 'settling' ? 'all 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              }}
+          {pageCurl?.preview && canvasRef.current && (
+            <PdfPageCurlWebGL
+              currentCanvas={canvasRef.current}
+              nextPageDataUrl={pageCurl.preview}
+              progress={pageCurl.progress}
+              direction={pageCurl.direction}
+              pointerX={pageCurl.pointerX}
+              pointerY={pageCurl.pointerY}
+              width={pageCurl.width}
+              height={pageCurl.height}
             />
           )}
           {renderingPage && !initialLoading && (
