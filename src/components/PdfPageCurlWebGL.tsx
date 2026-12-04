@@ -92,13 +92,17 @@ export const PdfPageCurlWebGL: React.FC<Props> = ({
         // The next page is a separate, already-rendered layer behind this
         // transparent WebGL canvas. Remove the portion that has turned away
         // so the real next-page pixels can show through.
-        if (v_curl > 0.76) discard;
-        vec3 paperBack = vec3(0.975, 0.968, 0.945);
-        float backSide = smoothstep(0.035, 0.22, v_curl);
+        // Keep only the narrow, physically visible curl strip opaque.
+        // Everything behind the turned-away sheet must be transparent so the
+        // already-rendered next PDF page (the layer below this canvas) shows
+        // continuously during the gesture, not only after the page settles.
+        float backSide = smoothstep(0.025, 0.13, v_curl);
+        if (v_curl > 0.19) discard;
+        vec3 paperBack = vec3(0.985, 0.981, 0.966);
         vec3 page = mix(front.rgb, paperBack, backSide);
-        float foldShadow = exp(-abs(v_curl - 0.055) * 30.0) * 0.34;
-        float foldHighlight = exp(-pow((v_curl - 0.42) * 11.0, 2.0)) * 0.24;
-        float foldShade = 1.0 - v_curl * 0.22 - foldShadow;
+        float foldShadow = exp(-abs(v_curl - 0.045) * 48.0) * 0.30;
+        float foldHighlight = exp(-pow((v_curl - 0.105) * 24.0, 2.0)) * 0.18;
+        float foldShade = 1.0 - v_curl * 0.42 - foldShadow;
         vec3 lit = page * foldShade + vec3(foldHighlight);
         gl_FragColor = vec4(lit, 1.0);
       }`;
