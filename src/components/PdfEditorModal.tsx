@@ -515,7 +515,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   };
 
   const beginPageCurl = async (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract || zoom !== 1) return false;
+    if (!pdfDoc || initialLoading || renderingPage || arrangeMode || showExtract) return false;
     const canvas = canvasRef.current;
     const rect = canvas?.getBoundingClientRect();
     if (!canvas || !rect || rect.width < 1 || rect.height < 1) return false;
