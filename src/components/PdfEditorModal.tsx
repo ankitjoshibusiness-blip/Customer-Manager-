@@ -100,7 +100,11 @@ type PageCurlState = {
   targetPage: number;
   pointerId: number;
   startX: number;
+  startY: number;
+  pointerX: number;
+  pointerY: number;
   width: number;
+  height: number;
   preview: string | null;
 };
 
@@ -537,7 +541,11 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       targetPage,
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
+      pointerX: x,
+      pointerY: y,
       width: rect.width,
+      height: rect.height,
       preview: null,
     };
     pageCurlRef.current = initial;
@@ -617,9 +625,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     const curl = pageCurlRef.current;
     if (curl && curl.pointerId === event.pointerId && curl.phase === 'dragging') {
       event.preventDefault();
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const pointerX = rect ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : curl.pointerX;
+      const pointerY = rect ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : curl.pointerY;
       const distance = curl.direction === 'next' ? curl.startX - event.clientX : event.clientX - curl.startX;
-      const progress = Math.max(0, Math.min(1, distance / Math.max(1, curl.width * 0.72)));
-      const next = { ...curl, progress };
+      const verticalLift = Math.max(0, (curl.startY - event.clientY) * 0.22);
+      const progress = Math.max(0, Math.min(1, (distance + verticalLift) / Math.max(1, curl.width * 0.72)));
+      const next = { ...curl, progress, pointerX, pointerY };
       pageCurlRef.current = next;
       setPageCurl(next);
       return;
@@ -1757,13 +1769,23 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           <canvas
             ref={canvasRef}
             className="block bg-white"
-            style={pageCurl ? {
-              transform: `perspective(1200px) rotateY(${(pageCurl.direction === 'next' ? -1 : 1) * pageCurl.progress * 155}deg)`,
-              transformOrigin: pageCurl.direction === 'next' ? '100% 100%' : '0% 100%',
-              transition: pageCurl.phase === 'settling' ? 'transform 300ms cubic-bezier(0.2, 0.65, 0.3, 1)' : 'none',
-              backfaceVisibility: 'hidden',
-              boxShadow: pageCurl.progress > 0 ? `0 0 ${Math.round(pageCurl.progress * 28)}px rgba(0,0,0,0.38)` : 'none',
-            } : undefined}
+            style={pageCurl ? (() => {
+              const p = pageCurl.progress;
+              const edge = pageCurl.direction === 'next' ? 100 - p * 100 : p * 100;
+              const lift = Math.max(-8, Math.min(8, (0.5 - pageCurl.pointerY) * 16));
+              const bulge = Math.sin(p * Math.PI) * 12;
+              const top = pageCurl.direction === 'next' ? Math.min(100, edge + p * 24 + lift) : Math.max(0, edge - p * 24 - lift);
+              const mid = pageCurl.direction === 'next' ? Math.min(100, edge + bulge) : Math.max(0, edge - bulge);
+              const clip = pageCurl.direction === 'next'
+                ? `polygon(0 0, ${top}% 0, ${mid}% 34%, ${edge}% 70%, ${Math.max(0, edge - p * 3)}% 100%, 0 100%)`
+                : `polygon(${top}% 0, 100% 0, 100% 100%, ${edge}% 100%, ${mid}% 70%, ${top}% 34%)`;
+              return {
+                clipPath: clip,
+                filter: p > 0 ? `drop-shadow(${pageCurl.direction === 'next' ? '-' : ''}${Math.round(4 + p * 13)}px 2px ${Math.round(5 + p * 13)}px rgba(2,6,23,${0.2 + p * 0.3}))` : 'none',
+                transition: pageCurl.phase === 'settling' ? 'clip-path 300ms cubic-bezier(0.2, 0.65, 0.3, 1), filter 300ms ease' : 'none',
+                backfaceVisibility: 'hidden',
+              };
+            })() : undefined}
           />
           {pageCurl && pageCurl.progress > 0 && (
             <div
