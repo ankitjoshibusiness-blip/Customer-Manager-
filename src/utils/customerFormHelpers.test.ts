@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildPhoneCallHref,
   hasCoApplicantContent,
+  isEmbeddedInIframe,
+  isLegacyAndroidWebViewWithoutDialer,
   isMarriedStatus,
   MARITAL_STATUS_OPTIONS,
   normalizeDialablePhone,
@@ -97,4 +99,20 @@ test('tryNativeDialerBridge invokes Android bridge when available and falls back
 
   assert.equal(tryNativeDialerBridge('9876543210', {}), false);
   assert.equal(tryNativeDialerBridge('', { AndroidDialer: { openDialer: () => true } }), false);
+});
+
+test('isEmbeddedInIframe and isLegacyAndroidWebViewWithoutDialer classify runtime accurately', () => {
+  const sameWin = {};
+  assert.equal(isEmbeddedInIframe({ self: sameWin, top: sameWin }), false);
+  assert.equal(isEmbeddedInIframe({ self: {}, top: {} }), true);
+
+  assert.equal(isLegacyAndroidWebViewWithoutDialer({}), false);
+  assert.equal(isLegacyAndroidWebViewWithoutDialer({ AndroidDownloader: {} }), true);
+  assert.equal(
+    isLegacyAndroidWebViewWithoutDialer({
+      AndroidDownloader: {},
+      AndroidDialer: { openDialer: () => true },
+    }),
+    false
+  );
 });

@@ -79,6 +79,46 @@ export interface NativeDialerHost {
     openDialer?: (phone: string) => boolean | void;
     dial?: (phone: string) => boolean | void;
   };
+  AndroidDownloader?: unknown;
+  AndroidFileDownloader?: unknown;
+  AndroidApp?: unknown;
+}
+
+/**
+ * Returns true if the current page is running inside an iframe (e.g., AI Studio preview).
+ */
+export function isEmbeddedInIframe(
+  win: { self?: unknown; top?: unknown } | undefined = typeof window !== 'undefined'
+    ? window
+    : undefined
+): boolean {
+  if (!win) return false;
+  try {
+    return win.self !== win.top;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Returns true when running inside an older CUBE Android WebView APK that exposes
+ * native Android bridges (Downloader/App) but does not yet have AndroidDialer or
+ * WebViewClient tel: interception, where navigating to tel: causes ERR_UNKNOWN_URL_SCHEME.
+ */
+export function isLegacyAndroidWebViewWithoutDialer(
+  host: NativeDialerHost | undefined = typeof window !== 'undefined'
+    ? (window as unknown as NativeDialerHost)
+    : undefined
+): boolean {
+  if (!host) return false;
+  const hasDialerBridge =
+    typeof host.AndroidDialer?.openDialer === 'function' ||
+    typeof host.AndroidDialer?.dial === 'function' ||
+    typeof host.Android?.openDialer === 'function' ||
+    typeof host.Android?.dial === 'function';
+  if (hasDialerBridge) return false;
+
+  return Boolean(host.AndroidDownloader || host.AndroidFileDownloader || host.AndroidApp);
 }
 
 /**
