@@ -41,6 +41,7 @@ import { BackupSettings } from './components/BackupSettings';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
+import { PhoneCallButton } from './components/PhoneCallButton';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
@@ -698,7 +699,13 @@ function AppContent() {
                             <p className="font-bold text-[15px] text-[#0F172A] truncate leading-snug">
                               {c.name}
                             </p>
-                            <div className="relative shrink-0 -mr-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
+                            <div className="relative flex items-center gap-1 shrink-0 -mr-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
+                              <PhoneCallButton
+                                phone={c.mobile}
+                                label={`Call ${c.name}`}
+                                size="xs"
+                                testId="dashboard-call-link"
+                              />
                               <button
                                 type="button"
                                 aria-label={`Actions for ${c.name}`}

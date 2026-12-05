@@ -19,7 +19,6 @@ import {
   MoreVertical,
   Move,
   Pencil,
-  Phone,
   Plus,
   RefreshCw,
   Share2,
@@ -76,7 +75,7 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
-import { buildPhoneCallHref, isMarriedStatus } from '../utils/customerFormHelpers';
+import { isMarriedStatus } from '../utils/customerFormHelpers';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
@@ -90,6 +89,7 @@ import {
   VideoViewerModal,
 } from './MediaViewers';
 import { DraggableProfileTabs } from './DraggableProfileTabs';
+import { PhoneCallButton } from './PhoneCallButton';
 import {
   DEFAULT_PROFILE_TAB_ORDER,
   TAB_ORDER_STORAGE_KEY,
@@ -1116,8 +1116,16 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#475467] mt-1">
-              <span className="font-mono-nums">{customer.mobile || 'No mobile'}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#475467] mt-1">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="font-mono-nums">{customer.mobile || 'No mobile'}</span>
+                <PhoneCallButton
+                  phone={customer.mobile}
+                  label={`Call ${customer.name || 'Customer'}`}
+                  size="xs"
+                  testId="profile-header-call-link"
+                />
+              </span>
               <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
               <span className="truncate">{details.villageCity || 'Village not set'}</span>
             </div>
@@ -1308,7 +1316,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       label="Mobile Number"
                       value={customer.mobile}
                       mono
-                      callHref={buildPhoneCallHref(customer.mobile)}
+                      callPhone={customer.mobile}
                       callLabel={`Call ${customer.name || 'Applicant'}`}
                     />
                     <ProfileRow label="Current Address" value={customer.address} />
@@ -1436,7 +1444,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           label="Mobile Number"
                           value={p.mobile}
                           mono
-                          callHref={buildPhoneCallHref(p.mobile)}
+                          callPhone={p.mobile}
                           callLabel={`Call ${p.name || `Co-applicant ${selectedPersonIdx}`}`}
                         />
                         <ProfileRow label="Current Address" value={p.address} />
@@ -2448,12 +2456,12 @@ const ProfileRow: React.FC<{
   mono?: boolean;
   onCopy?: () => void;
   copied?: boolean;
-  callHref?: string | null;
+  callPhone?: string | null;
   callLabel?: string;
-}> = ({ label, value, mono, onCopy, copied, callHref, callLabel }) => (
+}> = ({ label, value, mono, onCopy, copied, callPhone, callLabel }) => (
   <div
     className={`py-2.5 flex gap-3 text-xs sm:text-sm ${
-      callHref && value?.trim() ? 'items-center' : 'items-start'
+      callPhone && value?.trim() ? 'items-center' : 'items-start'
     }`}
   >
     <span className="w-36 sm:w-48 shrink-0 text-[#667085]">{label}</span>
@@ -2465,16 +2473,13 @@ const ProfileRow: React.FC<{
       >
         {value?.trim() ? value : '—'}
       </span>
-      {callHref && value?.trim() && (
-        <a
-          href={callHref}
-          data-testid="call-mobile-link"
-          aria-label={callLabel || `Call ${value.trim()}`}
-          title={`Call ${value.trim()}`}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F766E] hover:bg-[#0F766E] hover:text-white active:scale-95 transition-colors shrink-0"
-        >
-          <Phone className="w-3.5 h-3.5" />
-        </a>
+      {callPhone && value?.trim() && (
+        <PhoneCallButton
+          phone={callPhone}
+          label={callLabel || `Call ${value.trim()}`}
+          size="md"
+          testId="call-mobile-link"
+        />
       )}
     </div>
     {onCopy && value?.trim() && (

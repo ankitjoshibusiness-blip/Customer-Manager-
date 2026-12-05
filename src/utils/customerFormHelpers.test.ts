@@ -5,7 +5,9 @@ import {
   hasCoApplicantContent,
   isMarriedStatus,
   MARITAL_STATUS_OPTIONS,
+  normalizeDialablePhone,
   normalizeSpouseName,
+  tryNativeDialerBridge,
 } from './customerFormHelpers';
 
 test('isMarriedStatus returns true only when marital status is Married', () => {
@@ -67,13 +69,32 @@ test('hasCoApplicantContent detects co-applicants with family or business fields
   );
 });
 
-test('buildPhoneCallHref sanitizes phone numbers and builds valid tel: links', () => {
+test('buildPhoneCallHref and normalizeDialablePhone sanitize phone numbers cleanly', () => {
   assert.equal(buildPhoneCallHref('9876543210'), 'tel:9876543210');
   assert.equal(buildPhoneCallHref('+91 98765-43210'), 'tel:+919876543210');
   assert.equal(buildPhoneCallHref('(0261) 245-6789'), 'tel:02612456789');
+  assert.equal(buildPhoneCallHref('9876543210 / 9811122233'), 'tel:9876543210');
+  assert.equal(normalizeDialablePhone('+91 98765 43210, 9123456789'), '+919876543210');
   assert.equal(buildPhoneCallHref(''), null);
   assert.equal(buildPhoneCallHref('   '), null);
   assert.equal(buildPhoneCallHref('N/A'), null);
   assert.equal(buildPhoneCallHref('12'), null);
   assert.equal(buildPhoneCallHref(undefined), null);
+});
+
+test('tryNativeDialerBridge invokes Android bridge when available and falls back otherwise', () => {
+  let dialed: string | null = null;
+  const handled = tryNativeDialerBridge('+91 98765-43210', {
+    AndroidDialer: {
+      openDialer: (phone) => {
+        dialed = phone;
+        return true;
+      },
+    },
+  });
+  assert.equal(handled, true);
+  assert.equal(dialed, '+919876543210');
+
+  assert.equal(tryNativeDialerBridge('9876543210', {}), false);
+  assert.equal(tryNativeDialerBridge('', { AndroidDialer: { openDialer: () => true } }), false);
 });
