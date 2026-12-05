@@ -17,6 +17,7 @@ import {
   type SecurityMethod,
   type SecurityPrefs,
 } from '../services/security';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface PatternDotsProps {
   value: string;
@@ -746,6 +747,7 @@ interface SecuritySettingsScreenProps {
 }
 
 export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ onBack, onLockNow }) => {
+  const { t } = useLanguage();
   const [prefs, setPrefs] = useState<SecurityPrefs>(() => loadSecurityPrefs());
   const [verified, setVerified] = useState(false);
   const [current, setCurrent] = useState('');
@@ -922,8 +924,10 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
             className="w-10 h-10 ring-1 ring-[#0F766E]/20"
           />
           <div>
-            <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">Security & Privacy</h2>
-            <p className="text-xs text-[#667085]">Manage CUBE app protection</p>
+            <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">
+              {t('settings.securityPrivacy')}
+            </h2>
+            <p className="text-xs text-[#667085]">{t('settings.manageProtection')}</p>
           </div>
         </div>
         <button
@@ -932,7 +936,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
           className="px-4 py-2 rounded-xl bg-white border border-[#E4E7EC] text-[#0F172A] text-xs font-semibold hover:bg-[#F8FAFC] flex items-center gap-1.5 whitespace-nowrap transition-colors"
         >
           <Lock className="w-3.5 h-3.5 text-[#0F766E]" />
-          Lock App Now
+          {t('settings.lockAppNow')}
         </button>
       </div>
 

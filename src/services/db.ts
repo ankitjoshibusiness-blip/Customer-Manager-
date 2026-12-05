@@ -229,10 +229,66 @@ export async function renameMediaRecord(uri: string, newName: string): Promise<s
   return trimmed;
 }
 
-export async function resolveMediaUrl(uri: string): Promise<{ url: string; mimeType: string; name: string } | null> {
+export async function updateMediaBlob(
+  uri: string,
+  blob: Blob,
+  name?: string,
+  mimeType?: string
+): Promise<StoredMediaRecord | null> {
+  if (!uri.startsWith('idb://')) return null;
+  const id = uri.slice('idb://'.length);
+  const cached = objectUrlCache.get(uri);
+  if (cached) {
+    URL.revokeObjectURL(cached);
+    objectUrlCache.delete(uri);
+  }
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_MEDIA, 'readwrite');
+  const store = tx.objectStore(STORE_MEDIA);
+  const existing = await reqPromise<StoredMediaRecord | undefined>(store.get(id));
+  if (!existing) {
+    db.close();
+    return null;
+  }
+  const updated: StoredMediaRecord = {
+    ...existing,
+    blob,
+    name: name?.trim() || existing.name,
+    mimeType: mimeType || blob.type || existing.mimeType,
+  };
+  store.put(updated);
+  await txPromise(tx);
+  db.close();
+  return updated;
+}
+
+export async function getMediaSizes(uris: string[]): Promise<Record<string, number>> {
+  const uniqueIdbUris = Array.from(new Set(uris.filter((u) => u.startsWith('idb://'))));
+  if (uniqueIdbUris.length === 0) return {};
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_MEDIA, 'readonly');
+  const store = tx.objectStore(STORE_MEDIA);
+  const results = await Promise.all(
+    uniqueIdbUris.map(async (uri) => {
+      const id = uri.slice('idb://'.length);
+      const rec = await reqPromise<StoredMediaRecord | undefined>(store.get(id));
+      return rec ? ([uri, rec.blob.size] as const) : null;
+    })
+  );
+  db.close();
+  const map: Record<string, number> = {};
+  for (const entry of results) {
+    if (entry) map[entry[0]] = entry[1];
+  }
+  return map;
+}
+
+export async function resolveMediaUrl(
+  uri: string
+): Promise<{ url: string; mimeType: string; name: string; size: number } | null> {
   if (!uri) return null;
   if (!uri.startsWith('idb://')) {
-    return { url: uri, mimeType: '', name: uri.split('/').pop() || 'file' };
+    return { url: uri, mimeType: '', name: uri.split('/').pop() || 'file', size: 0 };
   }
   const rec = await getMediaRecord(uri);
   if (!rec) return null;
@@ -241,7 +297,7 @@ export async function resolveMediaUrl(uri: string): Promise<{ url: string; mimeT
     url = URL.createObjectURL(rec.blob);
     objectUrlCache.set(uri, url);
   }
-  return { url, mimeType: rec.mimeType, name: rec.name };
+  return { url, mimeType: rec.mimeType, name: rec.name, size: rec.blob.size };
 }
 
 // Rolling Backup storage in IndexedDB
@@ -261,4 +317,36 @@ export async function getLatestBackup(): Promise<StoredBackupInfo | undefined> {
   const rec = await reqPromise<StoredBackupInfo | undefined>(tx.objectStore(STORE_BACKUPS).get('latest'));
   db.close();
   return rec;
+}
+
+const BACKUP_DIR_HANDLE_KEY = 'backup_dir_handle';
+
+export async function saveBackupDirHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_BACKUPS, 'readwrite');
+  tx.objectStore(STORE_BACKUPS).put({ id: BACKUP_DIR_HANDLE_KEY, handle });
+  await txPromise(tx);
+  db.close();
+}
+
+export async function getBackupDirHandle(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(STORE_BACKUPS, 'readonly');
+    const rec = await reqPromise<{ id: string; handle?: FileSystemDirectoryHandle } | undefined>(
+      tx.objectStore(STORE_BACKUPS).get(BACKUP_DIR_HANDLE_KEY)
+    );
+    db.close();
+    return rec?.handle ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearBackupDirHandle(): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_BACKUPS, 'readwrite');
+  tx.objectStore(STORE_BACKUPS).delete(BACKUP_DIR_HANDLE_KEY);
+  await txPromise(tx);
+  db.close();
 }

@@ -26,6 +26,7 @@ import type {
 import {
   deleteMediaRecord,
   getMediaRecord,
+  getMediaSizes,
   renameMediaRecord,
   resolveMediaUrl,
   saveMediaBlob,
@@ -49,6 +50,8 @@ import { FileActionMenu, RenameModal } from './FileActionMenu';
 import { DocumentViewerModal } from './MediaViewers';
 import { PdfEditorModal } from './PdfEditorModal';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
+import { formatFileSize } from '../utils/mediaCompression';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface Props {
   customers: Customer[];
@@ -56,6 +59,7 @@ interface Props {
 }
 
 export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate }) => {
+  const { t } = useLanguage();
   const [data, setData] = useState(getExtraDocsData);
   const [folderId, setFolderId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -95,8 +99,24 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     () => data.folders.filter((f) => f.parentId === folderId),
     [data.folders, folderId]
   );
+  const [fileSizes, setFileSizes] = useState<Record<string, number>>({});
   const currentFolder = data.folders.find((f) => f.id === folderId);
   const selectedPdfFiles = selected.map((id) => data.files.find((file) => file.id === id)).filter((file): file is ExtraDocItem => !!file && /\.pdf$/i.test(file.name));
+
+  useEffect(() => {
+    let cancelled = false;
+    const uris = currentFiles.map((f) => f.uri);
+    if (uris.length === 0) {
+      setFileSizes({});
+      return;
+    }
+    void getMediaSizes(uris).then((sizes) => {
+      if (!cancelled) setFileSizes(sizes);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentFiles]);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -525,10 +545,8 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">Extra Docs</h2>
-          <p className="text-xs text-[#667085]">
-            Scan and organize documents · Hold any file to select
-          </p>
+          <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">{t('extra.title')}</h2>
+          <p className="text-xs text-[#667085]">{t('extra.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -537,7 +555,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
             className="px-3 py-2 rounded-xl bg-white border border-[#E4E7EC] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-1.5 transition-colors"
           >
             <FolderPlus className="w-4 h-4 text-[#0F766E]" />
-            New Folder
+            {t('extra.newFolder')}
           </button>
           <button
             type="button"
@@ -546,7 +564,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
             className="px-3 py-2 rounded-xl bg-white border border-[#E4E7EC] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-1.5 transition-colors"
           >
             <Upload className="w-4 h-4 text-[#0F766E]" />
-            Import
+            {t('extra.import')}
           </button>
           <button
             type="button"
@@ -555,7 +573,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
             className="px-3.5 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Camera className="w-4 h-4" />
-            Scan
+            {t('extra.scan')}
           </button>
           <FileActionMenu
             ariaLabel="Extra Docs menu"
@@ -825,7 +843,17 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                    {isPdfFile(file.name) && fileSizes[file.uri] !== undefined && (
+                      <span
+                        data-testid="pdf-size-badge"
+                        className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+                      >
+                        {formatFileSize(fileSizes[file.uri])}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
                 </div>
               </div>

@@ -13,8 +13,10 @@ import {
   Highlighter,
   ImagePlus,
   Layers,
+  Loader2,
   Lock,
   Menu,
+  Minimize2,
   MoreVertical,
   Pen,
   Redo2,
@@ -61,6 +63,16 @@ import {
   type ZoomTransform,
 } from '../utils/pinchZoom';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
+import {
+  buildCompressedFileName,
+  computeSizeReductionStats,
+  formatFileSize,
+  parseTargetSizeKb,
+  PDF_COMPRESSION_PRESETS,
+  type CompressionPresetId,
+  type PdfCompressionProgressInfo,
+} from '../utils/mediaCompression';
+import { compressPdfDocument } from '../services/mediaCompressor';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -343,6 +355,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [showExtract, setShowExtract] = useState(false);
   const [showExtractDialog, setShowExtractDialog] = useState(false);
   const [extractPages, setExtractPages] = useState<number[]>([]);
+  const [showCompressDialog, setShowCompressDialog] = useState(false);
+  const [compressPreset, setCompressPreset] = useState<CompressionPresetId>('balanced');
+  const [compressTargetKb, setCompressTargetKb] = useState('');
+  const [compressingPdf, setCompressingPdf] = useState(false);
+  const [compressProgress, setCompressProgress] = useState<PdfCompressionProgressInfo | null>(null);
+  const [compressError, setCompressError] = useState('');
+  const [compressedResult, setCompressedResult] = useState<Blob | null>(null);
   const [showEditMenu, setShowEditMenu] = useState(false);
   const [showPageMenu, setShowPageMenu] = useState(false);
   const [arrangeMode, setArrangeMode] = useState(false);
@@ -481,7 +500,11 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   // Android Back closes inner editor dialogs/menus first before closing the editor.
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      if (confirmSaveOriginal) {
+      if (showCompressDialog) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!compressingPdf) setShowCompressDialog(false);
+      } else if (confirmSaveOriginal) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setConfirmSaveOriginal(false);
@@ -519,6 +542,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
   }, [
+    showCompressDialog,
+    compressingPdf,
     confirmSaveOriginal,
     showTextDialog,
     editingImageId,
@@ -1214,6 +1239,67 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       flashNotice(e instanceof Error ? e.message : 'Could not download this PDF.');
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const handleRunPdfCompression = async () => {
+    if (!pdfDoc || compressingPdf) return;
+    const activePages = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
+    if (!activePages.length) {
+      setCompressError('At least one page is required to compress this PDF.');
+      return;
+    }
+    const targetKb = compressTargetKb.trim() ? parseTargetSizeKb(compressTargetKb) : null;
+    if (compressTargetKb.trim() && targetKb === null) {
+      setCompressError('Enter a valid target size between 10 KB and 50,000 KB.');
+      return;
+    }
+    setCompressingPdf(true);
+    setCompressError('');
+    setCompressedResult(null);
+    setCompressProgress({
+      percent: 5,
+      pageDone: 0,
+      totalPages: activePages.length,
+      passIndex: 1,
+      totalPasses: targetKb ? 5 : 1,
+      phase: 'rendering',
+      label: `Compressing page 1 of ${activePages.length}…`,
+    });
+    try {
+      const resultBlob = await compressPdfDocument(
+        pdfDoc,
+        activePages,
+        {
+          preset: compressPreset,
+          targetSizeKb: targetKb,
+          pageRotations: rotation,
+        },
+        (progressInfo) => setCompressProgress(progressInfo)
+      );
+      setCompressedResult(resultBlob);
+    } catch (e) {
+      setCompressProgress(null);
+      setCompressError(e instanceof Error ? e.message : 'Could not compress this PDF.');
+    } finally {
+      setCompressingPdf(false);
+    }
+  };
+
+  const handleSaveCompressedPdf = async (mode: 'new' | 'original') => {
+    if (!compressedResult || saving) return;
+    setSaving(true);
+    setCompressError('');
+    try {
+      const targetName =
+        mode === 'original' ? fileName : buildCompressedFileName(fileName, 'pdf');
+      await onSave(compressedResult, targetName, mode);
+      setShowCompressDialog(false);
+      setCompressedResult(null);
+    } catch (e) {
+      setCompressError(e instanceof Error ? e.message : 'Could not save compressed PDF.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1934,7 +2020,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           <MoreVertical size={20} />
         </button>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold truncate">{fileName}</p>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <p className="text-sm font-semibold truncate">{fileName}</p>
+            <span
+              data-testid="pdf-viewer-size"
+              className="text-[11px] font-mono-nums text-white/70 shrink-0"
+            >
+              {formatFileSize(blob.size)}
+            </span>
+          </div>
           <p className="text-[10px] text-white/60 tabular-nums truncate">
             {passwordPromptOpen
               ? 'Password protected'
@@ -2197,6 +2291,26 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           >
             <Scissors size={16} />
             Extract Pages
+          </button>
+          <button
+            type="button"
+            disabled={initialLoading || passwordPromptOpen || !pdfDoc}
+            onClick={() => {
+              setCompressedResult(null);
+              setCompressError('');
+              setCompressProgress(null);
+              setShowCompressDialog(true);
+              setShowPageMenu(false);
+            }}
+            className="w-full text-left px-3 py-2.5 rounded-lg text-xs mb-2 bg-teal-600/20 hover:bg-teal-600/30 border border-teal-400/25 text-teal-200 font-semibold flex items-center justify-between gap-2 disabled:opacity-40"
+          >
+            <span className="flex items-center gap-2">
+              <Minimize2 size={16} />
+              Reduce PDF Size
+            </span>
+            <span className="text-[11px] font-mono-nums text-teal-200/80">
+              {formatFileSize(blob.size)}
+            </span>
           </button>
           <div className="grid grid-cols-2 gap-2 mt-2">
             <button
@@ -3372,6 +3486,208 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {showCompressDialog && (
+        <div
+          data-testid="pdf-compress-modal"
+          className="absolute inset-0 z-[133] bg-[#0B1220]/85 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop"
+        >
+          <section className="w-full max-w-md rounded-2xl bg-[#172033] border border-white/15 text-white p-5 shadow-2xl space-y-4 animate-modal-pop max-h-[88vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-teal-500/15 border border-teal-400/25 flex items-center justify-center text-teal-300 shrink-0">
+                  <Minimize2 size={19} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white">Reduce PDF Size</h3>
+                  <p className="text-xs text-white/65 truncate" title={fileName}>
+                    {fileName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={compressingPdf}
+                onClick={() => setShowCompressDialog(false)}
+                aria-label="Close reduce PDF size"
+                className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 disabled:opacity-40"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#0F172A] border border-white/10 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-white/65">Current PDF size</span>
+              <span className="font-mono-nums font-bold text-white">
+                {formatFileSize(blob.size)} · {pageOrder.filter((n) => !deletedPages.includes(n)).length} page(s)
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold text-white/75 uppercase tracking-wider">
+                Compression Level
+              </p>
+              <div className="grid gap-2">
+                {PDF_COMPRESSION_PRESETS.map((preset) => {
+                  const active = compressPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={compressingPdf}
+                      onClick={() => {
+                        setCompressPreset(preset.id);
+                        setCompressedResult(null);
+                        setCompressProgress(null);
+                      }}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
+                        active
+                          ? 'bg-teal-500/15 border-teal-400 text-white'
+                          : 'bg-[#0F172A] border-white/10 text-white/80 hover:border-white/25'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">{preset.label}</p>
+                      <p className="text-[11px] text-white/60 mt-0.5">{preset.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pdf-target-kb" className="block text-[11px] font-semibold text-white/75">
+                Optional Target Size (KB)
+              </label>
+              <input
+                id="pdf-target-kb"
+                type="text"
+                inputMode="numeric"
+                value={compressTargetKb}
+                onChange={(e) => {
+                  setCompressTargetKb(e.target.value.replace(/[^\d]/g, '').slice(0, 5));
+                  setCompressedResult(null);
+                  setCompressProgress(null);
+                  setCompressError('');
+                }}
+                placeholder="e.g. 200 or 500 (optional)"
+                className="w-full rounded-xl bg-[#0F172A] border border-white/15 focus:border-teal-400 focus:outline-none px-3.5 py-2 text-sm font-mono-nums text-white placeholder:text-white/35"
+              />
+            </div>
+
+            {compressError && (
+              <p
+                role="alert"
+                className="text-xs text-red-300 bg-red-950/60 border border-red-400/30 rounded-lg px-3 py-2"
+              >
+                {compressError}
+              </p>
+            )}
+
+            {(compressingPdf || compressProgress) && (
+              <div
+                data-testid="pdf-compress-progress"
+                className="rounded-xl bg-[#0F172A] border border-teal-400/25 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-1.5 text-white/80 font-medium min-w-0 truncate">
+                    {compressingPdf ? (
+                      <Loader2 size={14} className="animate-spin text-teal-300 shrink-0" />
+                    ) : (
+                      <Check size={14} className="text-teal-300 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {compressProgress?.label || 'Compressing PDF…'}
+                    </span>
+                  </span>
+                  <span
+                    data-testid="pdf-compress-percent"
+                    className="font-mono-nums font-bold text-teal-300 shrink-0"
+                  >
+                    {compressProgress?.percent ?? 0}%
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="PDF compression progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={compressProgress?.percent ?? 0}
+                  className="w-full h-2 rounded-full bg-white/10 overflow-hidden"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#0F766E] to-[#2DD4BF] transition-[width] duration-200 ease-out"
+                    style={{ width: `${compressProgress?.percent ?? 0}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {compressedResult && (() => {
+              const stats = computeSizeReductionStats(blob.size, compressedResult.size);
+              return (
+                <div
+                  data-testid="pdf-compress-result"
+                  className="rounded-xl bg-teal-950/50 border border-teal-400/35 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-white/70">Compressed Size</span>
+                    <span className="font-mono-nums font-bold text-teal-300">
+                      {formatFileSize(stats.originalBytes)} → {formatFileSize(stats.compressedBytes)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-teal-200/90">
+                    {stats.isSmaller
+                      ? `Reduced by ${formatFileSize(stats.savedBytes)} (${stats.savedPercent}% smaller).`
+                      : 'This PDF is already compact at the chosen setting. Try Smallest Size or a lower target KB.'}
+                  </p>
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={compressingPdf}
+                onClick={() => setShowCompressDialog(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white/75 hover:text-white hover:bg-white/10 disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              {!compressedResult ? (
+                <button
+                  type="button"
+                  disabled={compressingPdf}
+                  onClick={() => void handleRunPdfCompression()}
+                  className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-bold disabled:opacity-50 font-mono-nums"
+                >
+                  {compressingPdf
+                    ? `Compressing… ${compressProgress?.percent ?? 0}%`
+                    : 'Compress PDF'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveCompressedPdf('original')}
+                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold disabled:opacity-40"
+                  >
+                    Replace Original
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveCompressedPdf('new')}
+                    className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Save as New
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
         </div>
       )}
 

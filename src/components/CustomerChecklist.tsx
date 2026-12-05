@@ -34,6 +34,7 @@ import type {
 import {
   deleteMediaRecord,
   getMediaRecord,
+  getMediaSizes,
   renameMediaRecord,
   resolveMediaUrl,
   saveMediaBlob,
@@ -44,6 +45,7 @@ import { PdfEditorModal } from './PdfEditorModal';
 import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } from '../services/extraDocs';
 import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
+import { formatFileSize } from '../utils/mediaCompression';
 import {
   downloadDocumentBlob,
   shareDocumentBlob,
@@ -102,6 +104,44 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       return {};
     }
   }, [customer.applicationDetails]);
+
+  const [fileSizes, setFileSizes] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const uris: string[] = [];
+    const checklist = details.documentChecklist;
+    if (checklist && typeof checklist === 'object') {
+      Object.values(checklist).forEach((bucket) => {
+        if (!bucket || typeof bucket !== 'object') return;
+        Object.entries(bucket).forEach(([key, value]) => {
+          if (!key.startsWith('files_') || !Array.isArray(value)) return;
+          value.forEach((item) => {
+            if (item && typeof item === 'object' && typeof (item as UploadedDocFile).uri === 'string') {
+              uris.push((item as UploadedDocFile).uri);
+            }
+          });
+        });
+      });
+    }
+    let cancelled = false;
+    if (uris.length === 0) {
+      setFileSizes({});
+      return;
+    }
+    void getMediaSizes(uris).then((sizes) => {
+      if (!cancelled) setFileSizes(sizes);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [details.documentChecklist]);
+
+  const getPdfSizeLabelForFiles = (files: UploadedDocFile[]): string | undefined => {
+    const pdfFiles = files.filter((f) => isPdfFile(f.name) && fileSizes[f.uri] !== undefined);
+    if (pdfFiles.length === 0) return undefined;
+    const totalBytes = pdfFiles.reduce((sum, f) => sum + (fileSizes[f.uri] ?? 0), 0);
+    return formatFileSize(totalBytes);
+  };
 
   const coApplicants: Array<{ name?: string; workStatus?: string }> = useMemo(() => {
     try {
@@ -1249,6 +1289,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={key}
                       title={doc}
                       uploadedCount={files.length}
+                      pdfSizeLabel={getPdfSizeLabelForFiles(files)}
                       selectionActive={slotSelectionActive}
                       selected={isSelected}
                       longPress={lp}
@@ -1275,6 +1316,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={key}
                       title={doc}
                       uploadedCount={files.length}
+                      pdfSizeLabel={getPdfSizeLabelForFiles(files)}
                       selectionActive={slotSelectionActive}
                       selected={isSelected}
                       longPress={lp}
@@ -1359,6 +1401,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                               <ChecklistRow
                                 title={doc}
                                 uploadedCount={uploadedCount}
+                                pdfSizeLabel={getPdfSizeLabelForFiles(docFiles)}
                                 selectionActive={slotSelectionActive}
                                 selected={isSelected}
                                 longPress={lp}
@@ -1404,9 +1447,16 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
                                   <ShieldCheck className="w-4 h-4" />
                                 </div>
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                   <p className="text-xs font-bold text-[#0F172A]">Masked Aadhaar Ready</p>
-                                  <p className="text-[11px] text-[#047857] truncate">{latestMasked.name}</p>
+                                  <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <p className="text-[11px] text-[#047857] truncate">{latestMasked.name}</p>
+                                    {isPdfFile(latestMasked.name) && fileSizes[latestMasked.uri] !== undefined && (
+                                      <span className="text-[11px] font-mono-nums font-medium text-[#047857] shrink-0">
+                                        {formatFileSize(fileSizes[latestMasked.uri])}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -1452,6 +1502,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           key={key}
                           title={doc}
                           uploadedCount={files.length}
+                          pdfSizeLabel={getPdfSizeLabelForFiles(files)}
                           selectionActive={slotSelectionActive}
                           selected={isSelected}
                           longPress={lp}
@@ -1824,8 +1875,18 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           ) : (
                             <FileText className="w-5 h-5 text-[#0F766E] shrink-0" />
                           )}
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                              {isPdfFile(file.name) && fileSizes[file.uri] !== undefined && (
+                                <span
+                                  data-testid="pdf-size-badge"
+                                  className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+                                >
+                                  {formatFileSize(fileSizes[file.uri])}
+                                </span>
+                              )}
+                            </div>
                             <p
                               className={`text-[10px] ${
                                 maskedFile ? 'text-[#047857] font-semibold' : 'text-[#667085]'
@@ -2021,6 +2082,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 interface ChecklistRowProps {
   title: string;
   uploadedCount: number;
+  pdfSizeLabel?: string;
   selectionActive: boolean;
   selected: boolean;
   longPress: ReturnType<ReturnType<typeof useLongPressController>['bind']>;
@@ -2032,6 +2094,7 @@ interface ChecklistRowProps {
 const ChecklistRow: React.FC<ChecklistRowProps> = ({
   title,
   uploadedCount,
+  pdfSizeLabel,
   selectionActive,
   selected,
   longPress,
@@ -2086,8 +2149,18 @@ const ChecklistRow: React.FC<ChecklistRowProps> = ({
           <FileText className="w-4 h-4" />
         )}
       </div>
-      <div className="min-w-0">
-        <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
+          {pdfSizeLabel && (
+            <span
+              data-testid="pdf-size-badge"
+              className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+            >
+              {pdfSizeLabel}
+            </span>
+          )}
+        </div>
         <p
           className={`text-[11px] ${
             uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'

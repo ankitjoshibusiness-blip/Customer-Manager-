@@ -15,17 +15,19 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
+  Minimize2,
   MoreVertical,
   Move,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Share2,
-  SlidersHorizontal,
   StickyNote,
   Trash2,
   User,
   Video,
+  X,
 } from 'lucide-react';
 import type {
   ApplicationDetails,
@@ -39,7 +41,17 @@ import {
   renameMediaRecord,
   resolveMediaUrl,
   saveMediaBlob,
+  updateMediaBlob,
 } from '../services/db';
+import { compressPhotoBlob } from '../services/mediaCompressor';
+import {
+  PHOTO_COMPRESSION_PRESETS,
+  buildCompressedFileName,
+  computeSizeReductionStats,
+  formatFileSize,
+  parseTargetSizeKb,
+  type CompressionPresetId,
+} from '../utils/mediaCompression';
 import {
   duplicateMedia,
   getExtraDocsData,
@@ -64,7 +76,7 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
-import { isMarriedStatus } from '../utils/customerFormHelpers';
+import { buildPhoneCallHref, isMarriedStatus } from '../utils/customerFormHelpers';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
@@ -77,6 +89,17 @@ import {
   PhotoViewerModal,
   VideoViewerModal,
 } from './MediaViewers';
+import { DraggableProfileTabs } from './DraggableProfileTabs';
+import {
+  DEFAULT_PROFILE_TAB_ORDER,
+  TAB_ORDER_STORAGE_KEY,
+  VISIBLE_TABS_STORAGE_KEY,
+  loadProfileTabState,
+  moveVisibleTab,
+  normalizeVisibleTabs,
+} from '../utils/profileTabs';
+import { useLanguage } from '../contexts/LanguageContext';
+import type { TranslationKey } from '../utils/i18n';
 
 
 async function convertImageBlobToJpeg(blob: Blob): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
@@ -123,15 +146,15 @@ interface CustomerProfileViewProps {
   onCustomerUpdate: (updated: Customer) => Promise<void>;
 }
 
-const PROFILE_TABS = [
-  { id: 3, label: 'Documents', icon: ClipboardList },
-  { id: 1, label: 'Photos', icon: ImageIcon },
-  { id: 2, label: 'Videos', icon: Video },
-  { id: 0, label: 'Details', icon: User },
-  { id: 4, label: 'Notes', icon: StickyNote },
+const PROFILE_TABS: Array<{ id: number; labelKey: TranslationKey; icon: typeof ClipboardList }> = [
+  { id: 3, labelKey: 'profile.tab.documents', icon: ClipboardList },
+  { id: 1, labelKey: 'profile.tab.photos', icon: ImageIcon },
+  { id: 2, labelKey: 'profile.tab.videos', icon: Video },
+  { id: 0, labelKey: 'profile.tab.details', icon: User },
+  { id: 4, labelKey: 'profile.tab.notes', icon: StickyNote },
 ];
 
-const VISIBLE_TABS_KEY = 'customer_manager_visible_tabs';
+const PROFILE_TAB_BY_ID = new Map(PROFILE_TABS.map((tab) => [tab.id, tab]));
 
 export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   customer,
@@ -141,28 +164,60 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   onDelete,
   onCustomerUpdate,
 }) => {
-  const [visibleTabs, setVisibleTabs] = useState<number[]>(() => {
-    try {
-      const saved = localStorage.getItem(VISIBLE_TABS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as number[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [3, 1, 2, 0, 4];
-  });
+  const { t } = useLanguage();
+  const initialTabLayout = useMemo(
+    () =>
+      loadProfileTabState(
+        typeof window !== 'undefined' ? localStorage.getItem(TAB_ORDER_STORAGE_KEY) : null,
+        typeof window !== 'undefined' ? localStorage.getItem(VISIBLE_TABS_STORAGE_KEY) : null
+      ),
+    []
+  );
 
-  const [profileTab, setProfileTab] = useState(3);
+  const [tabOrder, setTabOrder] = useState<number[]>(() => initialTabLayout.tabOrder);
+  const [visibleTabs, setVisibleTabs] = useState<number[]>(() => initialTabLayout.visibleTabs);
+
+  const [profileTab, setProfileTab] = useState<number>(() => initialTabLayout.visibleTabs[0] ?? 3);
   const [tabSlideDir, setTabSlideDir] = useState<'right' | 'left'>('right');
   const [showNavSettings, setShowNavSettings] = useState(false);
 
+  const persistTabLayout = (nextOrder: number[], nextVisible: number[]) => {
+    setTabOrder(nextOrder);
+    setVisibleTabs(nextVisible);
+    try {
+      localStorage.setItem(TAB_ORDER_STORAGE_KEY, JSON.stringify(nextOrder));
+      localStorage.setItem(VISIBLE_TABS_STORAGE_KEY, JSON.stringify(nextVisible));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const orderedAllTabs = useMemo(
+    () =>
+      tabOrder
+        .map((id) => PROFILE_TAB_BY_ID.get(id))
+        .filter((tab): tab is (typeof PROFILE_TABS)[number] => Boolean(tab)),
+    [tabOrder]
+  );
+
+  const orderedVisibleTabItems = useMemo(
+    () =>
+      visibleTabs
+        .map((id) => PROFILE_TAB_BY_ID.get(id))
+        .filter((tab): tab is (typeof PROFILE_TABS)[number] => Boolean(tab))
+        .map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
+    [visibleTabs, t]
+  );
+
+  const handleReorderTab = (draggedTabId: number, targetIndex: number) => {
+    const next = moveVisibleTab(tabOrder, visibleTabs, draggedTabId, targetIndex);
+    persistTabLayout(next.tabOrder, next.visibleTabs);
+  };
+
   const switchProfileTab = (nextTabId: number) => {
     if (nextTabId === profileTab) return;
-    const orderedIds = PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((t) => t.id);
-    const currentIdx = orderedIds.indexOf(profileTab);
-    const nextIdx = orderedIds.indexOf(nextTabId);
+    const currentIdx = visibleTabs.indexOf(profileTab);
+    const nextIdx = visibleTabs.indexOf(nextTabId);
     setTabSlideDir(nextIdx >= currentIdx ? 'right' : 'left');
     setProfileTab(nextTabId);
   };
@@ -209,7 +264,27 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [noteSavedToast, setNoteSavedToast] = useState('');
 
   // Resolved URLs map for idb:// media
-  const [resolvedUrls, setResolvedUrls] = useState<Record<string, { url: string; name: string }>>({});
+  const [resolvedUrls, setResolvedUrls] = useState<
+    Record<string, { url: string; name: string; size: number }>
+  >({});
+  const [mediaVersion, setMediaVersion] = useState(0);
+  const [photoCompressState, setPhotoCompressState] = useState<{
+    uris: string[];
+    preset: CompressionPresetId;
+    targetSizeKb: string;
+    busy: boolean;
+    saving: boolean;
+    progress: string;
+    error: string;
+    results: Array<{
+      uri: string;
+      originalName: string;
+      compressedName: string;
+      originalBytes: number;
+      compressedBytes: number;
+      blob: Blob;
+    }> | null;
+  } | null>(null);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const longPress = useLongPressController();
 
@@ -241,6 +316,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         event.preventDefault();
         event.stopImmediatePropagation();
         setVideoViewerUrl(null);
+        return;
+      }
+      if (photoCompressState) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!photoCompressState.busy && !photoCompressState.saving) {
+          setPhotoCompressState(null);
+        }
         return;
       }
       if (photoViewerState) {
@@ -286,6 +369,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     docViewerState,
     editingPdf,
     videoViewerUrl,
+    photoCompressState,
     photoViewerState,
     showGpsCamera,
     showPhotoCrop,
@@ -332,11 +416,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     Promise.all(
       uris.map(async (uri) => {
         const res = await resolveMediaUrl(uri);
-        return res ? ([uri, { url: res.url, name: res.name }] as const) : null;
+        return res ? ([uri, { url: res.url, name: res.name, size: res.size }] as const) : null;
       })
     ).then((entries) => {
       if (cancelled) return;
-      const map: Record<string, { url: string; name: string }> = {};
+      const map: Record<string, { url: string; name: string; size: number }> = {};
       entries.forEach((e) => {
         if (e) map[e[0]] = e[1];
       });
@@ -345,7 +429,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [customer.photoUri, photoList, videoList]);
+  }, [customer.photoUri, photoList, videoList, mediaVersion]);
 
   const details: ApplicationDetails = useMemo(() => {
     try {
@@ -655,6 +739,126 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     }
   };
 
+  const openPhotoCompressModal = (uris: string[]) => {
+    if (uris.length === 0) return;
+    setPhotoCompressState({
+      uris,
+      preset: 'balanced',
+      targetSizeKb: '',
+      busy: false,
+      saving: false,
+      progress: '',
+      error: '',
+      results: null,
+    });
+  };
+
+  const handleRunPhotoCompression = async () => {
+    if (!photoCompressState || photoCompressState.busy || photoCompressState.saving) return;
+    const { uris, preset, targetSizeKb } = photoCompressState;
+    const parsedTarget = parseTargetSizeKb(targetSizeKb);
+    setPhotoCompressState((prev) =>
+      prev ? { ...prev, busy: true, error: '', results: null, progress: `Compressing 1 of ${uris.length}…` } : null
+    );
+    try {
+      const results: Array<{
+        uri: string;
+        originalName: string;
+        compressedName: string;
+        originalBytes: number;
+        compressedBytes: number;
+        blob: Blob;
+      }> = [];
+      for (let i = 0; i < uris.length; i++) {
+        const uri = uris[i];
+        setPhotoCompressState((prev) =>
+          prev ? { ...prev, progress: `Compressing ${i + 1} of ${uris.length}…` } : null
+        );
+        const rec = await getMediaRecord(uri);
+        if (!rec) continue;
+        const compressedBlob = await compressPhotoBlob(rec.blob, {
+          preset,
+          targetSizeKb: parsedTarget,
+        });
+        results.push({
+          uri,
+          originalName: rec.name || resolvedUrls[uri]?.name || `Photo_${i + 1}.jpg`,
+          compressedName: buildCompressedFileName(rec.name || `Photo_${i + 1}.jpg`, 'jpg'),
+          originalBytes: rec.blob.size,
+          compressedBytes: compressedBlob.size,
+          blob: compressedBlob,
+        });
+      }
+      if (results.length === 0) {
+        throw new Error('Selected photos could not be loaded for compression.');
+      }
+      setPhotoCompressState((prev) =>
+        prev ? { ...prev, busy: false, progress: '', results } : null
+      );
+    } catch (error) {
+      setPhotoCompressState((prev) =>
+        prev
+          ? {
+              ...prev,
+              busy: false,
+              progress: '',
+              error: error instanceof Error ? error.message : 'Could not reduce photo size.',
+            }
+          : null
+      );
+    }
+  };
+
+  const handleApplyPhotoCompression = async (mode: 'original' | 'new') => {
+    if (!photoCompressState?.results || photoCompressState.saving) return;
+    const items = photoCompressState.results;
+    setPhotoCompressState((prev) => (prev ? { ...prev, saving: true, error: '' } : null));
+    try {
+      const totalOriginal = items.reduce((sum, item) => sum + item.originalBytes, 0);
+      const totalCompressed = items.reduce((sum, item) => sum + item.compressedBytes, 0);
+      const stats = computeSizeReductionStats(totalOriginal, totalCompressed);
+
+      if (mode === 'original') {
+        for (const item of items) {
+          const updatedName = item.originalName.replace(/\.[^.]+$/, '') + '.jpg';
+          await updateMediaBlob(item.uri, item.blob, updatedName, 'image/jpeg');
+        }
+        setMediaVersion((v) => v + 1);
+        setPhotoViewerState(null);
+        setPhotoCompressState(null);
+        clearMediaSelection();
+        flashMediaToast(
+          `Reduced ${items.length} photo${items.length > 1 ? 's' : ''} (${formatFileSize(totalOriginal)} → ${formatFileSize(totalCompressed)}${
+            stats.isSmaller ? `, ${stats.savedPercent}% smaller` : ''
+          }).`
+        );
+      } else {
+        const addedUris: string[] = [];
+        for (const item of items) {
+          const newUri = await saveMediaBlob(item.blob, item.compressedName, 'image/jpeg');
+          addedUris.push(newUri);
+        }
+        const nextPhotos = Array.from(new Set([...photoList, ...addedUris])).join('|');
+        await onCustomerUpdate({ ...customer, photos: nextPhotos });
+        setPhotoCompressState(null);
+        clearMediaSelection();
+        flashMediaToast(
+          `Saved ${addedUris.length} compressed photo${addedUris.length > 1 ? 's' : ''} (${formatFileSize(totalCompressed)}).`
+        );
+      }
+    } catch (error) {
+      setPhotoCompressState((prev) =>
+        prev
+          ? {
+              ...prev,
+              saving: false,
+              error: error instanceof Error ? error.message : 'Could not save compressed photo.',
+            }
+          : null
+      );
+    }
+  };
+
   const handleRenameMedia = async (requestedName: string) => {
     if (!renameMediaTarget) return;
     const normalized = normalizeRenamedFilename(renameMediaTarget.name, requestedName);
@@ -816,7 +1020,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold text-[#0F172A] hover:text-[#0F766E] min-h-[40px] pr-1 whitespace-nowrap shrink-0 transition-colors"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          <span>Customer Profile</span>
+          <span>{t('profile.title')}</span>
         </button>
 
         <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0">
@@ -824,11 +1028,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             type="button"
             onClick={onEdit}
             aria-label={`Edit ${customer.name}`}
-            title="Edit customer"
+            title={t('dash.edit')}
             className="min-h-[40px] min-w-[40px] sm:px-3 rounded-xl bg-white border border-[#E4E7EC] text-[#344054] hover:border-[#0F766E]/40 hover:text-[#0F766E] flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
           >
             <Pencil className="w-4 h-4" />
-            <span className="hidden sm:inline">Edit</span>
+            <span className="hidden sm:inline">{t('dash.edit')}</span>
           </button>
           <button
             type="button"
@@ -836,7 +1040,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             className="min-h-[40px] px-2.5 sm:px-3.5 rounded-xl bg-white border border-[#E4E7EC] text-[#0F766E] hover:bg-[#F0FDFA] hover:border-[#99F6E4] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0" />
-            <span>Export PDF</span>
+            <span>{t('profile.exportPdf')}</span>
           </button>
           <button
             type="button"
@@ -941,57 +1145,38 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         {/* Hairline-Divided 3-Column Financial Summary Strip */}
         <div className="grid grid-cols-3 divide-x divide-[#E4E7EC] border-t border-[#E4E7EC] bg-[#FAFBFC]">
           <div className="px-3 sm:px-5 py-3 text-center">
-            <p className="text-[11px] font-medium text-[#667085]">Loan Amount</p>
+            <p className="text-[11px] font-medium text-[#667085]">{t('profile.loanAmount')}</p>
             <p className="text-sm sm:text-base font-bold font-mono-nums text-[#0F172A] mt-0.5 truncate">
               {formatLoanAmountDisplay(customer.loanAmount)}
             </p>
           </div>
           <div className="px-3 sm:px-5 py-3 text-center">
-            <p className="text-[11px] font-medium text-[#667085]">Loan Type</p>
+            <p className="text-[11px] font-medium text-[#667085]">{t('profile.loanType')}</p>
             <p className="text-sm sm:text-base font-bold text-[#0F172A] mt-0.5 truncate">
-              {customer.loanType || 'Not set'}
+              {customer.loanType || t('dash.notSet')}
             </p>
           </div>
           <div className="px-3 sm:px-5 py-3 text-center">
-            <p className="text-[11px] font-medium text-[#667085]">Status</p>
+            <p className="text-[11px] font-medium text-[#667085]">{t('profile.status')}</p>
             <p className={`text-sm sm:text-base font-bold mt-0.5 truncate ${statusTextColor}`}>
-              {customer.status}
+              {normalizedStatus === 'Approved'
+                ? t('dash.approved')
+                : normalizedStatus === 'Reject'
+                  ? t('dash.reject')
+                  : t('dash.pending')}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Clean Underlined Horizontal Profile Tabs */}
-      <div className="flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#E4E7EC]">
-        <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto min-w-0">
-          {PROFILE_TABS.filter((t) => visibleTabs.includes(t.id)).map((tab) => {
-            const active = profileTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => switchProfileTab(tab.id)}
-                className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-[13px] sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap shrink-0 active:scale-[0.97] ${
-                  active
-                    ? 'border-[#0F766E] text-[#0F766E]'
-                    : 'border-transparent text-[#475467] hover:text-[#0F172A]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowNavSettings(true)}
-          className="p-2 rounded-lg text-[#667085] hover:text-[#0F766E] hover:bg-[#ECEFF3] shrink-0"
-          title="Customize tabs"
-          aria-label="Customize profile tabs"
-        >
-          <SlidersHorizontal className="w-4 h-4" />
-        </button>
-      </div>
+      {/* Clean Underlined Horizontal Profile Tabs (Hold & Drag to Reorder) */}
+      <DraggableProfileTabs
+        tabs={orderedVisibleTabItems}
+        activeTabId={profileTab}
+        onSelectTab={switchProfileTab}
+        onReorderTab={handleReorderTab}
+        onOpenCustomize={() => setShowNavSettings(true)}
+      />
 
       {/* Main Content Viewport */}
       <div
@@ -1006,7 +1191,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-[#0F172A]">Applicant & family details</h3>
+                <h3 className="text-base font-bold text-[#0F172A]">{t('profile.applicantFamily')}</h3>
                 <p className="text-xs text-[#667085]">
                   {coApplicants.length + 1} member(s) on this loan application
                 </p>
@@ -1021,7 +1206,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       : 'bg-white border border-[#E4E7EC] text-[#475467] hover:text-[#0F172A]'
                   }`}
                 >
-                  Applicant
+                  {t('profile.applicant')}
                 </button>
                 {coApplicants.map((_, idx) => (
                   <button
@@ -1034,7 +1219,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         : 'bg-white border border-[#E4E7EC] text-[#475467] hover:text-[#0F172A]'
                     }`}
                   >
-                    Co-applicant {idx + 1}
+                    {t('profile.coApplicant')} {idx + 1}
                   </button>
                 ))}
               </div>
@@ -1048,11 +1233,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                 <>
                   <div>
                     <h4 className="text-lg font-bold text-[#0F172A]">{customer.name}</h4>
-                    <p className="text-xs font-semibold text-[#0F766E] mt-0.5">Primary Applicant</p>
+                    <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
+                      {t('profile.primaryApplicant')}
+                    </p>
                   </div>
                   <div className="border-t border-[#E4E7EC] pt-3.5">
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-sm font-bold text-[#0F172A]">Identity Details</p>
+                      <p className="text-sm font-bold text-[#0F172A]">{t('profile.identityDetails')}</p>
                       {(personIdentityDocs.aadhaarUris.length > 0 || personIdentityDocs.panUris.length > 0) && (
                         <button
                           type="button"
@@ -1117,7 +1304,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     {isMarriedStatus(details.maritalStatus) && (
                       <ProfileRow label="Spouse's Name" value={details.spouseName} />
                     )}
-                    <ProfileRow label="Mobile Number" value={customer.mobile} mono />
+                    <ProfileRow
+                      label="Mobile Number"
+                      value={customer.mobile}
+                      mono
+                      callHref={buildPhoneCallHref(customer.mobile)}
+                      callLabel={`Call ${customer.name || 'Applicant'}`}
+                    />
                     <ProfileRow label="Current Address" value={customer.address} />
                     <ProfileRow label="Property Address" value={details.propertyAddress} />
                     <ProfileRow label="Work Status" value={details.workStatus} />
@@ -1239,7 +1432,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         {isMarriedStatus(p.maritalStatus) && (
                           <ProfileRow label="Spouse's Name" value={p.spouseName} />
                         )}
-                        <ProfileRow label="Mobile Number" value={p.mobile} mono />
+                        <ProfileRow
+                          label="Mobile Number"
+                          value={p.mobile}
+                          mono
+                          callHref={buildPhoneCallHref(p.mobile)}
+                          callLabel={`Call ${p.name || `Co-applicant ${selectedPersonIdx}`}`}
+                        />
                         <ProfileRow label="Current Address" value={p.address} />
                         <ProfileRow label="Work Status" value={p.workStatus} />
                         {p.workStatus && p.workStatus !== 'Not Working' && (
@@ -1306,6 +1505,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     icon: gridMode ? <List className="w-4 h-4" /> : <Grid className="w-4 h-4" />,
                     onClick: () => setGridMode((v) => !v),
                   },
+                  ...(mediaSubTab === 0 && photoList.length > 0
+                    ? [
+                        {
+                          id: 'reduce-photo-size',
+                          label:
+                            activeSelectedMedia.length > 0
+                              ? `Reduce photo size (${activeSelectedMedia.length})`
+                              : 'Reduce photo size',
+                          icon: <Minimize2 className="w-4 h-4" />,
+                          onClick: () => {
+                            const targets =
+                              activeSelectedMedia.length > 0 ? [...activeSelectedMedia] : [...photoList];
+                            openPhotoCompressModal(targets);
+                          },
+                        },
+                      ]
+                    : []),
                   ...(activeSelectedMedia.length > 0
                     ? [
                         {
@@ -1443,8 +1659,17 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     </button>
                   )}
 
-                  {mediaSubTab === 0 && (
+                  {mediaSubTab === 0 && activeSelectedMedia.length > 0 && (
                     <>
+                      <button
+                        type="button"
+                        disabled={mediaActionBusy}
+                        onClick={() => openPhotoCompressModal([...activeSelectedMedia])}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>Reduce Size</span>
+                      </button>
                       <button
                         type="button"
                         disabled={mediaActionBusy}
@@ -1538,9 +1763,19 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           </div>
                         )}
                       </div>
-                      <p className="mt-1.5 text-[11px] font-medium text-[#344054] truncate">
-                        {fileName}
-                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-1.5 min-w-0">
+                        <p className="text-[11px] font-medium text-[#344054] truncate min-w-0">
+                          {fileName}
+                        </p>
+                        {resolved?.size != null && (
+                          <span
+                            data-testid={mediaSubTab === 0 ? 'photo-size-badge' : 'video-size-badge'}
+                            className="shrink-0 text-[10px] font-mono-nums font-semibold text-[#667085]"
+                          >
+                            {formatFileSize(resolved.size)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1598,6 +1833,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       <p className="flex-1 text-xs font-semibold text-[#0F172A] truncate min-w-0">
                         {fileName}
                       </p>
+                      {resolved?.size != null && (
+                        <span
+                          data-testid={mediaSubTab === 0 ? 'photo-size-badge' : 'video-size-badge'}
+                          className="shrink-0 text-[11px] font-mono-nums font-semibold text-[#667085]"
+                        >
+                          {formatFileSize(resolved.size)}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -1672,10 +1915,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <div className="bg-white rounded-2xl border border-[#E4E7EC] max-w-sm w-full p-5 space-y-4 shadow-xl">
             <h4 className="text-base font-bold text-[#0F172A]">Customize profile tabs</h4>
             <p className="text-xs text-[#667085]">
-              Choose which sections appear in the customer profile tab bar.
+              Choose which sections appear in the customer profile tab bar. Hold and drag any tab name on the bar to arrange its order.
             </p>
             <div className="space-y-2.5">
-              {PROFILE_TABS.map((tab) => {
+              {orderedAllTabs.map((tab) => {
                 const checked = visibleTabs.includes(tab.id);
                 return (
                   <label key={tab.id} className="flex items-center gap-2.5 text-sm text-[#0F172A] cursor-pointer">
@@ -1683,17 +1926,17 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       type="checkbox"
                       checked={checked}
                       onChange={(e) => {
-                        const next = e.target.checked
-                          ? Array.from(new Set([...visibleTabs, tab.id]))
+                        const rawNext = e.target.checked
+                          ? [...visibleTabs, tab.id]
                           : visibleTabs.filter((x) => x !== tab.id);
-                        if (next.length === 0) return;
-                        setVisibleTabs(next);
-                        localStorage.setItem(VISIBLE_TABS_KEY, JSON.stringify(next));
-                        if (!next.includes(profileTab)) setProfileTab(next[0]);
+                        if (rawNext.length === 0) return;
+                        const nextVisible = normalizeVisibleTabs(rawNext, tabOrder);
+                        persistTabLayout(tabOrder, nextVisible);
+                        if (!nextVisible.includes(profileTab)) setProfileTab(nextVisible[0]);
                       }}
                       className="w-4 h-4 accent-[#0F766E]"
                     />
-                    {tab.label}
+                    {t(tab.labelKey)}
                   </label>
                 );
               })}
@@ -1702,9 +1945,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const all = [3, 1, 2, 0, 4];
-                  setVisibleTabs(all);
-                  localStorage.setItem(VISIBLE_TABS_KEY, JSON.stringify(all));
+                  const defaultOrder = [...DEFAULT_PROFILE_TAB_ORDER];
+                  persistTabLayout(defaultOrder, defaultOrder);
                 }}
                 className="text-xs font-semibold text-[#0F766E] hover:underline"
               >
@@ -1914,11 +2156,214 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       {photoViewerState && (
         <PhotoViewerModal
           urls={photoViewerState.urls}
+          sizes={photoList.map((u) => resolvedUrls[u]?.size)}
           currentIndex={photoViewerState.index}
           onChangeIndex={(index) => setPhotoViewerState({ ...photoViewerState, index })}
+          onReducePhotoSize={(idx) => {
+            const targetUri = photoList[idx];
+            if (targetUri) {
+              setPhotoViewerState(null);
+              openPhotoCompressModal([targetUri]);
+            }
+          }}
           onClose={() => setPhotoViewerState(null)}
         />
       )}
+
+      {/* Reduce Photo Size Modal */}
+      {photoCompressState && (() => {
+        const totalOriginal = photoCompressState.uris.reduce(
+          (sum, uri) => sum + (resolvedUrls[uri]?.size || 0),
+          0
+        );
+        const resultOriginal = photoCompressState.results
+          ? photoCompressState.results.reduce((sum, item) => sum + item.originalBytes, 0)
+          : totalOriginal;
+        const resultCompressed = photoCompressState.results
+          ? photoCompressState.results.reduce((sum, item) => sum + item.compressedBytes, 0)
+          : 0;
+        const resultStats = photoCompressState.results
+          ? computeSizeReductionStats(resultOriginal, resultCompressed)
+          : null;
+        return (
+          <div
+            data-testid="photo-compress-modal"
+            className="fixed inset-0 z-[95] bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Minimize2 className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <h3 className="text-base font-bold text-[#0F172A]">Reduce Photo Size</h3>
+                  </div>
+                  <p className="text-xs text-[#667085] mt-1 font-mono-nums">
+                    {photoCompressState.uris.length} photo
+                    {photoCompressState.uris.length > 1 ? 's' : ''} · Current total{' '}
+                    {formatFileSize(totalOriginal)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={photoCompressState.busy || photoCompressState.saving}
+                  onClick={() => setPhotoCompressState(null)}
+                  aria-label="Close reduce photo size modal"
+                  className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#344054]">Compression Quality</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {PHOTO_COMPRESSION_PRESETS.map((preset) => {
+                    const active = photoCompressState.preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={photoCompressState.busy || photoCompressState.saving}
+                        onClick={() =>
+                          setPhotoCompressState((prev) =>
+                            prev ? { ...prev, preset: preset.id, results: null, error: '' } : null
+                          )
+                        }
+                        className={`rounded-xl border px-2.5 py-2.5 text-left transition-colors ${
+                          active
+                            ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                            : 'border-[#E4E7EC] bg-[#F8FAFC] text-[#344054] hover:border-[#CBD5E1]'
+                        }`}
+                      >
+                        <p className="text-xs font-bold leading-tight">{preset.label}</p>
+                        <p className="text-[10px] text-[#667085] mt-0.5 leading-snug">
+                          {preset.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="photo-target-kb"
+                  className="block text-xs font-semibold text-[#344054] mb-1.5"
+                >
+                  Target Size per Photo in KB (optional)
+                </label>
+                <input
+                  id="photo-target-kb"
+                  type="number"
+                  min={20}
+                  max={50000}
+                  inputMode="numeric"
+                  placeholder="e.g. 200 (leave blank for preset)"
+                  disabled={photoCompressState.busy || photoCompressState.saving}
+                  value={photoCompressState.targetSizeKb}
+                  onChange={(e) =>
+                    setPhotoCompressState((prev) =>
+                      prev ? { ...prev, targetSizeKb: e.target.value, results: null, error: '' } : null
+                    )
+                  }
+                  className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white font-mono-nums"
+                />
+              </div>
+
+              {photoCompressState.error && (
+                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+                  {photoCompressState.error}
+                </div>
+              )}
+
+              {photoCompressState.busy && (
+                <div className="flex items-center gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-3 py-2.5 text-xs font-semibold text-[#0F766E]">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>{photoCompressState.progress || 'Compressing photos…'}</span>
+                </div>
+              )}
+
+              {photoCompressState.results && resultStats && (
+                <div
+                  data-testid="photo-compress-result"
+                  className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#475467] font-medium">Size Comparison</span>
+                    <span className="font-mono-nums font-bold text-[#047857]">
+                      {resultStats.isSmaller ? `${resultStats.savedPercent}% smaller` : 'Already compact'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-sm font-mono-nums">
+                    <span className="text-[#667085] line-through">
+                      {formatFileSize(resultOriginal)}
+                    </span>
+                    <span className="font-bold text-[#0F172A]">
+                      → {formatFileSize(resultCompressed)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                {!photoCompressState.results ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={photoCompressState.busy}
+                      onClick={() => setPhotoCompressState(null)}
+                      className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={photoCompressState.busy}
+                      onClick={() => void handleRunPhotoCompression()}
+                      className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {photoCompressState.busy
+                        ? 'Compressing…'
+                        : photoCompressState.uris.length > 1
+                          ? `Compress ${photoCompressState.uris.length} Photos`
+                          : 'Compress Photo'}
+                    </button>
+                  </>
+                ) : (
+                  <div className="w-full flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={photoCompressState.saving}
+                      onClick={() => void handleRunPhotoCompression()}
+                      className="rounded-xl px-2.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA] disabled:opacity-50 shrink-0"
+                    >
+                      Retry
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={photoCompressState.saving}
+                        onClick={() => void handleApplyPhotoCompression('new')}
+                        className="rounded-xl border border-[#0F766E] bg-white px-3 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#F0FDFA] disabled:opacity-50 whitespace-nowrap"
+                      >
+                        Save as New
+                      </button>
+                      <button
+                        type="button"
+                        disabled={photoCompressState.saving}
+                        onClick={() => void handleApplyPhotoCompression('original')}
+                        className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {photoCompressState.saving ? 'Saving…' : 'Replace Original'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {videoViewerUrl && (
         <VideoViewerModal url={videoViewerUrl} onClose={() => setVideoViewerUrl(null)} />
@@ -2003,16 +2448,35 @@ const ProfileRow: React.FC<{
   mono?: boolean;
   onCopy?: () => void;
   copied?: boolean;
-}> = ({ label, value, mono, onCopy, copied }) => (
-  <div className="py-2.5 flex items-start gap-3 text-xs sm:text-sm">
+  callHref?: string | null;
+  callLabel?: string;
+}> = ({ label, value, mono, onCopy, copied, callHref, callLabel }) => (
+  <div
+    className={`py-2.5 flex gap-3 text-xs sm:text-sm ${
+      callHref && value?.trim() ? 'items-center' : 'items-start'
+    }`}
+  >
     <span className="w-36 sm:w-48 shrink-0 text-[#667085]">{label}</span>
-    <span
-      className={`flex-1 font-medium text-[#0F172A] break-words ${
-        mono ? 'font-mono-nums' : ''
-      }`}
-    >
-      {value?.trim() ? value : '—'}
-    </span>
+    <div className="flex-1 min-w-0 flex items-center gap-2">
+      <span
+        className={`font-medium text-[#0F172A] break-words ${
+          mono ? 'font-mono-nums' : ''
+        }`}
+      >
+        {value?.trim() ? value : '—'}
+      </span>
+      {callHref && value?.trim() && (
+        <a
+          href={callHref}
+          data-testid="call-mobile-link"
+          aria-label={callLabel || `Call ${value.trim()}`}
+          title={`Call ${value.trim()}`}
+          className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F766E] hover:bg-[#0F766E] hover:text-white active:scale-95 transition-colors shrink-0"
+        >
+          <Phone className="w-3.5 h-3.5" />
+        </a>
+      )}
+    </div>
     {onCopy && value?.trim() && (
       <button
         type="button"

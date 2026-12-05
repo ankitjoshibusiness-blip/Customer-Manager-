@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileText,
   FolderArchive,
+  Globe,
   MapPin,
   MoreVertical,
   Pencil,
@@ -22,7 +23,7 @@ import {
   seedDemoCustomerIfNeeded,
   upsertCustomer,
 } from './services/db';
-import { exportAllDataAsZip, triggerBlobDownload } from './services/backup';
+import { exportAllDataAsZip, triggerBackupReplaceDownload } from './services/backup';
 import { appendSecurityLog, loadSecurityPrefs } from './services/security';
 import {
   filterCustomers,
@@ -31,6 +32,8 @@ import {
   normalizeCustomerStatus,
   type CustomerStatusFilter,
 } from './utils/customerFilter';
+import { APP_LANGUAGES, type AppLanguage } from './utils/i18n';
+import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { SecurityGate, SecuritySettingsScreen } from './components/SecurityGate';
 import { CubeLogo } from './components/CubeLogo';
 import { EmiCalculator } from './components/EmiCalculator';
@@ -45,7 +48,8 @@ declare global { interface Window { AndroidApp?: { exitApp: () => void } } }
 
 const STATUS_FILTER_OPTIONS: CustomerStatusFilter[] = ['All', 'Pending', 'Approved', 'Reject'];
 
-export function App() {
+function AppContent() {
+  const { language, setLanguage, t } = useLanguage();
   const [securityPassed, setSecurityPassed] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -232,7 +236,7 @@ export function App() {
     setExportingZip(true);
     try {
       const result = await exportAllDataAsZip();
-      triggerBlobDownload(result.blob, result.fileName);
+      await triggerBackupReplaceDownload(result.blob, result.fileName);
     } finally {
       setExportingZip(false);
     }
@@ -280,11 +284,11 @@ export function App() {
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
             {(
               [
-                { id: 'dashboard', label: 'Customers' },
-                { id: 'extraDocs', label: 'Extra Docs' },
-                { id: 'emi', label: 'EMI' },
-                { id: 'backup', label: 'Backup' },
-                { id: 'security', label: 'Security' },
+                { id: 'dashboard', label: t('nav.customers') },
+                { id: 'extraDocs', label: t('nav.extraDocs') },
+                { id: 'emi', label: t('nav.emi') },
+                { id: 'backup', label: t('nav.backup') },
+                { id: 'security', label: t('nav.security') },
               ] as const
             ).map((item) => {
               const active = activeView === item.id && !selectedCustomer;
@@ -307,12 +311,28 @@ export function App() {
 
           {/* Right Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E4E7EC] bg-[#F8FAFC] hover:bg-white transition-colors">
+              <Globe className="w-3.5 h-3.5 text-[#0F766E] shrink-0" aria-hidden="true" />
+              <select
+                data-testid="app-language-switcher"
+                aria-label={t('nav.language')}
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as AppLanguage)}
+                className="bg-transparent text-xs font-semibold text-[#0F172A] focus:outline-none cursor-pointer"
+              >
+                {APP_LANGUAGES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               disabled={exportingZip}
               onClick={handleExportAllZip}
-              title="Download all customer data, documents, photos & folders as ZIP"
-              aria-label="Export all data as ZIP"
+              title={t('dash.exportZip')}
+              aria-label={t('dash.exportZip')}
               className="md:hidden min-h-[40px] min-w-[40px] rounded-xl text-[#475467] hover:text-[#0F766E] hover:bg-[#F2F4F7] flex items-center justify-center disabled:opacity-50 transition-colors"
             >
               <FolderArchive className="w-5 h-5" />
@@ -326,7 +346,7 @@ export function App() {
               className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
-              Add Customer
+              {t('nav.addCustomer')}
             </button>
           </div>
         </div>
@@ -335,31 +355,66 @@ export function App() {
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
         {isSettingsView && !selectedCustomer && (
-          <div className="max-w-3xl mx-auto mb-5 flex items-center gap-1 p-1 rounded-xl bg-[#ECEFF3] w-fit">
-            <button
-              type="button"
-              onClick={() => setActiveView('backup')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                activeView === 'backup'
-                  ? 'bg-white text-[#0F172A] shadow-sm'
-                  : 'text-[#475467] hover:text-[#0F172A]'
-              }`}
-            >
-              <FolderArchive className="w-3.5 h-3.5" />
-              Backup & Restore
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('security')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                activeView === 'security'
-                  ? 'bg-white text-[#0F172A] shadow-sm'
-                  : 'text-[#475467] hover:text-[#0F172A]'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5" />
-              Security & Privacy
-            </button>
+          <div className="max-w-3xl mx-auto mb-5 space-y-4">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#ECEFF3] w-fit">
+              <button
+                type="button"
+                onClick={() => setActiveView('backup')}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeView === 'backup'
+                    ? 'bg-white text-[#0F172A] shadow-sm'
+                    : 'text-[#475467] hover:text-[#0F172A]'
+                }`}
+              >
+                <FolderArchive className="w-3.5 h-3.5" />
+                {t('settings.backupRestore')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('security')}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeView === 'security'
+                    ? 'bg-white text-[#0F172A] shadow-sm'
+                    : 'text-[#475467] hover:text-[#0F172A]'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                {t('settings.securityPrivacy')}
+              </button>
+            </div>
+
+            {/* App Language Selector Card */}
+            <div className="bg-white rounded-2xl border border-[#E4E7EC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Globe className="w-5 h-5 text-[#0F766E] shrink-0" />
+                <div>
+                  <p className="text-sm font-bold text-[#0F172A]">{t('settings.appLanguage')}</p>
+                  <p className="text-xs text-[#667085]">{t('settings.appLanguageDesc')}</p>
+                </div>
+              </div>
+              <div
+                data-testid="settings-language-switcher"
+                role="group"
+                aria-label={t('settings.appLanguage')}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {APP_LANGUAGES.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    aria-pressed={language === opt.code}
+                    onClick={() => setLanguage(opt.code)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      language === opt.code
+                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                        : 'bg-[#F8FAFC] text-[#475467] border-[#E4E7EC] hover:border-[#CBD5E1]'
+                    }`}
+                  >
+                    {opt.nativeLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -411,15 +466,13 @@ export function App() {
               <div className="lg:col-span-8 bg-[#0F172A] text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="text-sm font-semibold text-white/90">Customer Overview</p>
-                    <p className="text-xs text-slate-400 mt-1">Total Customers</p>
+                    <p className="text-sm font-semibold text-white/90">{t('dash.overview')}</p>
+                    <p className="text-xs text-slate-400 mt-1">{t('dash.totalCustomers')}</p>
                     <div className="flex items-baseline gap-3 mt-1">
                       <span className="text-4xl font-extrabold font-mono-nums tracking-tight text-white">
                         {customers.length}
                       </span>
-                      <span className="text-xs text-slate-400">
-                        saved on this device
-                      </span>
+                      <span className="text-xs text-slate-400">{t('dash.savedOnDevice')}</span>
                     </div>
                   </div>
                 </div>
@@ -454,19 +507,19 @@ export function App() {
 
                 <div className="grid grid-cols-3 gap-4 border-t border-white/10 pt-4">
                   <div>
-                    <p className="text-xs font-medium text-amber-300">Pending</p>
+                    <p className="text-xs font-medium text-amber-300">{t('dash.pending')}</p>
                     <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
                       {pendingCount}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-emerald-300">Approved</p>
+                    <p className="text-xs font-medium text-emerald-300">{t('dash.approved')}</p>
                     <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
                       {approvedCount}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-rose-300">Rejected</p>
+                    <p className="text-xs font-medium text-rose-300">{t('dash.rejected')}</p>
                     <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
                       {rejectedCount}
                     </p>
@@ -484,14 +537,14 @@ export function App() {
                     <Calculator className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-base font-bold text-[#0F172A]">EMI Calculator</h3>
+                    <h3 className="text-base font-bold text-[#0F172A]">{t('dash.emiTitle')}</h3>
                     <p className="text-xs text-[#667085] mt-1 leading-relaxed">
-                      Calculate monthly EMI, total interest &amp; schedule in English or Gujarati
+                      {t('dash.emiDesc')}
                     </p>
                   </div>
                 </div>
                 <div className="hidden lg:flex items-center justify-between border-t border-[#F2F4F7] pt-3.5 text-xs font-semibold text-[#0F766E]">
-                  <span>Open EMI Calculator</span>
+                  <span>{t('dash.openEmi')}</span>
                   <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
                 </div>
                 <ChevronRight className="lg:hidden w-5 h-5 text-[#98A2B3] shrink-0" />
@@ -502,9 +555,9 @@ export function App() {
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-baseline gap-2.5">
-                  <h2 className="text-lg font-bold text-[#0F172A]">Customers</h2>
+                  <h2 className="text-lg font-bold text-[#0F172A]">{t('nav.customers')}</h2>
                   <span className="text-xs font-mono-nums text-[#667085]">
-                    {filteredCustomers.length} of {customers.length}
+                    {filteredCustomers.length} / {customers.length}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -514,7 +567,7 @@ export function App() {
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search name or mobile number"
+                      placeholder={t('dash.searchPlaceholder')}
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#E4E7EC] text-sm text-[#0F172A] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#0F766E]"
                     />
                   </div>
@@ -522,11 +575,11 @@ export function App() {
                     type="button"
                     disabled={exportingZip}
                     onClick={handleExportAllZip}
-                    title="Download all customer data, documents, photos & folders as ZIP"
+                    title={t('dash.exportZip')}
                     className="hidden sm:inline-flex px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F2F4F7] border border-[#E4E7EC] text-[#344054] text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
                   >
                     <FolderArchive className="w-4 h-4 text-[#0F766E]" />
-                    {exportingZip ? 'Zipping…' : 'Export ZIP'}
+                    {exportingZip ? t('dash.zipping') : t('dash.exportZip')}
                   </button>
                 </div>
               </div>
@@ -543,6 +596,14 @@ export function App() {
                         : status === 'Approved'
                           ? approvedCount
                           : rejectedCount;
+                  const statusLabel =
+                    status === 'All'
+                      ? t('dash.all')
+                      : status === 'Pending'
+                        ? t('dash.pending')
+                        : status === 'Approved'
+                          ? t('dash.approved')
+                          : t('dash.reject');
                   return (
                     <button
                       key={status}
@@ -554,7 +615,7 @@ export function App() {
                           : 'text-[#475467] hover:text-[#0F172A] hover:bg-[#ECEFF3]'
                       }`}
                     >
-                      {status}
+                      {statusLabel}
                       <span className={`ml-1.5 font-mono-nums ${active ? 'text-slate-300' : 'text-[#98A2B3]'}`}>
                         {count}
                       </span>
@@ -576,12 +637,12 @@ export function App() {
                 <div className="bg-white rounded-2xl border border-[#E4E7EC] py-14 px-6 text-center space-y-2.5">
                   <Users className="w-10 h-10 text-[#98A2B3] mx-auto" />
                   <p className="text-sm font-semibold text-[#344054]">
-                    {search || statusFilter !== 'All' ? 'No matching customers' : 'No customers yet'}
+                    {search || statusFilter !== 'All' ? t('dash.noMatching') : t('dash.noCustomersYet')}
                   </p>
                   <p className="text-xs text-[#667085]">
                     {search || statusFilter !== 'All'
-                      ? 'Try clearing your search or switching the status filter.'
-                      : 'Tap Add Customer to create your first applicant profile.'}
+                      ? t('dash.noMatchingHint')
+                      : t('dash.noCustomersHint')}
                   </p>
                   {(search || statusFilter !== 'All') && (
                     <button
@@ -592,7 +653,7 @@ export function App() {
                       }}
                       className="mt-1 px-4 py-2 rounded-xl border border-[#E4E7EC] text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
                     >
-                      Reset filters
+                      {t('dash.resetFilters')}
                     </button>
                   )}
                 </div>
@@ -657,7 +718,7 @@ export function App() {
                                     }}
                                     className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F7F8FA]"
                                   >
-                                    <Pencil className="w-3.5 h-3.5" /> Edit
+                                    <Pencil className="w-3.5 h-3.5" /> {t('dash.edit')}
                                   </button>
                                   <button
                                     type="button"
@@ -667,7 +728,7 @@ export function App() {
                                     }}
                                     className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                                    <Trash2 className="w-3.5 h-3.5" /> {t('dash.delete')}
                                   </button>
                                 </div>
                               )}
@@ -680,7 +741,7 @@ export function App() {
                             </span>
                             <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
                             <span className="font-medium text-[#0F766E] truncate">
-                              {c.loanType || 'Loan type not set'}
+                              {c.loanType || t('dash.loanTypeNotSet')}
                             </span>
                           </div>
 
@@ -705,7 +766,7 @@ export function App() {
                           <div className="flex items-center justify-between gap-2 mt-2">
                             <span className="inline-flex items-center gap-1 min-w-0 text-xs text-[#667085] truncate">
                               <MapPin className="w-3 h-3 shrink-0 text-[#98A2B3]" />
-                              {city || 'Village not set'}
+                              {city || t('dash.villageNotSet')}
                             </span>
                             <select
                               value={c.status}
@@ -714,9 +775,9 @@ export function App() {
                               aria-label={`Status for ${c.name}`}
                               className={`px-2 py-1 rounded-lg border text-[11px] font-semibold focus:outline-none cursor-pointer shrink-0 ${statusStyle}`}
                             >
-                              <option value="Pending">Pending</option>
-                              <option value="Approved">Approved</option>
-                              <option value="Reject">Reject</option>
+                              <option value="Pending">{t('dash.pending')}</option>
+                              <option value="Approved">{t('dash.approved')}</option>
+                              <option value="Reject">{t('dash.reject')}</option>
                             </select>
                           </div>
                         </div>
@@ -760,7 +821,9 @@ export function App() {
             }`}
           >
             <Users className="w-5 h-5" />
-            <span className="text-[11px] font-semibold tracking-tight">Customers</span>
+            <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
+              {t('nav.customers')}
+            </span>
           </button>
           <button
             type="button"
@@ -770,7 +833,9 @@ export function App() {
             }`}
           >
             <FileText className="w-5 h-5" />
-            <span className="text-[11px] font-semibold tracking-tight">Extra Docs</span>
+            <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
+              {t('nav.extraDocs')}
+            </span>
           </button>
           <button
             type="button"
@@ -780,7 +845,9 @@ export function App() {
             }`}
           >
             <Calculator className="w-5 h-5" />
-            <span className="text-[11px] font-semibold tracking-tight">EMI</span>
+            <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
+              {t('nav.emi')}
+            </span>
           </button>
           <button
             type="button"
@@ -790,7 +857,9 @@ export function App() {
             }`}
           >
             <Settings className="w-5 h-5" />
-            <span className="text-[11px] font-semibold tracking-tight">Settings</span>
+            <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
+              {t('nav.settings')}
+            </span>
           </button>
         </div>
       </nav>
@@ -810,22 +879,22 @@ export function App() {
       {showExitConfirm && (
         <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5 animate-modal-backdrop">
           <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl animate-modal-pop">
-            <h3 className="text-base font-bold text-[#0F172A]">Exit CUBE?</h3>
-            <p className="mt-2 text-sm text-[#667085]">Are you sure you want to close the app?</p>
+            <h3 className="text-base font-bold text-[#0F172A]">{t('dash.exitTitle')}</h3>
+            <p className="mt-2 text-sm text-[#667085]">{t('dash.exitDesc')}</p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
                 className="rounded-xl border border-[#E4E7EC] px-4 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA]"
               >
-                Cancel
+                {t('dash.cancel')}
               </button>
               <button
                 type="button"
                 onClick={() => window.AndroidApp?.exitApp()}
                 className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white"
               >
-                OK
+                {t('dash.ok')}
               </button>
             </div>
           </div>
@@ -835,9 +904,10 @@ export function App() {
       {pendingDeleteCustomer && (
         <div className="fixed inset-0 z-[120] bg-black/55 flex items-center justify-center p-5 animate-modal-backdrop">
           <div className="w-full max-w-xs rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-2xl animate-modal-pop">
-            <h3 className="text-base font-bold text-[#0F172A]">Delete Customer?</h3>
+            <h3 className="text-base font-bold text-[#0F172A]">{t('dash.deleteCustomerTitle')}</h3>
             <p className="mt-2 text-sm text-[#667085]">
-              Delete <span className="font-semibold text-[#0F172A]">{pendingDeleteCustomer.name}</span> and all saved records?
+              {t('dash.delete')}{' '}
+              <span className="font-semibold text-[#0F172A]">{pendingDeleteCustomer.name}</span>?
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -845,7 +915,7 @@ export function App() {
                 onClick={() => setPendingDeleteCustomer(null)}
                 className="rounded-xl border border-[#E4E7EC] px-4 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F7F8FA]"
               >
-                Cancel
+                {t('dash.cancel')}
               </button>
               <button
                 type="button"
@@ -856,7 +926,7 @@ export function App() {
                 }}
                 className="rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] px-4 py-2 text-xs font-bold text-white"
               >
-                Delete
+                {t('dash.delete')}
               </button>
             </div>
           </div>
@@ -866,6 +936,14 @@ export function App() {
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
       {!securityPassed && <SecurityGate onUnlocked={() => setSecurityPassed(true)} />}
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
   );
 }
 

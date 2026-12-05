@@ -8,6 +8,13 @@ import {
   saveLatestBackup,
   type StoredMediaRecord,
 } from './db';
+import {
+  getCanonicalBackupFileName,
+  isLegacyDuplicateBackupFile,
+  type BackupFileKind,
+} from '../utils/backupHelpers';
+import { APP_LANGUAGE_STORAGE_KEY } from '../utils/i18n';
+import { TAB_ORDER_STORAGE_KEY, VISIBLE_TABS_STORAGE_KEY } from '../utils/profileTabs';
 
 const MAGIC = 'CMBAK01';
 const BACKUP_PREFS_KEY = 'customer_manager_backup_prefs';
@@ -132,8 +139,10 @@ export async function createEncryptedBackup(password: string): Promise<StoredBac
   zip.file('media_index.json', JSON.stringify(mediaIndex));
 
   const uiPrefs = {
-    visible_profile_tabs: localStorage.getItem('customer_manager_visible_tabs'),
+    visible_profile_tabs: localStorage.getItem(VISIBLE_TABS_STORAGE_KEY),
+    profile_tab_order: localStorage.getItem(TAB_ORDER_STORAGE_KEY),
     extra_docs_v1: localStorage.getItem('customer_manager_extra_docs_v1'),
+    app_language: localStorage.getItem(APP_LANGUAGE_STORAGE_KEY),
   };
   zip.file('ui_preferences.json', JSON.stringify(uiPrefs));
 
@@ -157,7 +166,7 @@ export async function createEncryptedBackup(password: string): Promise<StoredBac
   const blob = new Blob([blobBuffer], { type: 'application/octet-stream' });
 
   const saved = await saveLatestBackup({
-    fileName: 'CustomerManager_Backup.cmbak',
+    fileName: getCanonicalBackupFileName('encrypted'),
     size: blob.size,
     createdAt: now,
     blob,
@@ -236,13 +245,21 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
     try {
       const uiPrefs = JSON.parse(await uiFile.async('string')) as {
         visible_profile_tabs?: string | null;
+        profile_tab_order?: string | null;
         extra_docs_v1?: string | null;
+        app_language?: string | null;
       };
       if (uiPrefs.visible_profile_tabs) {
-        localStorage.setItem('customer_manager_visible_tabs', uiPrefs.visible_profile_tabs);
+        localStorage.setItem(VISIBLE_TABS_STORAGE_KEY, uiPrefs.visible_profile_tabs);
+      }
+      if (uiPrefs.profile_tab_order) {
+        localStorage.setItem(TAB_ORDER_STORAGE_KEY, uiPrefs.profile_tab_order);
       }
       if (uiPrefs.extra_docs_v1) {
         localStorage.setItem('customer_manager_extra_docs_v1', uiPrefs.extra_docs_v1);
+      }
+      if (uiPrefs.app_language) {
+        localStorage.setItem(APP_LANGUAGE_STORAGE_KEY, uiPrefs.app_language);
       }
     } catch {
       // Ignore invalid UI prefs
@@ -254,6 +271,105 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
 
 interface AndroidDownloaderBridge {
   saveBase64File?: (fileName: string, mimeType: string, base64Data: string) => void;
+}
+
+interface AndroidFileDownloaderBridge {
+  saveBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
+  replaceBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
+}
+
+interface PermissionCapableDirHandle extends FileSystemDirectoryHandle {
+  queryPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  entries?: () => AsyncIterableIterator<[string, FileSystemHandle]>;
+}
+
+/**
+ * Overwrites the single canonical backup file in a chosen folder (truncating the old file in-place)
+ * and cleans up any legacy numbered/dated duplicate backup files in the same folder.
+ */
+export async function writeOrReplaceInDirectory(
+  dirHandle: FileSystemDirectoryHandle,
+  blob: Blob,
+  kind: BackupFileKind,
+  requestInteractivePermission = true
+): Promise<{ replacedExisting: boolean; removedDuplicates: number; fileName: string }> {
+  const handle = dirHandle as PermissionCapableDirHandle;
+  if (handle.queryPermission) {
+    let state = await handle.queryPermission({ mode: 'readwrite' });
+    if (state !== 'granted' && requestInteractivePermission && handle.requestPermission) {
+      state = await handle.requestPermission({ mode: 'readwrite' });
+    }
+    if (state !== 'granted') {
+      throw new Error('Folder write permission not granted.');
+    }
+  }
+
+  const fileName = getCanonicalBackupFileName(kind);
+  let replacedExisting = false;
+  try {
+    await dirHandle.getFileHandle(fileName, { create: false });
+    replacedExisting = true;
+  } catch {
+    replacedExisting = false;
+  }
+
+  const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+  const writable = await fileHandle.createWritable({ keepExistingData: false });
+  await writable.write(blob);
+  await writable.close();
+
+  // Remove any stale duplicate backup files (e.g. "CustomerManager_Backup (1).cmbak")
+  let removedDuplicates = 0;
+  if (typeof handle.entries === 'function') {
+    try {
+      for await (const [entryName, entryHandle] of handle.entries()) {
+        if (entryHandle.kind === 'file' && isLegacyDuplicateBackupFile(entryName, kind)) {
+          await dirHandle.removeEntry(entryName);
+          removedDuplicates += 1;
+        }
+      }
+    } catch {
+      // Non-fatal if cleanup isn't permitted
+    }
+  }
+
+  return { replacedExisting, removedDuplicates, fileName };
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      resolve(result.includes(',') ? result.split(',')[1] : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to encode backup file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Saves a backup file by overwriting/replacing the existing file on Android APK when available,
+ * or downloading the canonical backup filename in standard browsers.
+ */
+export async function triggerBackupReplaceDownload(
+  blob: Blob,
+  fileName: string
+): Promise<'android-replaced' | 'downloaded'> {
+  const fileBridge = (window as unknown as { AndroidFileDownloader?: AndroidFileDownloaderBridge })
+    .AndroidFileDownloader;
+  if (fileBridge?.replaceBase64File) {
+    const base64 = await blobToBase64(blob);
+    const ok = fileBridge.replaceBase64File(
+      base64,
+      fileName,
+      blob.type || 'application/octet-stream'
+    );
+    if (ok) return 'android-replaced';
+  }
+  triggerBlobDownload(blob, fileName);
+  return 'downloaded';
 }
 
 export function triggerBlobDownload(blob: Blob, fileName: string): void {
@@ -689,7 +805,8 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
     `${rootFolder}/app_settings.json`,
     JSON.stringify(
       {
-        visibleProfileTabs: localStorage.getItem('customer_manager_visible_tabs'),
+        visibleProfileTabs: localStorage.getItem(VISIBLE_TABS_STORAGE_KEY),
+        profileTabOrder: localStorage.getItem(TAB_ORDER_STORAGE_KEY),
         backupPrefs: loadBackupPrefs(),
         exportedAt: new Date().toISOString(),
       },
@@ -724,7 +841,7 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   return {
     blob,
-    fileName: `CustomerManager_AllData_${dateStamp}.zip`,
+    fileName: getCanonicalBackupFileName('zip'),
     customerCount: customers.length,
     fileCount,
   };

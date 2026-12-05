@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPhoneCallHref,
   hasCoApplicantContent,
   isMarriedStatus,
   MARITAL_STATUS_OPTIONS,
@@ -64,4 +65,15 @@ test('hasCoApplicantContent detects co-applicants with family or business fields
     }),
     true
   );
+});
+
+test('buildPhoneCallHref sanitizes phone numbers and builds valid tel: links', () => {
+  assert.equal(buildPhoneCallHref('9876543210'), 'tel:9876543210');
+  assert.equal(buildPhoneCallHref('+91 98765-43210'), 'tel:+919876543210');
+  assert.equal(buildPhoneCallHref('(0261) 245-6789'), 'tel:02612456789');
+  assert.equal(buildPhoneCallHref(''), null);
+  assert.equal(buildPhoneCallHref('   '), null);
+  assert.equal(buildPhoneCallHref('N/A'), null);
+  assert.equal(buildPhoneCallHref('12'), null);
+  assert.equal(buildPhoneCallHref(undefined), null);
 });

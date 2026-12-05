@@ -42,3 +42,12 @@ export function hasCoApplicantContent(input: CoApplicantContentInput): boolean {
       (input.businessAddress ?? '').trim()
   );
 }
+
+export function buildPhoneCallHref(phone?: string | null): string | null {
+  const raw = String(phone ?? '').trim();
+  if (!raw) return null;
+  const hasLeadingPlus = raw.startsWith('+');
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 3) return null;
+  return `tel:${hasLeadingPlus ? '+' : ''}${digits}`;
+}

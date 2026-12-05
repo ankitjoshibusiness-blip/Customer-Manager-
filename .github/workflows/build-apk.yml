@@ -604,6 +604,92 @@ jobs:
                   }
 
                   @JavascriptInterface
+                  fun replaceBase64File(base64: String, requestedName: String, requestedMime: String): Boolean {
+                      return try {
+                          val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
+                              .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                              .ifBlank { "CustomerManager_Backup.cmbak" }
+                          val mime = requestedMime.ifBlank { "application/octet-stream" }
+                          val bytes = Base64.decode(base64, Base64.DEFAULT)
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val relPath = Environment.DIRECTORY_DOWNLOADS + "/Customer Manager/"
+                              val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+                              val selectionArgs = arrayOf(safeName, "${Environment.DIRECTORY_DOWNLOADS}/Customer Manager%")
+                              var existingUri: Uri? = null
+                              contentResolver.query(
+                                  MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                  arrayOf(MediaStore.MediaColumns._ID),
+                                  selection,
+                                  selectionArgs,
+                                  null
+                              )?.use { cursor ->
+                                  while (cursor.moveToNext()) {
+                                      val id = cursor.getLong(0)
+                                      val itemUri = android.content.ContentUris.withAppendedId(
+                                          MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                          id
+                                      )
+                                      if (existingUri == null) {
+                                          existingUri = itemUri
+                                      } else {
+                                          runCatching { contentResolver.delete(itemUri, null, null) }
+                                      }
+                                  }
+                              }
+
+                              var overwritten = false
+                              if (existingUri != null) {
+                                  overwritten = runCatching {
+                                      contentResolver.openOutputStream(existingUri!!, "wt")?.use { it.write(bytes) }
+                                          ?: throw IllegalStateException("Could not rewrite existing backup")
+                                      true
+                                  }.getOrElse {
+                                      runCatching { contentResolver.delete(existingUri!!, null, null) }
+                                      false
+                                  }
+                              }
+
+                              if (!overwritten) {
+                                  val values = ContentValues().apply {
+                                      put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                                      put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                      put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                                      put(MediaStore.MediaColumns.IS_PENDING, 1)
+                                  }
+                                  val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                      ?: throw IllegalStateException("Could not create backup file")
+                                  try {
+                                      contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                          ?: throw IllegalStateException("Could not write backup file")
+                                      val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                                      contentResolver.update(uri, ready, null, null)
+                                  } catch (error: Exception) {
+                                      contentResolver.delete(uri, null, null)
+                                      throw error
+                                  }
+                              }
+                          } else {
+                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
+                              if (!folder.exists() && !folder.mkdirs()) {
+                                  throw IllegalStateException("Could not create the Downloads folder")
+                              }
+                              File(folder, safeName).writeBytes(bytes)
+                          }
+
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Backup updated: $safeName", Toast.LENGTH_LONG).show()
+                          }
+                          true
+                      } catch (error: Exception) {
+                          runOnUiThread {
+                              Toast.makeText(this@MainActivity, "Backup save failed: " + (error.message ?: "Unknown error"), Toast.LENGTH_LONG).show()
+                          }
+                          false
+                      }
+                  }
+
+                  @JavascriptInterface
                   fun shareBase64File(base64: String, requestedName: String, requestedMime: String): Boolean {
                       return try {
                           val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')

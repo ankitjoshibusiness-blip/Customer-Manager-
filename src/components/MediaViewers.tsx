@@ -15,10 +15,12 @@ import {
   VolumeX,
   Maximize,
   Minimize,
+  Minimize2,
   SkipBack,
   SkipForward,
 } from 'lucide-react';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
+import { formatFileSize } from '../utils/mediaCompression';
 import {
   IDENTITY_ZOOM_TRANSFORM,
   applyPanGesture,
@@ -49,15 +51,19 @@ interface PanGestureState {
 
 interface PhotoViewerModalProps {
   urls: string[];
+  sizes?: (number | undefined)[];
   currentIndex: number;
   onChangeIndex: (idx: number) => void;
+  onReducePhotoSize?: (idx: number) => void;
   onClose: () => void;
 }
 
 export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   urls,
+  sizes,
   currentIndex,
   onChangeIndex,
+  onReducePhotoSize,
   onClose,
 }) => {
   const [transform, setTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
@@ -316,10 +322,23 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         </button>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold">Photos</p>
-          <p className="text-[11px] text-white/60">
+          <p className="text-[11px] text-white/60 font-mono-nums">
             {currentIndex + 1} of {urls.length}
+            {sizes?.[currentIndex] != null ? ` · ${formatFileSize(sizes[currentIndex] as number)}` : ''}
           </p>
         </div>
+        {onReducePhotoSize && (
+          <button
+            type="button"
+            onClick={() => onReducePhotoSize(currentIndex)}
+            title="Reduce photo size"
+            aria-label="Reduce photo size"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors"
+          >
+            <Minimize2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Reduce Size</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void sharePhoto()}
