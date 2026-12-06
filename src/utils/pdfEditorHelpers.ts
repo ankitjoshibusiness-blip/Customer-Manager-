@@ -45,6 +45,26 @@ export function computePdfPageRotation(intrinsicRotation: number, deltaRotation:
 }
 
 /**
+ * Computes the next CSS rotation angle (0..359) relative to the pointer's starting angle
+ * around the item's center, preventing any sudden angle jump regardless of which corner
+ * holds the rotate handle.
+ */
+export function computeRelativeRotationDegrees(
+  originRotation: number,
+  centerX: number,
+  centerY: number,
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number
+): number {
+  const startAngle = (Math.atan2(startY - centerY, startX - centerX) * 180) / Math.PI;
+  const currentAngle = (Math.atan2(currentY - centerY, currentX - centerX) * 180) / Math.PI;
+  const delta = currentAngle - startAngle;
+  return normalizeAngleDegrees(Math.round((originRotation || 0) + delta));
+}
+
+/**
  * Standard PDF Type-1 fonts (Helvetica/Times/Courier) use WinAnsi encoding,
  * which throws if given non-Latin characters like Gujarati, Hindi, or emoji.
  */

@@ -37,6 +37,7 @@ import {
   BASE_PDF_EDIT_WIDTH,
   buildEditedPdfFileName,
   computePdfPageRotation,
+  computeRelativeRotationDegrees,
   cssToPdfRotationDegrees,
   getPdfPasswordPromptMessage,
   isEncryptedPdfLibError,
@@ -284,6 +285,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     originWidth?: number;
     originHeight?: number;
     originRotation?: number;
+    rotateCenterX?: number;
+    rotateCenterY?: number;
     mode: 'move' | 'resize' | 'rotate';
   } | null>(null);
   const [draftStroke, setDraftStroke] = useState<Point[] | null>(null);
@@ -1361,12 +1364,22 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       const dx = (event.clientX - drag.startX) / rect.width;
       const dy = (event.clientY - drag.startY) / rect.height;
       const centerX =
+        drag.rotateCenterX ??
         rect.left +
-        (drag.originX + (drag.kind === 'image' ? (drag.originWidth || 0.2) / 2 : 0.05)) * rect.width;
+          (drag.originX + (drag.kind === 'image' ? (drag.originWidth || 0.2) / 2 : 0.05)) * rect.width;
       const centerY =
+        drag.rotateCenterY ??
         rect.top +
-        (drag.originY + (drag.kind === 'image' ? (drag.originHeight || 0.2) / 2 : 0.025)) * rect.height;
-      const angle = ((Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180) / Math.PI + 90 + 360) % 360;
+          (drag.originY + (drag.kind === 'image' ? (drag.originHeight || 0.2) / 2 : 0.025)) * rect.height;
+      const angle = computeRelativeRotationDegrees(
+        drag.originRotation || 0,
+        centerX,
+        centerY,
+        drag.startX,
+        drag.startY,
+        event.clientX,
+        event.clientY
+      );
       const updateText = (item: TextMark): TextMark =>
         drag.mode === 'rotate'
           ? { ...item, rotation: Math.round(angle) }
@@ -1912,6 +1925,10 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     pushHistory();
     setSelectedObject({ kind, id });
     event.currentTarget.setPointerCapture(event.pointerId);
+    const boxRect =
+      mode === 'rotate'
+        ? event.currentTarget.parentElement?.getBoundingClientRect()
+        : undefined;
     objectDragRef.current = {
       kind,
       id,
@@ -1923,6 +1940,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       originWidth: kind === 'image' ? (item as ImageMark).width : undefined,
       originHeight: kind === 'image' ? (item as ImageMark).height : undefined,
       originRotation: item.rotation || 0,
+      rotateCenterX: boxRect ? boxRect.left + boxRect.width / 2 : undefined,
+      rotateCenterY: boxRect ? boxRect.top + boxRect.height / 2 : undefined,
       mode,
     };
   };
@@ -1967,16 +1986,20 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setEditingImageId(null);
   };
 
+  const deleteObject = (kind: 'text' | 'image', id: string) => {
+    pushHistory();
+    if (kind === 'text') {
+      setTexts((prev) => prev.filter((t) => t.id !== id));
+    } else {
+      setImages((prev) => prev.filter((im) => im.id !== id));
+    }
+    setSelectedObject((prev) => (prev && prev.kind === kind && prev.id === id ? null : prev));
+    setShowEditMenu(false);
+  };
+
   const deleteSelected = () => {
     if (!selectedObject) return;
-    pushHistory();
-    if (selectedObject.kind === 'text') {
-      setTexts((prev) => prev.filter((t) => t.id !== selectedObject.id));
-    } else {
-      setImages((prev) => prev.filter((im) => im.id !== selectedObject.id));
-    }
-    setSelectedObject(null);
-    setShowEditMenu(false);
+    deleteObject(selectedObject.kind, selectedObject.id);
   };
 
   const displayScaleRatio = canvasRef.current
@@ -2843,6 +2866,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             {activeImages.map((im) => (
               <div
                 key={im.id}
+                data-testid="pdf-image-object"
+                data-selected={selectedObject?.id === im.id ? 'true' : 'false'}
                 className={`absolute border-2 ${
                   selectedObject?.id === im.id ? 'border-teal-400' : 'border-transparent'
                 }`}
@@ -2857,22 +2882,43 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 onPointerDown={(e) => beginObjectDrag(e, 'image', im.id)}
               >
                 <img src={im.dataUrl} alt="PDF inserted" className="w-full h-full object-fill pointer-events-none" />
-                <button
-                  type="button"
-                  aria-label="Resize image"
-                  className="absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full bg-teal-500 border-2 border-white touch-none"
-                  onPointerDown={(e) => beginObjectDrag(e, 'image', im.id, 'resize')}
-                />
                 {selectedObject?.id === im.id && (
-                  <button
-                    type="button"
-                    aria-label="Rotate image"
-                    title="Drag to rotate"
-                    className="absolute left-1/2 -top-6 -translate-x-1/2 w-5 h-5 rounded-full bg-amber-500 border-2 border-white text-[10px] leading-none flex items-center justify-center touch-none"
-                    onPointerDown={(e) => beginObjectDrag(e, 'image', im.id, 'rotate')}
-                  >
-                    ↻
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      data-testid="pdf-object-delete-btn"
+                      aria-label="Delete image"
+                      title="Delete"
+                      className="absolute -left-3 -top-3 w-6 h-6 rounded-full bg-rose-500 hover:bg-rose-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteObject('image', im.id);
+                      }}
+                    >
+                      <X size={12} strokeWidth={2.75} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="pdf-object-rotate-btn"
+                      aria-label="Rotate image"
+                      title="Drag to rotate"
+                      className="absolute -right-3 -top-3 w-6 h-6 rounded-full bg-amber-500 hover:bg-amber-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+                      onPointerDown={(e) => beginObjectDrag(e, 'image', im.id, 'rotate')}
+                    >
+                      <RotateCw size={12} strokeWidth={2.5} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="pdf-object-resize-btn"
+                      aria-label="Resize image"
+                      title="Drag to resize"
+                      className="absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full bg-teal-500 border-2 border-white shadow-md touch-none cursor-nwse-resize"
+                      onPointerDown={(e) => beginObjectDrag(e, 'image', im.id, 'resize')}
+                    />
+                  </>
                 )}
               </div>
             ))}
@@ -2880,7 +2926,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             {activeTexts.map((t) => (
               <div
                 key={t.id}
-                className={`absolute whitespace-pre-wrap max-w-[90%] px-1.5 py-0.5 border-2 rounded-sm ${
+                data-testid="pdf-text-object"
+                data-selected={selectedObject?.id === t.id ? 'true' : 'false'}
+                className={`absolute whitespace-pre-wrap max-w-[90%] min-w-[56px] min-h-[34px] px-2.5 py-1.5 border-2 rounded-sm ${
                   selectedObject?.id === t.id ? 'border-teal-400' : 'border-transparent'
                 }`}
                 style={{
@@ -2900,19 +2948,38 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                   <>
                     <button
                       type="button"
-                      aria-label="Resize text"
-                      className="absolute -right-2.5 -bottom-2.5 w-4 h-4 rounded-full bg-teal-500 border-2 border-white touch-none"
-                      onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'resize')}
-                    />
+                      data-testid="pdf-object-delete-btn"
+                      aria-label="Delete text"
+                      title="Delete"
+                      className="absolute -left-3 -top-3 w-6 h-6 rounded-full bg-rose-500 hover:bg-rose-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteObject('text', t.id);
+                      }}
+                    >
+                      <X size={12} strokeWidth={2.75} aria-hidden="true" />
+                    </button>
                     <button
                       type="button"
+                      data-testid="pdf-object-rotate-btn"
                       aria-label="Rotate text"
                       title="Drag to rotate"
-                      className="absolute left-1/2 -top-6 -translate-x-1/2 w-5 h-5 rounded-full bg-amber-500 border-2 border-white text-[10px] leading-none flex items-center justify-center touch-none"
+                      className="absolute -right-3 -top-3 w-6 h-6 rounded-full bg-amber-500 hover:bg-amber-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
                       onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'rotate')}
                     >
-                      ↻
+                      <RotateCw size={12} strokeWidth={2.5} aria-hidden="true" />
                     </button>
+                    <button
+                      type="button"
+                      data-testid="pdf-object-resize-btn"
+                      aria-label="Resize text"
+                      title="Drag to resize"
+                      className="absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full bg-teal-500 border-2 border-white shadow-md touch-none cursor-nwse-resize"
+                      onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'resize')}
+                    />
                   </>
                 )}
               </div>

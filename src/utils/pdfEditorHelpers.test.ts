@@ -4,6 +4,7 @@ import {
   PDF_PASSWORD_REASON,
   buildEditedPdfFileName,
   computePdfPageRotation,
+  computeRelativeRotationDegrees,
   cssToPdfRotationDegrees,
   getPdfPasswordPromptMessage,
   isEncryptedPdfLibError,
@@ -46,6 +47,20 @@ test('computePdfPageRotation preserves intrinsic PDF page rotation when adding t
   assert.equal(computePdfPageRotation(90, 90), 180);
   assert.equal(computePdfPageRotation(270, 90), 0);
   assert.equal(computePdfPageRotation(0, 90), 90);
+});
+
+test('computeRelativeRotationDegrees rotates smoothly from top-right corner without initial jump', () => {
+  // Center at (100, 100), top-right handle at (150, 50)
+  // No pointer movement => stays at exact origin rotation (0 deg, no 45 deg jump)
+  assert.equal(computeRelativeRotationDegrees(0, 100, 100, 150, 50, 150, 50), 0);
+  assert.equal(computeRelativeRotationDegrees(30, 100, 100, 150, 50, 150, 50), 30);
+
+  // Dragging 90 deg clockwise from top-right (150, 50) to bottom-right (150, 150)
+  assert.equal(computeRelativeRotationDegrees(0, 100, 100, 150, 50, 150, 150), 90);
+  assert.equal(computeRelativeRotationDegrees(15, 100, 100, 150, 50, 150, 150), 105);
+
+  // Dragging 90 deg counter-clockwise from top-right (150, 50) to top-left (50, 50)
+  assert.equal(computeRelativeRotationDegrees(0, 100, 100, 150, 50, 50, 50), 270);
 });
 
 test('needsUnicodeRasterization flags Gujarati/Hindi/emoji text so pdf-lib never crashes on WinAnsi', () => {
