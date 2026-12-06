@@ -66,6 +66,7 @@ function AppContent() {
   const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<Customer | null>(null);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const lastHomeBackRef = useRef(0);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -246,11 +247,13 @@ function AppContent() {
     setOpenCustomerMenuId(null);
     setProfileTransition('enter');
     setSelectedId(id);
+    mainScrollRef.current?.scrollTo({ top: 0 });
   };
 
   const closeCustomerProfile = () => {
     setProfileTransition('back');
     setSelectedId(null);
+    mainScrollRef.current?.scrollTo({ top: 0 });
   };
 
   const navigateTo = (view: ActiveView) => {
@@ -258,14 +261,15 @@ function AppContent() {
     setProfileTransition(null);
     setOpenCustomerMenuId(null);
     setActiveView(view);
+    mainScrollRef.current?.scrollTo({ top: 0 });
   };
 
   const isSettingsView = activeView === 'backup' || activeView === 'security';
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#0F172A] pb-24 md:pb-10">
-      {/* Top Navigation Bar (Clean 3-zone contract) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E4E7EC]">
+    <div className="fixed inset-0 h-[100dvh] w-full flex flex-col overflow-hidden bg-[#F7F8FA] text-[#0F172A]">
+      {/* Top Navigation Bar (Frozen header) */}
+      <header className="shrink-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E4E7EC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <button
             type="button"
@@ -352,8 +356,13 @@ function AppContent() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+      {/* Dedicated Scrollable Content Area (keeps header & bottom nav strictly frozen) */}
+      <div
+        ref={mainScrollRef}
+        data-testid="app-scroll-container"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+      >
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:py-6">
         {isSettingsView && !selectedCustomer && (
           <div className="max-w-3xl mx-auto mb-5 space-y-4">
             <div className="flex items-center gap-1 p-1 rounded-xl bg-[#ECEFF3] w-fit">
@@ -770,13 +779,14 @@ function AppContent() {
             </div>
           </div>
         )}
-      </main>
+        </main>
+      </div>
 
-      {/* Fixed Mobile Bottom Navigation Bar with Centered Floating Add Customer Button */}
+      {/* Frozen Mobile Bottom Navigation Bar with Centered Floating Add Customer Button */}
       <nav
         aria-label="Primary navigation"
         data-testid="mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#E4E7EC]/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] rounded-t-[22px] pb-safe"
+        className="md:hidden shrink-0 relative z-30 bg-white border-t border-[#E4E7EC]/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] rounded-t-[22px] pb-safe overflow-visible"
       >
         <div className="grid grid-cols-5 h-[68px] items-center px-1">
           <button
