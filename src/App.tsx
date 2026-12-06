@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calculator,
-  ChevronRight,
   FileText,
   FolderArchive,
   Globe,
@@ -264,7 +263,7 @@ function AppContent() {
   const isSettingsView = activeView === 'backup' || activeView === 'security';
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#0F172A] pb-20 md:pb-10">
+    <div className="min-h-screen bg-[#F7F8FA] text-[#0F172A] pb-24 md:pb-10">
       {/* Top Navigation Bar (Clean 3-zone contract) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E4E7EC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
@@ -462,94 +461,69 @@ function AppContent() {
               profileTransition === 'back' ? 'animate-slide-in-left' : 'animate-view-enter'
             }`}
           >
-            {/* Overview + EMI Calculator Row */}
-            <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-              <div className="lg:col-span-8 bg-[#0F172A] text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-white/90">{t('dash.overview')}</p>
-                    <p className="text-xs text-slate-400 mt-1">{t('dash.totalCustomers')}</p>
-                    <div className="flex items-baseline gap-3 mt-1">
-                      <span className="text-4xl font-extrabold font-mono-nums tracking-tight text-white">
-                        {customers.length}
-                      </span>
-                      <span className="text-xs text-slate-400">{t('dash.savedOnDevice')}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3-Segment Status Progress Bar */}
-                <div className="flex w-full h-2 gap-1 rounded-full overflow-hidden bg-slate-800">
-                  {pendingCount + approvedCount + rejectedCount === 0 ? (
-                    <div className="w-full bg-slate-700 rounded-full" />
-                  ) : (
-                    <>
-                      {pendingCount > 0 && (
-                        <div
-                          className="bg-[#F59E0B] rounded-full transition-all"
-                          style={{ width: `${(pendingCount / totalStatus) * 100}%` }}
-                        />
-                      )}
-                      {approvedCount > 0 && (
-                        <div
-                          className="bg-[#10B981] rounded-full transition-all"
-                          style={{ width: `${(approvedCount / totalStatus) * 100}%` }}
-                        />
-                      )}
-                      {rejectedCount > 0 && (
-                        <div
-                          className="bg-[#EF4444] rounded-full transition-all"
-                          style={{ width: `${(rejectedCount / totalStatus) * 100}%` }}
-                        />
-                      )}
-                    </>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-4 border-t border-white/10 pt-4">
-                  <div>
-                    <p className="text-xs font-medium text-amber-300">{t('dash.pending')}</p>
-                    <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                      {pendingCount}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-emerald-300">{t('dash.approved')}</p>
-                    <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                      {approvedCount}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-rose-300">{t('dash.rejected')}</p>
-                    <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                      {rejectedCount}
-                    </p>
+            {/* Overview Card */}
+            <div className="bg-[#0F172A] text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-white/90">{t('dash.overview')}</p>
+                  <p className="text-xs text-slate-400 mt-1">{t('dash.totalCustomers')}</p>
+                  <div className="flex items-baseline gap-3 mt-1">
+                    <span className="text-4xl font-extrabold font-mono-nums tracking-tight text-white">
+                      {customers.length}
+                    </span>
+                    <span className="text-xs text-slate-400">{t('dash.savedOnDevice')}</span>
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => navigateTo('emi')}
-                className="lg:col-span-4 bg-white hover:bg-[#FAFBFD] rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 p-5 sm:p-6 text-left flex lg:flex-col items-center lg:items-stretch justify-between gap-4 transition-all active:scale-[0.985] group"
-              >
-                <div className="flex lg:flex-col items-center lg:items-start gap-3.5 lg:gap-4 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] border border-[#CCFBF1] text-[#0F766E] flex items-center justify-center shrink-0">
-                    <Calculator className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-[#0F172A]">{t('dash.emiTitle')}</h3>
-                    <p className="text-xs text-[#667085] mt-1 leading-relaxed">
-                      {t('dash.emiDesc')}
-                    </p>
-                  </div>
+              {/* 3-Segment Status Progress Bar */}
+              <div className="flex w-full h-2 gap-1 rounded-full overflow-hidden bg-slate-800">
+                {pendingCount + approvedCount + rejectedCount === 0 ? (
+                  <div className="w-full bg-slate-700 rounded-full" />
+                ) : (
+                  <>
+                    {pendingCount > 0 && (
+                      <div
+                        className="bg-[#F59E0B] rounded-full transition-all"
+                        style={{ width: `${(pendingCount / totalStatus) * 100}%` }}
+                      />
+                    )}
+                    {approvedCount > 0 && (
+                      <div
+                        className="bg-[#10B981] rounded-full transition-all"
+                        style={{ width: `${(approvedCount / totalStatus) * 100}%` }}
+                      />
+                    )}
+                    {rejectedCount > 0 && (
+                      <div
+                        className="bg-[#EF4444] rounded-full transition-all"
+                        style={{ width: `${(rejectedCount / totalStatus) * 100}%` }}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 border-t border-white/10 pt-4">
+                <div>
+                  <p className="text-xs font-medium text-amber-300">{t('dash.pending')}</p>
+                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
+                    {pendingCount}
+                  </p>
                 </div>
-                <div className="hidden lg:flex items-center justify-between border-t border-[#F2F4F7] pt-3.5 text-xs font-semibold text-[#0F766E]">
-                  <span>{t('dash.openEmi')}</span>
-                  <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                <div>
+                  <p className="text-xs font-medium text-emerald-300">{t('dash.approved')}</p>
+                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
+                    {approvedCount}
+                  </p>
                 </div>
-                <ChevronRight className="lg:hidden w-5 h-5 text-[#98A2B3] shrink-0" />
-              </button>
+                <div>
+                  <p className="text-xs font-medium text-rose-300">{t('dash.rejected')}</p>
+                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
+                    {rejectedCount}
+                  </p>
+                </div>
+              </div>
             </div>
 
             {/* Customers Directory */}
@@ -798,72 +772,77 @@ function AppContent() {
         )}
       </main>
 
-      {/* Mobile Floating Add Customer Action */}
-      {activeView === 'dashboard' && !selectedCustomer && (
-        <button
-          type="button"
-          onClick={() => {
-            setEditingCustomer(null);
-            setShowForm(true);
-          }}
-          aria-label="Add customer"
-          title="Add customer"
-          className="fixed right-5 bottom-20 md:hidden z-40 w-14 h-14 rounded-full bg-[#0F766E] hover:bg-[#115E59] text-white shadow-[0_8px_24px_rgba(15,118,110,0.35)] flex items-center justify-center transition-transform active:scale-95"
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-      )}
-
-      {/* Fixed Mobile Bottom Navigation Bar */}
+      {/* Fixed Mobile Bottom Navigation Bar with Centered Floating Add Customer Button */}
       <nav
         aria-label="Primary navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7EC] pb-safe"
+        data-testid="mobile-bottom-nav"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#E4E7EC]/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] rounded-t-[22px] pb-safe"
       >
-        <div className="grid grid-cols-4 h-16 items-center">
+        <div className="grid grid-cols-5 h-[68px] items-center px-1">
           <button
             type="button"
             onClick={() => navigateTo('dashboard')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+            className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
               activeView === 'dashboard' ? 'text-[#0F766E]' : 'text-[#667085]'
             }`}
           >
-            <Users className="w-5 h-5" />
+            <Users className="w-[21px] h-[21px]" />
             <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
               {t('nav.customers')}
             </span>
           </button>
+
           <button
             type="button"
             onClick={() => navigateTo('extraDocs')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+            className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
               activeView === 'extraDocs' ? 'text-[#0F766E]' : 'text-[#667085]'
             }`}
           >
-            <FileText className="w-5 h-5" />
+            <FileText className="w-[21px] h-[21px]" />
             <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
               {t('nav.extraDocs')}
             </span>
           </button>
+
+          {/* Centered Raised Add Customer Floating Button */}
+          <div className="flex items-center justify-center relative">
+            <button
+              type="button"
+              data-testid="bottom-nav-add-customer"
+              onClick={() => {
+                setEditingCustomer(null);
+                setShowForm(true);
+              }}
+              aria-label={t('nav.addCustomer')}
+              title={t('nav.addCustomer')}
+              className="-mt-7 w-14 h-14 rounded-full bg-[#0F766E] hover:bg-[#115E59] text-white ring-[6px] ring-white shadow-[0_8px_22px_rgba(15,118,110,0.36)] flex items-center justify-center transition-transform active:scale-95"
+            >
+              <Plus className="w-6 h-6" strokeWidth={2.5} />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => navigateTo('emi')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+            className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
               activeView === 'emi' ? 'text-[#0F766E]' : 'text-[#667085]'
             }`}
           >
-            <Calculator className="w-5 h-5" />
+            <Calculator className="w-[21px] h-[21px]" />
             <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
               {t('nav.emi')}
             </span>
           </button>
+
           <button
             type="button"
             onClick={() => navigateTo(isSettingsView ? activeView : 'backup')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+            className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
               isSettingsView ? 'text-[#0F766E]' : 'text-[#667085]'
             }`}
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-[21px] h-[21px]" />
             <span className="text-[11px] font-semibold tracking-tight truncate max-w-full px-1">
               {t('nav.settings')}
             </span>

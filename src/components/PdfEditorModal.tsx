@@ -10,24 +10,17 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
-  Highlighter,
-  ImagePlus,
   Layers,
   Loader2,
   Lock,
-  Menu,
   Minimize2,
   MoreVertical,
-  Pen,
-  Redo2,
+  Pencil,
   RotateCw,
   Save,
   Scissors,
   Search,
   Share2,
-  Trash2,
-  Type,
-  Undo2,
   X,
 } from 'lucide-react';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
@@ -74,6 +67,16 @@ import {
   type PdfCompressionProgressInfo,
 } from '../utils/mediaCompression';
 import { compressPdfDocument } from '../services/mediaCompressor';
+import { PdfToolsBottomSheet } from './PdfToolsBottomSheet';
+import {
+  buildCssLinearGradient,
+  clampOpacity,
+  effectiveStrokeOpacity,
+  gradientAngleToUnitLine,
+  interpolateHexColor,
+  normalizeHex,
+  type ColorGradientSpec,
+} from '../utils/pdfColorStudio';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -87,6 +90,8 @@ type Stroke = {
   page: number;
   points: Point[];
   color: string;
+  gradient?: ColorGradientSpec | null;
+  opacity?: number;
   width: number;
   kind: 'pen' | 'highlight';
 };
@@ -105,6 +110,8 @@ type TextMark = {
   text: string;
   size: number;
   color: string;
+  gradient?: ColorGradientSpec | null;
+  opacity?: number;
   font: FontKey;
   rotation: number;
   signature?: boolean;
@@ -120,6 +127,7 @@ type ImageMark = {
   type: 'png' | 'jpg';
   dataUrl: string;
   rotation: number;
+  opacity?: number;
 };
 
 type EditorSnapshot = {
@@ -250,7 +258,21 @@ function renderTextMarkToPng(
   if (!ctx) throw new Error('Canvas unavailable for text export.');
   ctx.scale(dpr, dpr);
   ctx.font = `${weight} ${pdfFontSize}px ${family}`;
-  ctx.fillStyle = mark.color;
+  ctx.globalAlpha = clampOpacity(mark.opacity ?? 1);
+  if (mark.gradient) {
+    const line = gradientAngleToUnitLine(mark.gradient.angle);
+    const canvasGrad = ctx.createLinearGradient(
+      line.x1 * widthPt,
+      line.y1 * heightPt,
+      line.x2 * widthPt,
+      line.y2 * heightPt
+    );
+    canvasGrad.addColorStop(0, normalizeHex(mark.gradient.from));
+    canvasGrad.addColorStop(1, normalizeHex(mark.gradient.to));
+    ctx.fillStyle = canvasGrad;
+  } else {
+    ctx.fillStyle = mark.color;
+  }
   ctx.textBaseline = 'top';
   lines.forEach((line, idx) => {
     ctx.fillText(line, pad, pad + idx * lineHeight);
@@ -334,6 +356,9 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const [rotation, setRotation] = useState<Record<number, number>>({});
   const [deletedPages, setDeletedPages] = useState<number[]>([]);
   const [color, setColor] = useState(PALETTE[0]);
+  const [activeGradient, setActiveGradient] = useState<ColorGradientSpec | null>(null);
+  const [activeOpacity, setActiveOpacity] = useState(1);
+  const styleHistoryCommittedRef = useRef(false);
   const [penWidth, setPenWidth] = useState(2.5);
   const [initialLoading, setInitialLoading] = useState(true);
   const [renderingPage, setRenderingPage] = useState(false);
@@ -1427,7 +1452,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       pushHistory();
       setStrokes((prev) => [
         ...prev,
-        { page, points: draftStroke, color, width: penWidth, kind: tool as 'pen' | 'highlight' },
+        {
+          page,
+          points: draftStroke,
+          color,
+          gradient: activeGradient,
+          opacity: activeOpacity,
+          width: penWidth,
+          kind: tool as 'pen' | 'highlight',
+        },
       ]);
     }
     setDraftStroke(null);
@@ -1456,7 +1489,15 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       setTexts((prev) =>
         prev.map((t) =>
           t.id === editingTextId
-            ? { ...t, text: textDraft.trim(), size: textSizeDraft, font: textFontDraft, color }
+            ? {
+                ...t,
+                text: textDraft.trim(),
+                size: textSizeDraft,
+                font: textFontDraft,
+                color,
+                gradient: activeGradient,
+                opacity: activeOpacity,
+              }
             : t
         )
       );
@@ -1473,6 +1514,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           text: textDraft.trim(),
           size: textSizeDraft,
           color,
+          gradient: activeGradient,
+          opacity: activeOpacity,
           font: textFontDraft,
           rotation: 0,
         },
@@ -1521,6 +1564,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         type: 'png',
         dataUrl,
         rotation: 0,
+        opacity: activeOpacity,
       },
     ]);
     setSelectedObject({ kind: 'image', id });
@@ -1654,47 +1698,55 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             width: mark.width * width,
             height: mark.height * height,
             rotate: degrees(cssToPdfRotationDegrees(mark.rotation || 0)),
+            opacity: clampOpacity(mark.opacity ?? 1),
           });
         }
 
-        // Pen & highlight strokes (zoom-independent)
+        // Pen & highlight strokes (zoom-independent, supports gradients & transparency)
         strokes
           .filter((s) => s.page === pageNo)
           .forEach((stroke) => {
-            const [r, g, b] = hexToRgbTuple(stroke.color);
+            const strokeAlpha = effectiveStrokeOpacity(stroke.kind, stroke.opacity);
             const thickness =
               stroke.kind === 'highlight'
                 ? Math.max(10, stroke.width * 5) * scaleFromEdit
                 : Math.max(0.8, stroke.width) * scaleFromEdit;
             if (stroke.points.length === 1) {
               const p = stroke.points[0];
+              const baseHex = stroke.gradient ? stroke.gradient.from : stroke.color;
+              const [r, g, b] = hexToRgbTuple(baseHex);
               target.drawCircle({
                 x: p.x * width,
                 y: height - p.y * height,
                 size: thickness / 2,
                 color: rgb(r, g, b),
-                opacity: stroke.kind === 'highlight' ? 0.28 : 1,
+                opacity: strokeAlpha,
               });
               return;
             }
+            const segCount = Math.max(1, stroke.points.length - 1);
             for (let i = 1; i < stroke.points.length; i += 1) {
               const a = stroke.points[i - 1];
               const bPt = stroke.points[i];
+              const segHex = stroke.gradient
+                ? interpolateHexColor(stroke.gradient.from, stroke.gradient.to, (i - 1) / segCount)
+                : stroke.color;
+              const [r, g, b] = hexToRgbTuple(segHex);
               target.drawLine({
                 start: { x: a.x * width, y: height - a.y * height },
                 end: { x: bPt.x * width, y: height - bPt.y * height },
                 thickness,
                 color: rgb(r, g, b),
-                opacity: stroke.kind === 'highlight' ? 0.28 : 1,
+                opacity: strokeAlpha,
               });
             }
           });
 
-        // Text annotations (ASCII via vector font, Unicode/Gujarati/Hindi via crisp PNG so WinAnsi never throws)
+        // Text annotations (ASCII solid via vector font; Unicode or Gradient via crisp 3x PNG)
         for (const mark of texts.filter((t) => t.page === pageNo)) {
           const pdfFontSize = Math.max(6, mark.size * scaleFromEdit);
           const pdfRot = cssToPdfRotationDegrees(mark.rotation || 0);
-          if (needsUnicodeRasterization(mark.text)) {
+          if (needsUnicodeRasterization(mark.text) || Boolean(mark.gradient)) {
             const raster = renderTextMarkToPng(mark, pdfFontSize);
             const pngImg = await pdf.embedPng(raster.bytes);
             target.drawImage(pngImg, {
@@ -1709,6 +1761,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             const font = await getFont(mark.font || 'Helvetica');
             const lines = mark.text.split(/\r?\n/);
             const lineHeight = pdfFontSize * 1.25;
+            const textAlpha = clampOpacity(mark.opacity ?? 1);
             lines.forEach((line, lineIdx) => {
               target.drawText(line, {
                 x: mark.x * width,
@@ -1717,6 +1770,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 font,
                 rotate: degrees(pdfRot),
                 color: rgb(r, g, b),
+                opacity: textAlpha,
               });
             });
           }
@@ -1893,6 +1947,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           type: normalized.type,
           dataUrl: normalized.dataUrl,
           rotation: 0,
+          opacity: activeOpacity,
         },
       ]);
       setSelectedObject({ kind: 'image', id });
@@ -1946,6 +2001,82 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     };
   };
 
+  const openObjectToolsMenu = (kind: 'text' | 'image', id: string) => {
+    setSelectedObject({ kind, id });
+    styleHistoryCommittedRef.current = false;
+    if (kind === 'text') {
+      const item = texts.find((t) => t.id === id);
+      if (item) {
+        setColor(item.color);
+        setActiveGradient(item.gradient ?? null);
+        setActiveOpacity(clampOpacity(item.opacity ?? 1));
+        setTextFont(item.font);
+      }
+    } else {
+      const item = images.find((im) => im.id === id);
+      if (item) {
+        setActiveOpacity(clampOpacity(item.opacity ?? 1));
+      }
+    }
+    setShowPageMenu(false);
+    setShowEditMenu(true);
+  };
+
+  const commitStyleHistoryOnce = () => {
+    if (!styleHistoryCommittedRef.current) {
+      pushHistory();
+      styleHistoryCommittedRef.current = true;
+    }
+  };
+
+  const handleStudioColorChange = (hex: string) => {
+    const clean = normalizeHex(hex);
+    setColor(clean);
+    setActiveGradient(null);
+    if (selectedObject?.kind === 'text') {
+      commitStyleHistoryOnce();
+      setTexts((prev) =>
+        prev.map((t) => (t.id === selectedObject.id ? { ...t, color: clean, gradient: null } : t))
+      );
+    }
+  };
+
+  const handleStudioGradientChange = (grad: ColorGradientSpec | null) => {
+    setActiveGradient(grad);
+    if (selectedObject?.kind === 'text') {
+      commitStyleHistoryOnce();
+      setTexts((prev) =>
+        prev.map((t) => (t.id === selectedObject.id ? { ...t, gradient: grad } : t))
+      );
+    }
+  };
+
+  const handleStudioOpacityChange = (alpha: number) => {
+    const clamped = clampOpacity(alpha);
+    setActiveOpacity(clamped);
+    if (selectedObject?.kind === 'text') {
+      commitStyleHistoryOnce();
+      setTexts((prev) =>
+        prev.map((t) => (t.id === selectedObject.id ? { ...t, opacity: clamped } : t))
+      );
+    } else if (selectedObject?.kind === 'image') {
+      commitStyleHistoryOnce();
+      setImages((prev) =>
+        prev.map((im) => (im.id === selectedObject.id ? { ...im, opacity: clamped } : im))
+      );
+    }
+  };
+
+  const handleStudioFontChange = (value: FontKey) => {
+    setTextFont(value);
+    if (selectedObject?.kind === 'text') {
+      pushHistory();
+      setTexts((prev) =>
+        prev.map((t) => (t.id === selectedObject.id ? { ...t, font: value } : t))
+      );
+    }
+  };
+
   const editSelected = () => {
     if (!selectedObject) return;
     setShowEditMenu(false);
@@ -1957,6 +2088,8 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       setTextSizeDraft(Math.round(item.size));
       setTextFontDraft(item.font);
       setColor(item.color);
+      setActiveGradient(item.gradient ?? null);
+      setActiveOpacity(clampOpacity(item.opacity ?? 1));
       setShowTextDialog(true);
     } else {
       const item = images.find((im) => im.id === selectedObject.id);
@@ -1997,14 +2130,70 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setShowEditMenu(false);
   };
 
-  const deleteSelected = () => {
-    if (!selectedObject) return;
-    deleteObject(selectedObject.kind, selectedObject.id);
+  const handleSelectTool = (nextTool: Tool) => {
+    if (nextTool === 'text') {
+      textPositionRef.current = { x: 0.2, y: 0.32 };
+      setEditingTextId(null);
+      setTextDraft('');
+      setTextSizeDraft(18);
+      setTextFontDraft(textFont);
+      setTool('text');
+      setShowEditMenu(false);
+      setShowTextDialog(true);
+      return;
+    }
+    if (nextTool === 'signature') {
+      signaturePositionRef.current = { x: 0.28, y: 0.58 };
+      setTool('signature');
+      setShowEditMenu(false);
+      setShowSignatureDialog(true);
+      return;
+    }
+    setTool(nextTool);
+  };
+
+  const cancelTextDialog = () => {
+    setShowTextDialog(false);
+    setEditingTextId(null);
+    setTool('hand');
+    setSelectedObject(null);
+    setShowEditMenu(false);
+  };
+
+  const cancelSignatureDialog = () => {
+    setShowSignatureDialog(false);
+    setTool('hand');
+    setSelectedObject(null);
+    setShowEditMenu(false);
+  };
+
+  const cancelImageResizeDialog = () => {
+    setEditingImageId(null);
+    setTool('hand');
+    setSelectedObject(null);
+    setShowEditMenu(false);
   };
 
   const displayScaleRatio = canvasRef.current
     ? parseFloat(canvasRef.current.style.width || String(BASE_PDF_EDIT_WIDTH)) / BASE_PDF_EDIT_WIDTH
     : 1;
+
+  const showFloatingEditBtn = !(
+    showEditMenu ||
+    showPageMenu ||
+    showTextDialog ||
+    showSignatureDialog ||
+    editingImageId !== null ||
+    selectedObject !== null ||
+    draftStroke !== null ||
+    tool === 'text' ||
+    tool === 'signature' ||
+    initialLoading ||
+    passwordPromptOpen ||
+    showExtractDialog ||
+    showCompressDialog ||
+    confirmSaveOriginal
+  );
 
   return (
     <div className="fixed inset-0 z-[110] bg-[#101828] text-white flex flex-col">
@@ -2017,18 +2206,6 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           aria-label="Close PDF editor"
         >
           <ArrowLeft size={20} />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setShowEditMenu((v) => !v);
-            setShowPageMenu(false);
-          }}
-          className={`p-2 rounded-lg transition-colors ${showEditMenu ? 'bg-white/15' : 'hover:bg-white/10'}`}
-          aria-label="PDF editing tools"
-          title="Editing tools"
-        >
-          <Menu size={20} />
         </button>
         <button
           type="button"
@@ -2079,186 +2256,33 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </button>
       </header>
 
-      {showEditMenu && (
-        <div className="absolute z-[115] top-14 left-3 sm:left-14 w-[min(340px,calc(100vw-1.5rem))] max-h-[78vh] overflow-y-auto rounded-xl border border-white/15 bg-[#172033] p-3 shadow-2xl animate-menu-pop origin-top-left">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-xs font-bold text-white/80">PDF Edit Tools</p>
-            <button
-              type="button"
-              onClick={() => setShowEditMenu(false)}
-              className="text-xs text-white/60 hover:text-white px-2 py-1"
-            >
-              Close
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                ['hand', 'Select', null],
-                ['pen', 'Pen', Pen],
-                ['highlight', 'Highlight', Highlighter],
-                ['text', 'Text', Type],
-                ['signature', 'Signature', Check],
-              ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setTool(id);
-                  setShowEditMenu(false);
-                }}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 ${
-                  tool === id ? 'bg-[#0F766E] text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'
-                }`}
-              >
-                {Icon && <Icon size={15} />}
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                fileInputRef.current?.click();
-                setShowEditMenu(false);
-              }}
-              className="px-3 py-2 rounded-lg text-xs bg-white/5 hover:bg-white/10 flex items-center gap-2"
-            >
-              <ImagePlus size={15} />
-              Add Image
-            </button>
-            <button
-              type="button"
-              onClick={undo}
-              disabled={!history.length}
-              className="px-3 py-2 rounded-lg text-xs bg-white/5 hover:bg-white/10 disabled:opacity-30 flex items-center gap-2"
-            >
-              <Undo2 size={15} />
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={redo}
-              disabled={!redoHistory.length}
-              className="px-3 py-2 rounded-lg text-xs bg-white/5 hover:bg-white/10 disabled:opacity-30 flex items-center gap-2"
-            >
-              <Redo2 size={15} />
-              Redo
-            </button>
-            <button
-              type="button"
-              onClick={editSelected}
-              disabled={!selectedObject}
-              className="px-3 py-2 rounded-lg text-xs bg-white/5 hover:bg-white/10 disabled:opacity-30 flex items-center gap-2"
-            >
-              <Type size={15} />
-              Edit Selected
-            </button>
-            <button
-              type="button"
-              onClick={deleteSelected}
-              disabled={!selectedObject}
-              className="px-3 py-2 rounded-lg text-xs bg-red-500/15 hover:bg-red-500/25 text-red-200 disabled:opacity-30 flex items-center gap-2"
-            >
-              <Trash2 size={14} />
-              Delete Selected
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowSearch((v) => !v);
-                setShowEditMenu(false);
-              }}
-              className="px-3 py-2 rounded-lg text-xs bg-white/5 hover:bg-white/10 flex items-center gap-2"
-            >
-              <Search size={15} />
-              Search PDF
-            </button>
-          </div>
-
-          <div className="mt-3 border-t border-white/10 pt-3">
-            <p className="text-[11px] text-white/60 mb-2">Color</p>
-            <div className="flex items-center gap-3">
-              {PALETTE.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setColor(c)}
-                  className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-white/20'}`}
-                  style={{ background: c }}
-                  aria-label={`Color ${c}`}
-                />
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-3 mt-3">
-              <label className="text-[11px] text-white/65">
-                Font
-                <select
-                  aria-label="Text font"
-                  value={textFont}
-                  onChange={(e) => {
-                    const value = e.target.value as FontKey;
-                    setTextFont(value);
-                    if (selectedObject?.kind === 'text') {
-                      pushHistory();
-                      setTexts((prev) =>
-                        prev.map((t) => (t.id === selectedObject.id ? { ...t, font: value } : t))
-                      );
-                    }
-                  }}
-                  className="mt-1 w-full rounded bg-white text-slate-900 px-2 py-2 text-xs"
-                >
-                  <option value="Helvetica">Sans</option>
-                  <option value="HelveticaBold">Sans Bold</option>
-                  <option value="TimesRoman">Serif</option>
-                  <option value="TimesRomanBold">Serif Bold</option>
-                  <option value="Courier">Monospace</option>
-                  <option value="CourierBold">Mono Bold</option>
-                </select>
-              </label>
-              <label className="text-[11px] text-white/65">
-                Pen Width
-                <input
-                  aria-label="Pen width"
-                  type="range"
-                  min="1"
-                  max="8"
-                  step="0.5"
-                  value={penWidth}
-                  onChange={(e) => setPenWidth(Number(e.target.value))}
-                  className="mt-3 w-full accent-teal-500"
-                />
-              </label>
-            </div>
-            <div className="flex items-center gap-2 mt-3">
-              <button
-                type="button"
-                onClick={() => zoomPdfBy(-0.25)}
-                className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs"
-              >
-                − Zoom
-              </button>
-              <span className="text-xs tabular-nums min-w-[40px] text-center">{Math.round(zoom * 100)}%</span>
-              <button
-                type="button"
-                onClick={() => zoomPdfBy(0.25)}
-                className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs"
-              >
-                + Zoom
-              </button>
-              {zoom > 1.02 && (
-                <button
-                  type="button"
-                  onClick={() => resetPdfZoom()}
-                  className="px-2.5 py-2 rounded-lg bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 text-xs font-semibold ml-auto"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <PdfToolsBottomSheet
+        open={showEditMenu}
+        onClose={() => setShowEditMenu(false)}
+        tool={tool}
+        onSelectTool={handleSelectTool}
+        onAddImage={() => fileInputRef.current?.click()}
+        onToggleSearch={() => setShowSearch((v) => !v)}
+        onUndo={undo}
+        onRedo={redo}
+        canUndo={history.length > 0}
+        canRedo={redoHistory.length > 0}
+        selectedKind={selectedObject?.kind ?? null}
+        onEditSelected={editSelected}
+        color={color}
+        onChangeColor={handleStudioColorChange}
+        gradient={activeGradient}
+        onChangeGradient={handleStudioGradientChange}
+        opacity={activeOpacity}
+        onChangeOpacity={handleStudioOpacityChange}
+        textFont={textFont}
+        onChangeFont={handleStudioFontChange}
+        penWidth={penWidth}
+        onChangePenWidth={setPenWidth}
+        zoom={zoom}
+        onZoomBy={(delta) => zoomPdfBy(delta)}
+        onResetZoom={() => resetPdfZoom()}
+      />
 
       {showPageMenu && (
         <div className="absolute z-[115] top-14 left-12 sm:left-24 w-[min(290px,calc(100vw-3.5rem))] rounded-xl border border-white/15 bg-[#172033] p-3 shadow-2xl animate-menu-pop origin-top-left">
@@ -2762,10 +2786,30 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
           <button
             type="button"
             onClick={() => resetPdfZoom()}
-            className="absolute bottom-3 right-3 z-[40] rounded-lg bg-[#0F172A]/90 border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-lg hover:bg-[#1E293B] tabular-nums"
+            className="absolute bottom-4 left-4 z-[40] rounded-lg bg-[#0F172A]/90 border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-lg hover:bg-[#1E293B] tabular-nums"
             aria-label="Reset PDF zoom"
           >
             {Math.round(zoom * 100)}% · Fit
+          </button>
+        )}
+        {showFloatingEditBtn && (
+          <button
+            type="button"
+            data-testid="pdf-floating-edit-btn"
+            aria-label="Open PDF edit tools"
+            title="Edit PDF tools"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              styleHistoryCommittedRef.current = false;
+              setShowPageMenu(false);
+              setShowEditMenu(true);
+            }}
+            className="absolute bottom-5 right-5 z-[45] w-14 h-14 rounded-full bg-[#0F766E] hover:bg-[#115E59] text-white ring-2 ring-white/25 shadow-[0_10px_28px_rgba(15,118,110,0.5)] flex items-center justify-center transition-transform active:scale-95 animate-switch-pop cursor-pointer"
+          >
+            <Pencil size={22} strokeWidth={2.25} aria-hidden="true" />
           </button>
         )}
         <div
@@ -2822,14 +2866,52 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               viewBox="0 0 1 1"
               preserveAspectRatio="none"
             >
-              {activeStrokes.map((s, i) =>
-                s.kind === 'highlight' ? (
+              <defs>
+                {activeStrokes.map((s, i) => {
+                  if (!s.gradient) return null;
+                  const line = gradientAngleToUnitLine(s.gradient.angle);
+                  return (
+                    <linearGradient
+                      key={`sg-${i}`}
+                      id={`pdf-stroke-grad-${i}`}
+                      x1={line.x1}
+                      y1={line.y1}
+                      x2={line.x2}
+                      y2={line.y2}
+                      gradientUnits="objectBoundingBox"
+                    >
+                      <stop offset="0%" stopColor={normalizeHex(s.gradient.from)} />
+                      <stop offset="100%" stopColor={normalizeHex(s.gradient.to)} />
+                    </linearGradient>
+                  );
+                })}
+                {activeGradient && (() => {
+                  const line = gradientAngleToUnitLine(activeGradient.angle);
+                  return (
+                    <linearGradient
+                      id="pdf-draft-stroke-grad"
+                      x1={line.x1}
+                      y1={line.y1}
+                      x2={line.x2}
+                      y2={line.y2}
+                      gradientUnits="objectBoundingBox"
+                    >
+                      <stop offset="0%" stopColor={normalizeHex(activeGradient.from)} />
+                      <stop offset="100%" stopColor={normalizeHex(activeGradient.to)} />
+                    </linearGradient>
+                  );
+                })()}
+              </defs>
+              {activeStrokes.map((s, i) => {
+                const strokePaint = s.gradient ? `url(#pdf-stroke-grad-${i})` : s.color;
+                const strokeAlpha = effectiveStrokeOpacity(s.kind, s.opacity);
+                return s.kind === 'highlight' ? (
                   <polyline
                     key={i}
                     points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
                     fill="none"
-                    stroke={s.color}
-                    strokeOpacity=".28"
+                    stroke={strokePaint}
+                    strokeOpacity={strokeAlpha}
                     strokeWidth={Math.max(0.018, s.width / 100)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -2839,19 +2921,23 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                     key={i}
                     points={s.points.map((p) => `${p.x},${p.y}`).join(' ')}
                     fill="none"
-                    stroke={s.color}
+                    stroke={strokePaint}
+                    strokeOpacity={strokeAlpha}
                     strokeWidth={Math.max(0.002, s.width / 600)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                )
-              )}
+                );
+              })}
               {draftStroke && (
                 <polyline
                   points={draftStroke.map((p) => `${p.x},${p.y}`).join(' ')}
                   fill="none"
-                  stroke={color}
-                  strokeOpacity={tool === 'highlight' ? '.28' : '1'}
+                  stroke={activeGradient ? 'url(#pdf-draft-stroke-grad)' : color}
+                  strokeOpacity={effectiveStrokeOpacity(
+                    tool === 'highlight' ? 'highlight' : 'pen',
+                    activeOpacity
+                  )}
                   strokeWidth={
                     tool === 'highlight'
                       ? Math.max(0.018, penWidth / 100)
@@ -2881,7 +2967,12 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 }}
                 onPointerDown={(e) => beginObjectDrag(e, 'image', im.id)}
               >
-                <img src={im.dataUrl} alt="PDF inserted" className="w-full h-full object-fill pointer-events-none" />
+                <img
+                  src={im.dataUrl}
+                  alt="PDF inserted"
+                  style={{ opacity: clampOpacity(im.opacity ?? 1) }}
+                  className="w-full h-full object-fill pointer-events-none"
+                />
                 {selectedObject?.id === im.id && (
                   <>
                     <button
@@ -2912,6 +3003,22 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                     </button>
                     <button
                       type="button"
+                      data-testid="pdf-object-edit-btn"
+                      aria-label="Edit image tools"
+                      title="Open edit menu"
+                      className="absolute -left-3 -bottom-3 w-6 h-6 rounded-full bg-sky-500 hover:bg-sky-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openObjectToolsMenu('image', im.id);
+                      }}
+                    >
+                      <Pencil size={11} strokeWidth={2.5} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
                       data-testid="pdf-object-resize-btn"
                       aria-label="Resize image"
                       title="Drag to resize"
@@ -2923,67 +3030,106 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               </div>
             ))}
 
-            {activeTexts.map((t) => (
-              <div
-                key={t.id}
-                data-testid="pdf-text-object"
-                data-selected={selectedObject?.id === t.id ? 'true' : 'false'}
-                className={`absolute whitespace-pre-wrap max-w-[90%] min-w-[56px] min-h-[34px] px-2.5 py-1.5 border-2 rounded-sm ${
-                  selectedObject?.id === t.id ? 'border-teal-400' : 'border-transparent'
-                }`}
-                style={{
-                  left: `${t.x * 100}%`,
-                  top: `${t.y * 100}%`,
-                  color: t.color,
-                  fontSize: `${Math.max(8, t.size * displayScaleRatio)}px`,
-                  fontWeight: isBoldFont(t.font) ? 700 : 400,
-                  fontFamily: cssFontFamily(t.font, t.signature),
-                  transform: `rotate(${t.rotation || 0}deg)`,
-                  touchAction: 'none',
-                }}
-                onPointerDown={(e) => beginObjectDrag(e, 'text', t.id)}
-              >
-                {t.text}
-                {selectedObject?.id === t.id && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="pdf-object-delete-btn"
-                      aria-label="Delete text"
-                      title="Delete"
-                      className="absolute -left-3 -top-3 w-6 h-6 rounded-full bg-rose-500 hover:bg-rose-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteObject('text', t.id);
-                      }}
-                    >
-                      <X size={12} strokeWidth={2.75} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="pdf-object-rotate-btn"
-                      aria-label="Rotate text"
-                      title="Drag to rotate"
-                      className="absolute -right-3 -top-3 w-6 h-6 rounded-full bg-amber-500 hover:bg-amber-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
-                      onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'rotate')}
-                    >
-                      <RotateCw size={12} strokeWidth={2.5} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="pdf-object-resize-btn"
-                      aria-label="Resize text"
-                      title="Drag to resize"
-                      className="absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full bg-teal-500 border-2 border-white shadow-md touch-none cursor-nwse-resize"
-                      onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'resize')}
-                    />
-                  </>
-                )}
-              </div>
-            ))}
+            {activeTexts.map((t) => {
+              const textOpacity = clampOpacity(t.opacity ?? 1);
+              return (
+                <div
+                  key={t.id}
+                  data-testid="pdf-text-object"
+                  data-selected={selectedObject?.id === t.id ? 'true' : 'false'}
+                  data-opacity={textOpacity}
+                  data-gradient={t.gradient ? t.gradient.id : 'solid'}
+                  className={`absolute whitespace-pre-wrap max-w-[90%] min-w-[56px] min-h-[34px] px-2.5 py-1.5 border-2 rounded-sm ${
+                    selectedObject?.id === t.id ? 'border-teal-400' : 'border-transparent'
+                  }`}
+                  style={{
+                    left: `${t.x * 100}%`,
+                    top: `${t.y * 100}%`,
+                    fontSize: `${Math.max(8, t.size * displayScaleRatio)}px`,
+                    fontWeight: isBoldFont(t.font) ? 700 : 400,
+                    fontFamily: cssFontFamily(t.font, t.signature),
+                    transform: `rotate(${t.rotation || 0}deg)`,
+                    touchAction: 'none',
+                  }}
+                  onPointerDown={(e) => beginObjectDrag(e, 'text', t.id)}
+                >
+                  <span
+                    className="inline-block"
+                    style={
+                      t.gradient
+                        ? {
+                            backgroundImage: buildCssLinearGradient(t.gradient),
+                            WebkitBackgroundClip: 'text',
+                            backgroundClip: 'text',
+                            WebkitTextFillColor: 'transparent',
+                            color: 'transparent',
+                            opacity: textOpacity,
+                          }
+                        : {
+                            color: t.color,
+                            opacity: textOpacity,
+                          }
+                    }
+                  >
+                    {t.text}
+                  </span>
+                  {selectedObject?.id === t.id && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="pdf-object-delete-btn"
+                        aria-label="Delete text"
+                        title="Delete"
+                        className="absolute -left-3 -top-3 w-6 h-6 rounded-full bg-rose-500 hover:bg-rose-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteObject('text', t.id);
+                        }}
+                      >
+                        <X size={12} strokeWidth={2.75} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pdf-object-rotate-btn"
+                        aria-label="Rotate text"
+                        title="Drag to rotate"
+                        className="absolute -right-3 -top-3 w-6 h-6 rounded-full bg-amber-500 hover:bg-amber-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+                        onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'rotate')}
+                      >
+                        <RotateCw size={12} strokeWidth={2.5} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pdf-object-edit-btn"
+                        aria-label="Edit text tools"
+                        title="Open edit menu"
+                        className="absolute -left-3 -bottom-3 w-6 h-6 rounded-full bg-sky-500 hover:bg-sky-600 text-white border-2 border-white shadow-md flex items-center justify-center touch-none cursor-pointer"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openObjectToolsMenu('text', t.id);
+                        }}
+                      >
+                        <Pencil size={11} strokeWidth={2.5} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pdf-object-resize-btn"
+                        aria-label="Resize text"
+                        title="Drag to resize"
+                        className="absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full bg-teal-500 border-2 border-white shadow-md touch-none cursor-nwse-resize"
+                        onPointerDown={(e) => beginObjectDrag(e, 'text', t.id, 'resize')}
+                      />
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </main>
@@ -3173,7 +3319,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       )}
 
       {showTextDialog && (
-        <div className="absolute inset-0 z-[125] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
+        <div className="absolute inset-0 z-[130] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
           <section className="w-full max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl overflow-hidden animate-modal-pop">
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -3185,10 +3331,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               <button
                 type="button"
                 aria-label="Close text dialog"
-                onClick={() => {
-                  setShowTextDialog(false);
-                  setEditingTextId(null);
-                }}
+                onClick={cancelTextDialog}
                 className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-500"
               >
                 ✕
@@ -3274,10 +3417,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setShowTextDialog(false);
-                  setEditingTextId(null);
-                }}
+                onClick={cancelTextDialog}
                 className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600"
               >
                 Cancel
@@ -3296,14 +3436,14 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       )}
 
       {editingImageId && (
-        <div className="absolute inset-0 z-[125] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
+        <div className="absolute inset-0 z-[130] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
           <section className="w-full max-w-sm rounded-2xl bg-white text-slate-900 shadow-2xl overflow-hidden animate-modal-pop">
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <p className="text-base font-bold">Resize Image</p>
               <button
                 type="button"
                 aria-label="Close image resize dialog"
-                onClick={() => setEditingImageId(null)}
+                onClick={cancelImageResizeDialog}
                 className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500"
               >
                 ✕
@@ -3330,7 +3470,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEditingImageId(null)}
+                onClick={cancelImageResizeDialog}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600"
               >
                 Cancel
@@ -3348,7 +3488,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
       )}
 
       {showSignatureDialog && (
-        <div className="absolute inset-0 z-[125] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
+        <div className="absolute inset-0 z-[130] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-modal-backdrop">
           <section className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl overflow-hidden animate-modal-pop">
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -3358,7 +3498,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               <button
                 type="button"
                 aria-label="Close signature dialog"
-                onClick={() => setShowSignatureDialog(false)}
+                onClick={cancelSignatureDialog}
                 className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-500"
               >
                 ✕
@@ -3424,7 +3564,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowSignatureDialog(false)}
+                  onClick={cancelSignatureDialog}
                   className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600"
                 >
                   Cancel
