@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  CalendarClock,
   CheckCircle2,
   CloudUpload,
   Download,
-  Folder,
   FolderArchive,
+  HardDrive,
   Lock,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import type { StoredBackupInfo } from '../types/customer';
 import {
@@ -26,6 +30,10 @@ import {
 } from '../services/backup';
 import { isDailyBackupDue } from '../utils/backupHelpers';
 import { useLanguage } from '../contexts/LanguageContext';
+import {
+  BackupPasswordModal,
+  type BackupPasswordModalMode,
+} from './BackupPasswordModal';
 
 interface BackupSettingsProps {
   onBack: () => void;
@@ -34,15 +42,17 @@ interface BackupSettingsProps {
 
 export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestored }) => {
   const { t } = useLanguage();
-  const [password, setPassword] = useState('');
+  const [sessionPassword, setSessionPassword] = useState('');
   const [prefs, setPrefs] = useState(() => loadBackupPrefs());
   const [latestBackup, setLatestBackup] = useState<StoredBackupInfo | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
+  const [passwordModalMode, setPasswordModalMode] = useState<BackupPasswordModalMode | null>(null);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingRestorePasswordRef = useRef<string>('');
   const dailyAutoRanRef = useRef(false);
 
   useEffect(() => {
@@ -58,12 +68,12 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
     const handleAndroidBack = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (showRestoreConfirm) setShowRestoreConfirm(false);
+      if (passwordModalMode) setPasswordModalMode(null);
       else onBack();
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [showRestoreConfirm, onBack]);
+  }, [passwordModalMode, onBack]);
 
   const formatSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -72,12 +82,13 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
   };
 
   const runBackupAndReplace = useCallback(
-    async (isDaily: boolean) => {
-      if (password.length < 8) return;
+    async (isDaily: boolean, explicitPassword?: string) => {
+      const effectivePassword = explicitPassword ?? sessionPassword;
+      if (effectivePassword.length < 8) return;
       setBusy(true);
       setMessage(null);
       try {
-        const saved = await createEncryptedBackup(password);
+        const saved = await createEncryptedBackup(effectivePassword);
         setLatestBackup(saved);
 
         const now = Date.now();
@@ -129,20 +140,20 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
         setBusy(false);
       }
     },
-    [password, dirHandle, prefs]
+    [sessionPassword, dirHandle, prefs]
   );
 
-  // Auto-run daily backup when enabled, password is provided, and 24h cycle is due
+  // Auto-run daily backup when enabled, session password is available, and 24h cycle is due
   useEffect(() => {
-    if (!prefs.dailyEnabled || password.length < 8 || busy) return;
+    if (!prefs.dailyEnabled || sessionPassword.length < 8 || busy) return;
     if (!isDailyBackupDue(prefs)) {
       dailyAutoRanRef.current = false;
       return;
     }
     if (dailyAutoRanRef.current) return;
     dailyAutoRanRef.current = true;
-    void runBackupAndReplace(true);
-  }, [prefs, password, busy, runBackupAndReplace]);
+    void runBackupAndReplace(true, sessionPassword);
+  }, [prefs, sessionPassword, busy, runBackupAndReplace]);
 
   const handleExportFolderZip = async () => {
     setZipBusy(true);
@@ -186,8 +197,9 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
   };
 
   const handleChooseFolder = async () => {
-    const picker = (window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> })
-      .showDirectoryPicker;
+    const picker = (
+      window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }
+    ).showDirectoryPicker;
     if (!picker) {
       setMessage({
         type: 'ok',
@@ -214,11 +226,14 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    const restorePassword = pendingRestorePasswordRef.current;
+    pendingRestorePasswordRef.current = '';
+    if (!file || restorePassword.length < 8) return;
+
     setBusy(true);
     setMessage(null);
     try {
-      const count = await restoreEncryptedBackup(file, password);
+      const count = await restoreEncryptedBackup(file, restorePassword);
       const latest = await getLatestBackup();
       setLatestBackup(latest);
       await onRestored();
@@ -236,205 +251,312 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
     }
   };
 
+  const handlePasswordModalSubmit = (enteredPassword: string) => {
+    const activeMode = passwordModalMode;
+    setPasswordModalMode(null);
+
+    if (activeMode === 'restore') {
+      pendingRestorePasswordRef.current = enteredPassword;
+      restoreInputRef.current?.click();
+      return;
+    }
+
+    setSessionPassword(enteredPassword);
+    void runBackupAndReplace(activeMode === 'daily', enteredPassword);
+  };
+
+  const handleToggleDaily = () => {
+    const nextEnabled = !prefs.dailyEnabled;
+    const recentBackupAt =
+      nextEnabled && latestBackup && Date.now() - latestBackup.createdAt < 24 * 60 * 60 * 1000
+        ? Math.max(prefs.lastDailyRunAt, latestBackup.createdAt)
+        : prefs.lastDailyRunAt;
+    const next = { ...prefs, dailyEnabled: nextEnabled, lastDailyRunAt: recentBackupAt };
+    if (nextEnabled) {
+      dailyAutoRanRef.current = false;
+    }
+    setPrefs(next);
+    saveBackupPrefs(next);
+  };
+
   return (
-    <div className="max-w-3xl mx-auto space-y-4">
-      <div className="flex items-center gap-3">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">
-            {t('settings.backupRestore')}
-          </h2>
-          <p className="text-xs text-[#667085]">{t('backup.subtitle')}</p>
-        </div>
+    <div className="max-w-3xl mx-auto space-y-5">
+      {/* Page Title */}
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">
+          {t('settings.backupRestore')}
+        </h2>
+        <p className="text-xs text-[#667085] mt-0.5">{t('backup.subtitle')}</p>
       </div>
 
-      {/* Overwrite / Replace Mode Notice */}
-      <div
-        data-testid="backup-replace-notice"
-        className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-xs font-medium text-[#115E59]"
+      {/* Section 1: Encrypted Vault Hero & Primary Backup/Restore Actions */}
+      <section
+        aria-label={t('backup.encryptedTitle')}
+        className="rounded-2xl bg-[#0F172A] text-white p-5 sm:p-6 space-y-5 shadow-sm"
       >
-        <CheckCircle2 className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
-        <span>{t('backup.overwriteBadge')}</span>
-      </div>
-
-      {/* Full Data & Folders ZIP Export */}
-      <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-[#0F172A] font-bold">
-              <FolderArchive className="w-5 h-5 text-[#0F766E]" />
-              <span>{t('backup.exportZipTitle')}</span>
-            </div>
-            <p className="text-xs text-[#475467]">{t('backup.exportZipDesc')}</p>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/10 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 text-[#2DD4BF]" />
           </div>
+          <div className="min-w-0">
+            <h3 className="text-base font-bold tracking-tight text-white">
+              {t('backup.encryptedTitle')}
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              {latestBackup ? t('backup.oneRollingCopy') : t('backup.notCreated')}
+            </p>
+          </div>
+        </div>
+
+        {/* Latest Rolling Backup Metadata */}
+        <div className="rounded-xl bg-white/[0.06] border border-white/10 px-4 py-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {t('backup.latestTitle')}
+            </span>
+            {latestBackup && (
+              <span className="text-[11px] font-mono-nums font-semibold text-[#2DD4BF]">
+                {formatSize(latestBackup.size)}
+              </span>
+            )}
+          </div>
+          {latestBackup ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                  <span className="truncate">{latestBackup.fileName}</span>
+                </p>
+                <p className="text-xs text-slate-300 font-mono-nums mt-0.5">
+                  {new Date(latestBackup.createdAt).toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void triggerBackupReplaceDownload(latestBackup.blob, latestBackup.fileName)
+                }
+                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                {t('backup.download')}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {t('backup.latestHint')}
+            </p>
+          )}
+        </div>
+
+        {/* Primary Action Buttons */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setPasswordModalMode('backup')}
+            className="min-h-[46px] py-3 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+          >
+            <CloudUpload className="w-4 h-4 shrink-0" />
+            <span>{busy ? t('backup.encrypting') : t('backup.backupNow')}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setPasswordModalMode('restore')}
+            className="min-h-[46px] py-3 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+            <span>{t('backup.restoreBtn')}</span>
+          </button>
+        </div>
+
+        {/* Subtle Replace-Mode Status Line */}
+        <div
+          data-testid="backup-replace-notice"
+          className="pt-3 border-t border-white/10 flex items-start gap-2 text-[11px] leading-relaxed text-slate-300"
+        >
+          <CheckCircle2 className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0 mt-0.5" />
+          <span>{t('backup.overwriteBadge')}</span>
+        </div>
+      </section>
+
+      {/* Inline Feedback Banner */}
+      {message && (
+        <div
+          data-testid="backup-status-message"
+          role="status"
+          className={`flex items-start justify-between gap-3 px-4 py-3.5 rounded-2xl text-xs font-medium border ${
+            message.type === 'ok'
+              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+              : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {message.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+            )}
+            <span className="leading-relaxed">{message.text}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setMessage(null)}
+            className="p-1 rounded-lg hover:bg-black/5 shrink-0 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Section 2: Folder-wise ZIP Data Export */}
+      <section
+        aria-label={t('backup.exportZipTitle')}
+        className="bg-white rounded-2xl border border-[#E4E7EC] p-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1] flex items-center justify-center shrink-0">
+              <FolderArchive className="w-5 h-5 text-[#0F766E]" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <h3 className="text-sm font-bold text-[#0F172A]">
+                {t('backup.exportZipTitle')}
+              </h3>
+              <p className="text-xs text-[#475467] leading-relaxed">
+                {t('backup.exportZipDesc')}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             disabled={zipBusy || busy}
             onClick={handleExportFolderZip}
-            className="px-4 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
           >
             <Download className="w-4 h-4" />
             {zipBusy ? t('backup.preparingZip') : t('backup.downloadZip')}
           </button>
         </div>
-      </div>
+      </section>
 
-      <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
-        <div className="flex items-center gap-2 text-[#0F172A] font-bold">
-          <Lock className="w-5 h-5 text-[#0F766E]" />
-          <span>{t('backup.encryptedTitle')}</span>
+      {/* Section 3: Unified Storage & Automation Settings */}
+      <section
+        aria-label={t('backup.locationsTitle')}
+        className="bg-white rounded-2xl border border-[#E4E7EC] overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-[#F2F4F7] bg-[#F8FAFC]">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#667085]">
+            {t('backup.locationsTitle')}
+          </h3>
         </div>
-        <p className="text-xs text-[#475467]">{t('backup.encryptedDesc')}</p>
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={t('backup.passwordPlaceholder')}
-          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white transition-colors"
-        />
-      </div>
 
-      <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
-        <h3 className="text-sm font-bold text-[#0F172A]">{t('backup.locationsTitle')}</h3>
-        <div className="flex items-center gap-3">
-          <Folder className="w-5 h-5 text-[#0F766E] shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[#0F172A]">{t('backup.localVault')}</p>
-            <p className="text-xs text-[#667085]">{t('backup.localVaultDesc')}</p>
-          </div>
-        </div>
-        <div className="border-t border-[#E4E7EC] pt-3 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <CloudUpload className="w-5 h-5 text-[#0F766E] shrink-0" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-[#0F172A]">{t('backup.folderTitle')}</p>
-              <p className="text-xs text-[#667085] truncate">
-                {prefs.folderLabel || t('backup.folderDefault')}
+        <div className="divide-y divide-[#F2F4F7]">
+          {/* Row 1: Local Vault */}
+          <div className="px-5 py-4 flex items-start gap-3.5">
+            <div className="w-9 h-9 rounded-xl bg-[#F2F4F7] flex items-center justify-center shrink-0 mt-0.5">
+              <HardDrive className="w-4 h-4 text-[#0F766E]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-[#0F172A]">
+                {t('backup.localVault')}
+              </p>
+              <p className="text-xs text-[#667085] mt-0.5 leading-relaxed">
+                {t('backup.localVaultDesc')}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleChooseFolder}
-            className="px-3.5 py-2 rounded-xl border border-[#E4E7EC] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 transition-colors"
-          >
-            {prefs.folderLabel ? t('backup.changeFolder') : t('backup.chooseFolder')}
-          </button>
-        </div>
-      </div>
 
-      <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-bold text-[#0F172A]">{t('backup.dailyTitle')}</p>
-            <p className="text-xs text-[#667085]">{t('backup.dailyDesc')}</p>
-          </div>
-          <input
-            type="checkbox"
-            aria-label={t('backup.dailyTitle')}
-            disabled={password.length < 8}
-            checked={prefs.dailyEnabled}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              const next = { ...prefs, dailyEnabled: checked };
-              if (checked) {
-                dailyAutoRanRef.current = false;
-              }
-              setPrefs(next);
-              saveBackupPrefs(next);
-            }}
-            className="w-4 h-4 accent-[#0F766E] shrink-0"
-          />
-        </div>
-        {(prefs.dailyEnabled || prefs.lastDailyRunAt > 0) && (
-          <div className="border-t border-[#F2F4F7] pt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-[#667085]">
-              {t('backup.lastDailyRun')}:{' '}
-              <span className="font-mono-nums font-semibold text-[#0F172A]">
-                {prefs.lastDailyRunAt > 0
-                  ? new Date(prefs.lastDailyRunAt).toLocaleString()
-                  : t('backup.notCreated')}
-              </span>
-            </span>
-            {prefs.dailyEnabled && (
-              <button
-                type="button"
-                disabled={busy || password.length < 8}
-                onClick={() => void runBackupAndReplace(true)}
-                className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-[#0F766E] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {t('backup.runDailyNow')}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-[#0F172A]">{t('backup.latestTitle')}</h3>
-          <span className="text-xs font-semibold text-[#0F766E]">
-            {latestBackup ? t('backup.oneRollingCopy') : t('backup.notCreated')}
-          </span>
-        </div>
-        {!latestBackup ? (
-          <p className="text-xs text-[#667085]">{t('backup.latestHint')}</p>
-        ) : (
-          <div className="flex items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Lock className="w-4 h-4 text-[#0F766E] shrink-0" />
+          {/* Row 2: Device / Cloud Folder */}
+          <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#F2F4F7] flex items-center justify-center shrink-0 mt-0.5">
+                <CloudUpload className="w-4 h-4 text-[#0F766E]" />
+              </div>
               <div className="min-w-0">
-                <p className="text-sm font-medium text-[#0F172A] truncate">{latestBackup.fileName}</p>
-                <p className="text-xs text-[#667085] font-mono-nums">
-                  {formatSize(latestBackup.size)} · {new Date(latestBackup.createdAt).toLocaleString()}
+                <p className="text-sm font-semibold text-[#0F172A]">
+                  {t('backup.folderTitle')}
+                </p>
+                <p className="text-xs text-[#667085] mt-0.5 leading-relaxed">
+                  {prefs.folderLabel || t('backup.folderDefault')}
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => void triggerBackupReplaceDownload(latestBackup.blob, latestBackup.fileName)}
-              className="px-3 py-1.5 rounded-lg border border-[#E4E7EC] text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA] flex items-center gap-1.5 shrink-0 transition-colors"
+              onClick={handleChooseFolder}
+              className="min-h-[40px] ml-[50px] sm:ml-0 px-3.5 py-2 rounded-xl border border-[#E4E7EC] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 self-start sm:self-center transition-colors"
             >
-              <Download className="w-3.5 h-3.5" />
-              {t('backup.download')}
+              {prefs.folderLabel ? t('backup.changeFolder') : t('backup.chooseFolder')}
             </button>
           </div>
-        )}
-      </div>
 
-      {message && (
-        <div
-          data-testid="backup-status-message"
-          className={`px-4 py-3 rounded-xl text-xs font-medium border ${
-            message.type === 'ok'
-              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-              : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-          }`}
-        >
-          {message.text}
+          {/* Row 3: Automatic Daily Backup */}
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#F2F4F7] flex items-center justify-center shrink-0 mt-0.5">
+                  <CalendarClock className="w-4 h-4 text-[#0F766E]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#0F172A]">
+                    {t('backup.dailyTitle')}
+                  </p>
+                  <p className="text-xs text-[#667085] mt-0.5 leading-relaxed">
+                    {t('backup.dailyDesc')}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.dailyEnabled}
+                aria-label={t('backup.dailyTitle')}
+                onClick={handleToggleDaily}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2 ${
+                  prefs.dailyEnabled ? 'bg-[#0F766E]' : 'bg-[#D0D5DD]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    prefs.dailyEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {(prefs.dailyEnabled || prefs.lastDailyRunAt > 0) && (
+              <div className="pl-12 pt-1 flex flex-wrap items-center justify-between gap-2.5">
+                <span className="text-xs text-[#667085]">
+                  {t('backup.lastDailyRun')}:{' '}
+                  <span className="font-mono-nums font-semibold text-[#0F172A]">
+                    {prefs.lastDailyRunAt > 0
+                      ? new Date(prefs.lastDailyRunAt).toLocaleString()
+                      : t('backup.notCreated')}
+                  </span>
+                </span>
+                {prefs.dailyEnabled && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPasswordModalMode('daily')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-[#0F766E] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    {t('backup.runDailyNow')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      )}
-
-      <div className="flex flex-col sm:flex-row gap-3">
-        <button
-          type="button"
-          disabled={busy || password.length < 8}
-          onClick={() => void runBackupAndReplace(false)}
-          className="flex-1 py-3 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
-        >
-          <CloudUpload className="w-4 h-4" />
-          {busy ? t('backup.encrypting') : t('backup.backupNow')}
-        </button>
-        <button
-          type="button"
-          disabled={busy || password.length < 8}
-          onClick={() => setShowRestoreConfirm(true)}
-          className="flex-1 py-3 px-4 rounded-xl bg-white border border-[#E4E7EC] text-[#0F172A] hover:bg-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
-        >
-          <RotateCcw className="w-4 h-4 text-[#0F766E]" />
-          {t('backup.restoreBtn')}
-        </button>
-      </div>
+      </section>
 
       <input
         ref={restoreInputRef}
@@ -444,32 +566,14 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
         className="hidden"
       />
 
-      {showRestoreConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E4E7EC] max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-bold text-[#0F172A]">{t('backup.restoreTitle')}</h3>
-            <p className="text-sm text-[#475467]">{t('backup.restoreDesc')}</p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowRestoreConfirm(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-[#475467] hover:bg-[#F8FAFC]"
-              >
-                {t('dash.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRestoreConfirm(false);
-                  restoreInputRef.current?.click();
-                }}
-                className="px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59]"
-              >
-                {t('backup.chooseFile')}
-              </button>
-            </div>
-          </div>
-        </div>
+      {passwordModalMode && (
+        <BackupPasswordModal
+          mode={passwordModalMode}
+          initialPassword={passwordModalMode === 'restore' ? '' : sessionPassword}
+          busy={busy}
+          onClose={() => setPasswordModalMode(null)}
+          onSubmit={handlePasswordModalSubmit}
+        />
       )}
     </div>
   );
