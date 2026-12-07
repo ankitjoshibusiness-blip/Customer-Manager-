@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Camera,
   Check,
   CheckCircle2,
@@ -100,6 +101,7 @@ import {
 } from '../utils/profileTabs';
 import { useLanguage } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../utils/i18n';
+import { swapApplicantWithCoApplicant } from '../utils/swapApplicant';
 
 
 async function convertImageBlobToJpeg(blob: Blob): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
@@ -242,6 +244,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [mediaToast, setMediaToast] = useState('');
   const [showDeleteCustomerConfirm, setShowDeleteCustomerConfirm] = useState(false);
   const [showCustomerActions, setShowCustomerActions] = useState(false);
+  const [swapModalCoIdx, setSwapModalCoIdx] = useState<number | null>(null);
+  const [swappingRoles, setSwappingRoles] = useState(false);
 
   // Camera & photo crop modals
   const [showPhotoCrop, setShowPhotoCrop] = useState(false);
@@ -344,6 +348,12 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         setShowPhotoCrop(false);
         return;
       }
+      if (swapModalCoIdx !== null) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!swappingRoles) setSwapModalCoIdx(null);
+        return;
+      }
       // Documents checklist handles its own Back navigation when no fullscreen viewer is open.
       if (profileTab === 3) return;
       event.preventDefault();
@@ -373,6 +383,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     photoViewerState,
     showGpsCamera,
     showPhotoCrop,
+    swapModalCoIdx,
+    swappingRoles,
     renameMediaTarget,
     mediaTransferState,
     showNavSettings,
@@ -1239,11 +1251,24 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             >
               {selectedPersonIdx === 0 ? (
                 <>
-                  <div>
-                    <h4 className="text-lg font-bold text-[#0F172A]">{customer.name}</h4>
-                    <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
-                      {t('profile.primaryApplicant')}
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h4 className="text-lg font-bold text-[#0F172A]">{customer.name}</h4>
+                      <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
+                        {t('profile.primaryApplicant')}
+                      </p>
+                    </div>
+                    {coApplicants.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="swap-applicant-btn"
+                        onClick={() => setSwapModalCoIdx(0)}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#0F766E]/25 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-xs font-semibold text-[#0F766E] transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        <span>{t('profile.swapWithCoApplicant')}</span>
+                      </button>
+                    )}
                   </div>
                   <div className="border-t border-[#E4E7EC] pt-3.5">
                     <div className="flex items-center justify-between gap-2 mb-2">
@@ -1365,13 +1390,24 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   if (!p) return null;
                   return (
                     <>
-                      <div>
-                        <h4 className="text-lg font-bold text-[#0F172A]">
-                          {p.name || `Co-applicant ${selectedPersonIdx}`}
-                        </h4>
-                        <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
-                          Co-applicant details
-                        </p>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h4 className="text-lg font-bold text-[#0F172A]">
+                            {p.name || `Co-applicant ${selectedPersonIdx}`}
+                          </h4>
+                          <p className="text-xs font-semibold text-[#0F766E] mt-0.5">
+                            {t('profile.coApplicantDetails')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="make-applicant-btn"
+                          onClick={() => setSwapModalCoIdx(selectedPersonIdx - 1)}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          <span>{t('profile.makeApplicant')}</span>
+                        </button>
                       </div>
                       <div className="border-t border-[#E4E7EC] pt-3.5">
                         <div className="flex items-center justify-between gap-2 mb-2">
@@ -2445,6 +2481,136 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             }
           }}
         />
+      )}
+
+      {/* Swap Applicant <-> Co-applicant Confirmation Modal */}
+      {swapModalCoIdx !== null && coApplicants[swapModalCoIdx] && (
+        <div
+          data-testid="swap-applicant-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="swap-applicant-modal-title"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !swappingRoles) setSwapModalCoIdx(null);
+          }}
+        >
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#E4E7EC] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-[#F2F4F7]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1] flex items-center justify-center shrink-0">
+                  <ArrowLeftRight className="w-5 h-5 text-[#0F766E]" />
+                </div>
+                <div>
+                  <h3
+                    id="swap-applicant-modal-title"
+                    className="text-base font-bold tracking-tight text-[#0F172A]"
+                  >
+                    {t('profile.swapTitle')}
+                  </h3>
+                  <p className="text-xs text-[#667085] mt-0.5">
+                    {t('profile.applicant')} ↔ {t('profile.coApplicant')} {swapModalCoIdx + 1}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label={t('dash.cancel')}
+                disabled={swappingRoles}
+                onClick={() => setSwapModalCoIdx(null)}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-[#667085] hover:text-[#0F172A] hover:bg-[#F2F4F7] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {coApplicants.length > 1 && (
+                <div>
+                  <label
+                    htmlFor="swap-coapplicant-select"
+                    className="block text-xs font-semibold text-[#344054] mb-1.5"
+                  >
+                    {t('profile.coApplicant')}
+                  </label>
+                  <select
+                    id="swap-coapplicant-select"
+                    value={swapModalCoIdx}
+                    onChange={(e) => setSwapModalCoIdx(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white"
+                  >
+                    {coApplicants.map((co, idx) => (
+                      <option key={idx} value={idx}>
+                        {t('profile.coApplicant')} {idx + 1}: {co.name || `Co-applicant ${idx + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Clear Role Change Preview */}
+              <div className="rounded-xl border border-[#E4E7EC] bg-[#FAFBFC] divide-y divide-[#E4E7EC]">
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0F766E]">
+                    {t('profile.applicant')}
+                  </span>
+                  <span className="text-sm font-bold text-[#0F172A] truncate">
+                    {coApplicants[swapModalCoIdx].name || `${t('profile.coApplicant')} ${swapModalCoIdx + 1}`}
+                  </span>
+                </div>
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#667085]">
+                    {t('profile.coApplicant')} {swapModalCoIdx + 1}
+                  </span>
+                  <span className="text-sm font-bold text-[#0F172A] truncate">
+                    {customer.name || t('profile.applicant')}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs text-[#475467] leading-relaxed">
+                {t('profile.swapDesc')}
+              </p>
+
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={swappingRoles}
+                  onClick={() => setSwapModalCoIdx(null)}
+                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E7EC] bg-white hover:bg-[#F8FAFC] text-sm font-semibold text-[#344054] transition-colors"
+                >
+                  {t('dash.cancel')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-swap-applicant-btn"
+                  disabled={swappingRoles}
+                  onClick={async () => {
+                    if (swapModalCoIdx === null) return;
+                    setSwappingRoles(true);
+                    try {
+                      const updated = swapApplicantWithCoApplicant(customer, swapModalCoIdx);
+                      await onCustomerUpdate(updated);
+                      setSwapModalCoIdx(null);
+                      setSelectedPersonIdx(0);
+                      flashMediaToast(t('profile.swappedNotice'));
+                    } finally {
+                      setSwappingRoles(false);
+                    }
+                  }}
+                  className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  {swappingRoles ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ArrowLeftRight className="w-4 h-4" />
+                  )}
+                  <span>{t('profile.swapConfirm')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

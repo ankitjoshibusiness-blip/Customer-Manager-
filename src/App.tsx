@@ -41,6 +41,7 @@ import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfileView } from './components/CustomerProfileView';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
 import { PhoneCallButton } from './components/PhoneCallButton';
+import { CustomerOverviewCard } from './components/CustomerOverviewCard';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
@@ -206,7 +207,6 @@ function AppContent() {
   const pendingCount = customers.filter((c) => normalizeCustomerStatus(c.status) === 'Pending').length;
   const approvedCount = customers.filter((c) => normalizeCustomerStatus(c.status) === 'Approved').length;
   const rejectedCount = customers.filter((c) => normalizeCustomerStatus(c.status) === 'Reject').length;
-  const totalStatus = Math.max(1, pendingCount + approvedCount + rejectedCount);
 
   const handleSaveCustomer = async (draft: Omit<Customer, 'id'> & { id?: number }) => {
     const saved = await upsertCustomer(draft);
@@ -470,70 +470,12 @@ function AppContent() {
               profileTransition === 'back' ? 'animate-slide-in-left' : 'animate-view-enter'
             }`}
           >
-            {/* Overview Card */}
-            <div className="bg-[#0F172A] text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-semibold text-white/90">{t('dash.overview')}</p>
-                  <p className="text-xs text-slate-400 mt-1">{t('dash.totalCustomers')}</p>
-                  <div className="flex items-baseline gap-3 mt-1">
-                    <span className="text-4xl font-extrabold font-mono-nums tracking-tight text-white">
-                      {customers.length}
-                    </span>
-                    <span className="text-xs text-slate-400">{t('dash.savedOnDevice')}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3-Segment Status Progress Bar */}
-              <div className="flex w-full h-2 gap-1 rounded-full overflow-hidden bg-slate-800">
-                {pendingCount + approvedCount + rejectedCount === 0 ? (
-                  <div className="w-full bg-slate-700 rounded-full" />
-                ) : (
-                  <>
-                    {pendingCount > 0 && (
-                      <div
-                        className="bg-[#F59E0B] rounded-full transition-all"
-                        style={{ width: `${(pendingCount / totalStatus) * 100}%` }}
-                      />
-                    )}
-                    {approvedCount > 0 && (
-                      <div
-                        className="bg-[#10B981] rounded-full transition-all"
-                        style={{ width: `${(approvedCount / totalStatus) * 100}%` }}
-                      />
-                    )}
-                    {rejectedCount > 0 && (
-                      <div
-                        className="bg-[#EF4444] rounded-full transition-all"
-                        style={{ width: `${(rejectedCount / totalStatus) * 100}%` }}
-                      />
-                    )}
-                  </>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 border-t border-white/10 pt-4">
-                <div>
-                  <p className="text-xs font-medium text-amber-300">{t('dash.pending')}</p>
-                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                    {pendingCount}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-emerald-300">{t('dash.approved')}</p>
-                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                    {approvedCount}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-rose-300">{t('dash.rejected')}</p>
-                  <p className="text-xl font-bold font-mono-nums text-white mt-0.5">
-                    {rejectedCount}
-                  </p>
-                </div>
-              </div>
-            </div>
+            {/* Compact Premium Monthly Customer Overview */}
+            <CustomerOverviewCard
+              customers={customers}
+              activeStatusFilter={statusFilter}
+              onSelectStatusFilter={setStatusFilter}
+            />
 
             {/* Customers Directory */}
             <div className="space-y-4">
