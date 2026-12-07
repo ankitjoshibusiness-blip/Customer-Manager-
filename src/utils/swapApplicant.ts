@@ -2,75 +2,81 @@ import type {
   ApplicationDetails,
   CoApplicantData,
   Customer,
-  DocumentChecklistData,
 } from '../types/customer';
 
-function hasAnyAddressFields(obj: {
-  address?: string;
-  addressHouseNo?: string;
-  addressStreet?: string;
-  villageCity?: string;
-  addressTaluka?: string;
-  addressDistrict?: string;
-  addressState?: string;
-  addressPinCode?: string;
-}): boolean {
-  return Boolean(
-    (obj.address || '').trim() ||
-      (obj.addressHouseNo || '').trim() ||
-      (obj.addressStreet || '').trim() ||
-      (obj.villageCity || '').trim() ||
-      (obj.addressTaluka || '').trim() ||
-      (obj.addressDistrict || '').trim() ||
-      (obj.addressState || '').trim() ||
-      (obj.addressPinCode || '').trim()
-  );
+export interface PersonRoleInfo {
+  isPrimary: boolean;
+  coNumber: number | null;
+}
+
+export interface TaggedApplicantSummary {
+  primaryApplicantIndex: number;
+  name: string;
+  mobile: string;
+  city: string;
+  photoUri: string;
 }
 
 /**
- * Swaps per-person document checklist buckets (`person_0` <-> `person_${coIndex + 1}`)
- * so uploaded Aadhaar, PAN, Bank, and other documents stay attached to the right person.
+ * Clamps `primaryApplicantIndex` into valid range `0 .. coApplicantCount`.
+ * Slot `0` is the base customer slot; slots `1..N` map to `coApplicants[slot - 1]`.
  */
-export function swapChecklistPersonBuckets(
-  checklist: DocumentChecklistData | undefined,
-  coIndex: number
-): DocumentChecklistData | undefined {
-  if (!checklist || typeof checklist !== 'object' || coIndex < 0) return checklist;
-
-  const applicantKey = 'person_0';
-  const coKey = `person_${coIndex + 1}`;
-  const hasApp = Object.prototype.hasOwnProperty.call(checklist, applicantKey);
-  const hasCo = Object.prototype.hasOwnProperty.call(checklist, coKey);
-  if (!hasApp && !hasCo) return checklist;
-
-  const next: DocumentChecklistData = { ...checklist };
-  const appBucket = checklist[applicantKey];
-  const coBucket = checklist[coKey];
-
-  if (hasCo && coBucket !== undefined) {
-    next[applicantKey] = coBucket;
-  } else {
-    delete next[applicantKey];
-  }
-
-  if (hasApp && appBucket !== undefined) {
-    next[coKey] = appBucket;
-  } else {
-    delete next[coKey];
-  }
-
-  return next;
+export function normalizePrimaryApplicantIndex(
+  rawIndex: unknown,
+  coApplicantCount: number
+): number {
+  const idx = typeof rawIndex === 'number' && Number.isInteger(rawIndex) ? rawIndex : 0;
+  if (idx < 0 || idx > coApplicantCount) return 0;
+  return idx;
 }
 
 /**
- * Swaps the primary Applicant with the Co-applicant at `coIndex` (0-based)
- * on a saved Customer record. Preserves all loan-level fields (loanType,
- * loanAmount, status, customerId, loanId, totalMembers, property address, etc.)
- * and swaps personal, identity, work, bank, address, and document checklist buckets.
+ * Computes the role tag (`Applicant` vs `Co-applicant N`) for any person slot
+ * without ever moving or copying underlying data.
+ *
+ * When slot `K` (> 0) holds the `Applicant` tag, slot `0` receives the exact
+ * `Co-applicant K` tag so Applicant <-> Co-applicant K is a clean 1-to-1 tag swap.
  */
-export function swapApplicantWithCoApplicant(
+export function getPersonRoleInfo(
+  personIdx: number,
+  primaryApplicantIndex: number
+): PersonRoleInfo {
+  if (personIdx === primaryApplicantIndex) {
+    return { isPrimary: true, coNumber: null };
+  }
+  if (primaryApplicantIndex > 0 && personIdx === 0) {
+    return { isPrimary: false, coNumber: primaryApplicantIndex };
+  }
+  return { isPrimary: false, coNumber: personIdx };
+}
+
+/**
+ * Returns slot indices ordered by display role:
+ * `[Applicant slot, Co-applicant 1 slot, Co-applicant 2 slot, ...]`.
+ */
+export function getOrderedPersonIndices(
+  coApplicantCount: number,
+  primaryApplicantIndex: number
+): number[] {
+  const safePrimary = normalizePrimaryApplicantIndex(primaryApplicantIndex, coApplicantCount);
+  const total = coApplicantCount + 1;
+  const all = Array.from({ length: total }, (_, i) => i);
+  return all.sort((a, b) => {
+    const roleA = getPersonRoleInfo(a, safePrimary);
+    const roleB = getPersonRoleInfo(b, safePrimary);
+    if (roleA.isPrimary !== roleB.isPrimary) return roleA.isPrimary ? -1 : 1;
+    return (roleA.coNumber ?? 0) - (roleB.coNumber ?? 0);
+  });
+}
+
+/**
+ * Swaps ONLY the Applicant/Co-applicant role tag by updating `primaryApplicantIndex`
+ * inside `applicationDetails`. Zero personal fields, co-applicant records, or
+ * document checklist buckets are copied or transferred.
+ */
+export function setApplicantRoleTag(
   customer: Customer,
-  coIndex: number
+  targetPersonIdx: number
 ): Customer {
   let details: ApplicationDetails = {};
   try {
@@ -82,128 +88,109 @@ export function swapApplicantWithCoApplicant(
     details = {};
   }
 
+  let coCount = 0;
+  try {
+    const parsed = JSON.parse(customer.coApplicantsJson || '[]');
+    if (Array.isArray(parsed)) coCount = parsed.length;
+  } catch {
+    coCount = 0;
+  }
+
+  const nextPrimary = normalizePrimaryApplicantIndex(targetPersonIdx, coCount);
+  const nextDetails: ApplicationDetails = {
+    ...details,
+    primaryApplicantIndex: nextPrimary,
+  };
+
+  return {
+    ...customer,
+    applicationDetails: JSON.stringify(nextDetails),
+  };
+}
+
+/**
+ * Reads display summary (name, mobile, city) for whichever person currently holds
+ * the `Applicant` tag, falling back gracefully to slot 0 if fields are blank.
+ */
+export function getTaggedApplicantSummary(customer: Customer): TaggedApplicantSummary {
+  let details: ApplicationDetails = {};
+  try {
+    const parsed = JSON.parse(customer.applicationDetails || '{}');
+    if (parsed && typeof parsed === 'object') details = parsed as ApplicationDetails;
+  } catch {
+    details = {};
+  }
+
   let coApplicants: CoApplicantData[] = [];
   try {
     const parsed = JSON.parse(customer.coApplicantsJson || '[]');
-    if (Array.isArray(parsed)) {
-      coApplicants = parsed as CoApplicantData[];
-    }
+    if (Array.isArray(parsed)) coApplicants = parsed as CoApplicantData[];
   } catch {
     coApplicants = [];
   }
 
-  if (coIndex < 0 || coIndex >= coApplicants.length) {
+  const primaryIdx = normalizePrimaryApplicantIndex(
+    details.primaryApplicantIndex,
+    coApplicants.length
+  );
+
+  if (primaryIdx === 0) {
+    return {
+      primaryApplicantIndex: 0,
+      name: customer.name || '',
+      mobile: customer.mobile || '',
+      city: typeof details.villageCity === 'string' ? details.villageCity : '',
+      photoUri: customer.photoUri || '',
+    };
+  }
+
+  const tagged = coApplicants[primaryIdx - 1];
+  return {
+    primaryApplicantIndex: primaryIdx,
+    name: tagged?.name?.trim() || customer.name || '',
+    mobile: tagged?.mobile?.trim() || customer.mobile || '',
+    city:
+      tagged?.villageCity?.trim() ||
+      (typeof details.villageCity === 'string' ? details.villageCity : ''),
+    photoUri: typeof tagged?.photoUri === 'string' ? tagged.photoUri : '',
+  };
+}
+
+/**
+ * Updates the profile photo URI for a specific person slot (`0` = base customer slot,
+ * `1..N` = `coApplicants[slot - 1]`) without touching any other person's photo or data.
+ */
+export function setPersonPhotoUri(
+  customer: Customer,
+  slotIdx: number,
+  photoUri: string
+): Customer {
+  if (slotIdx <= 0) {
+    return {
+      ...customer,
+      photoUri,
+    };
+  }
+
+  let coApplicants: CoApplicantData[] = [];
+  try {
+    const parsed = JSON.parse(customer.coApplicantsJson || '[]');
+    if (Array.isArray(parsed)) coApplicants = parsed as CoApplicantData[];
+  } catch {
+    coApplicants = [];
+  }
+
+  const coIdx = slotIdx - 1;
+  if (coIdx < 0 || coIdx >= coApplicants.length) {
     return customer;
   }
 
-  const targetCo = coApplicants[coIndex];
-
-  // If co-applicant was marked "same as applicant" and had empty address fields,
-  // carry the applicant's address forward so the promoted applicant keeps a full address.
-  const coAddressMissing = !hasAnyAddressFields(targetCo);
-  const inheritApplicantAddress = Boolean(targetCo.sameAsApplicant) && coAddressMissing;
-
-  const nextApplicantAddress = inheritApplicantAddress ? customer.address : targetCo.address || '';
-  const nextApplicantHouseNo = inheritApplicantAddress
-    ? details.addressHouseNo || ''
-    : targetCo.addressHouseNo || '';
-  const nextApplicantStreet = inheritApplicantAddress
-    ? details.addressStreet || ''
-    : targetCo.addressStreet || '';
-  const nextApplicantVillageCity = inheritApplicantAddress
-    ? details.villageCity || ''
-    : targetCo.villageCity || '';
-  const nextApplicantTaluka = inheritApplicantAddress
-    ? details.addressTaluka || ''
-    : targetCo.addressTaluka || '';
-  const nextApplicantDistrict = inheritApplicantAddress
-    ? details.addressDistrict || ''
-    : targetCo.addressDistrict || '';
-  const nextApplicantState = inheritApplicantAddress
-    ? details.addressState || ''
-    : targetCo.addressState || '';
-  const nextApplicantPinCode = inheritApplicantAddress
-    ? details.addressPinCode || ''
-    : targetCo.addressPinCode || '';
-
-  const demotedApplicantAsCo: CoApplicantData = {
-    name: customer.name || '',
-    relationship: details.relationship || '',
-    maritalStatus: details.maritalStatus || '',
-    fatherName: details.fatherName || '',
-    motherName: details.motherName || '',
-    spouseName: details.spouseName || '',
-    aadhaarNumber: details.aadhaarNumber || '',
-    panNumber: details.panNumber || '',
-    mobile: customer.mobile || '',
-    address: customer.address || '',
-    addressHouseNo: details.addressHouseNo || '',
-    addressStreet: details.addressStreet || '',
-    villageCity: details.villageCity || '',
-    addressTaluka: details.addressTaluka || '',
-    addressDistrict: details.addressDistrict || '',
-    addressState: details.addressState || '',
-    addressPinCode: details.addressPinCode || '',
-    sameAsApplicant: Boolean(targetCo.sameAsApplicant),
-    workStatus: details.workStatus || 'Not Working',
-    businessName: details.businessName || '',
-    businessAddress: details.businessAddress || '',
-    business: details.business || '',
-    salary: details.salary || '',
-    salaryMode: details.salaryMode || '',
-    email: details.email || '',
-    bankAccountNumber: details.bankAccountNumber || '',
-    bankName: details.bankName || '',
-    accountHolderName: details.accountHolderName || '',
-    ifsc: details.ifsc || '',
-    bankBranch: details.bankBranch || '',
-    checkAvailable: details.checkAvailable || '',
-    itrStatus: details.itrStatus || 'No',
-  };
-
-  const nextDetails: ApplicationDetails = {
-    ...details,
-    relationship: targetCo.relationship || '',
-    maritalStatus: targetCo.maritalStatus || '',
-    fatherName: targetCo.fatherName || '',
-    motherName: targetCo.motherName || '',
-    spouseName: targetCo.spouseName || '',
-    aadhaarNumber: targetCo.aadhaarNumber || '',
-    panNumber: targetCo.panNumber || '',
-    addressHouseNo: nextApplicantHouseNo,
-    addressStreet: nextApplicantStreet,
-    villageCity: nextApplicantVillageCity,
-    addressTaluka: nextApplicantTaluka,
-    addressDistrict: nextApplicantDistrict,
-    addressState: nextApplicantState,
-    addressPinCode: nextApplicantPinCode,
-    workStatus: targetCo.workStatus || 'Not Working',
-    businessName: targetCo.businessName || '',
-    businessAddress: targetCo.businessAddress || '',
-    business: targetCo.business || '',
-    salary: targetCo.salary || '',
-    salaryMode: targetCo.salaryMode || '',
-    email: targetCo.email || '',
-    bankAccountNumber: targetCo.bankAccountNumber || '',
-    bankName: targetCo.bankName || '',
-    accountHolderName: targetCo.accountHolderName || '',
-    ifsc: targetCo.ifsc || '',
-    bankBranch: targetCo.bankBranch || '',
-    checkAvailable: targetCo.checkAvailable || '',
-    itrStatus: targetCo.itrStatus || 'No',
-    documentChecklist: swapChecklistPersonBuckets(details.documentChecklist, coIndex),
-  };
-
-  const nextCoApplicants = coApplicants.map((item, idx) =>
-    idx === coIndex ? demotedApplicantAsCo : item
+  const nextCo = coApplicants.map((co, idx) =>
+    idx === coIdx ? { ...co, photoUri } : co
   );
 
   return {
     ...customer,
-    name: targetCo.name || '',
-    mobile: targetCo.mobile || '',
-    address: nextApplicantAddress,
-    applicationDetails: JSON.stringify(nextDetails),
-    coApplicantsJson: JSON.stringify(nextCoApplicants),
+    coApplicantsJson: JSON.stringify(nextCo),
   };
 }

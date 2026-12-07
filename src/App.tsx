@@ -42,6 +42,7 @@ import { CustomerProfileView } from './components/CustomerProfileView';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
 import { PhoneCallButton } from './components/PhoneCallButton';
 import { CustomerOverviewCard } from './components/CustomerOverviewCard';
+import { getTaggedApplicantSummary } from './utils/swapApplicant';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
@@ -82,16 +83,16 @@ function AppContent() {
     loadCustomers();
   }, [loadCustomers]);
 
-  // Resolve customer avatars for list
+  // Resolve active tagged Applicant avatars for list
   useEffect(() => {
     let cancelled = false;
     Promise.all(
-      customers
-        .filter((c) => Boolean(c.photoUri))
-        .map(async (c) => {
-          const res = await resolveMediaUrl(c.photoUri);
-          return res ? ([c.id, res.url] as const) : null;
-        })
+      customers.map(async (c) => {
+        const photoUri = getTaggedApplicantSummary(c).photoUri;
+        if (!photoUri) return null;
+        const res = await resolveMediaUrl(photoUri);
+        return res ? ([c.id, res.url] as const) : null;
+      })
     ).then((entries) => {
       if (cancelled) return;
       const map: Record<number, string> = {};
@@ -586,16 +587,18 @@ function AppContent() {
               ) : (
                 <div className="grid md:grid-cols-2 gap-3">
                   {filteredCustomers.map((c) => {
-                    let city = '';
+                    const tagged = getTaggedApplicantSummary(c);
+                    const displayName = tagged.name || c.name;
+                    const displayMobile = tagged.mobile || c.mobile;
+                    const city = tagged.city;
                     let customerId = '';
                     let loanId = '';
                     try {
                       const parsed = JSON.parse(c.applicationDetails || '{}');
-                      city = parsed.villageCity || '';
                       customerId = typeof parsed.customerId === 'string' ? parsed.customerId.trim() : '';
                       loanId = typeof parsed.loanId === 'string' ? parsed.loanId.trim() : '';
                     } catch {
-                      city = '';
+                      // ignore
                     }
                     const avatar = avatarUrls[c.id];
                     const normalizedStatus = normalizeCustomerStatus(c.status);
@@ -612,28 +615,32 @@ function AppContent() {
                         onClick={() => openCustomerProfile(c.id)}
                         className="bg-white rounded-2xl border border-[#E4E7EC] hover:border-[#0F766E]/45 px-4 py-3.5 flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.985]"
                       >
-                        <div className="w-11 h-11 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold tracking-wide">
+                        <div
+                          data-testid="dashboard-customer-avatar"
+                          data-photo-uri={tagged.photoUri}
+                          className="w-11 h-11 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold tracking-wide"
+                        >
                           {avatar ? (
-                            <img src={avatar} alt={c.name} className="w-full h-full object-cover" />
+                            <img src={avatar} alt={displayName} className="w-full h-full object-cover" />
                           ) : (
-                            <span>{getCustomerInitials(c.name)}</span>
+                            <span>{getCustomerInitials(displayName)}</span>
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-2">
                             <p className="font-bold text-[15px] text-[#0F172A] truncate leading-snug">
-                              {c.name}
+                              {displayName}
                             </p>
                             <div className="relative flex items-center gap-1 shrink-0 -mr-1 -mt-0.5" onClick={(e) => e.stopPropagation()}>
                               <PhoneCallButton
-                                phone={c.mobile}
-                                label={`Call ${c.name}`}
+                                phone={displayMobile}
+                                label={`Call ${displayName}`}
                                 size="xs"
                                 testId="dashboard-call-link"
                               />
                               <button
                                 type="button"
-                                aria-label={`Actions for ${c.name}`}
+                                aria-label={`Actions for ${displayName}`}
                                 onClick={() => setOpenCustomerMenuId((id) => (id === c.id ? null : c.id))}
                                 className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
                               >

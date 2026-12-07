@@ -60,6 +60,11 @@ import {
   useLongPressController,
 } from '../utils/fileActions';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
+import {
+  getOrderedPersonIndices,
+  getPersonRoleInfo,
+  normalizePrimaryApplicantIndex,
+} from '../utils/swapApplicant';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -168,7 +173,22 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     [details.workStatus, coApplicants]
   );
 
-  const [selectedPerson, setSelectedPerson] = useState(0);
+  const primaryApplicantIndex = useMemo(
+    () => normalizePrimaryApplicantIndex(details.primaryApplicantIndex, coApplicants.length),
+    [details.primaryApplicantIndex, coApplicants.length]
+  );
+
+  const orderedPersonIndices = useMemo(
+    () => getOrderedPersonIndices(coApplicants.length, primaryApplicantIndex),
+    [coApplicants.length, primaryApplicantIndex]
+  );
+
+  const [selectedPerson, setSelectedPerson] = useState<number>(primaryApplicantIndex);
+
+  useEffect(() => {
+    setSelectedPerson(primaryApplicantIndex);
+  }, [customer.id, primaryApplicantIndex]);
+
   const [requiredExpanded, setRequiredExpanded] = useState(true);
   const [categoryIndex, setCategoryIndex] = useState<number>(-1);
   const [categorySlideDir, setCategorySlideDir] = useState<'right' | 'left' | null>(null);
@@ -1121,26 +1141,31 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
       {/* Person Switcher */}
       <div className="flex flex-wrap gap-2">
-        {people.map((personName, idx) => (
-          <button
-            key={`${personName}-${idx}`}
-            type="button"
-            onClick={() => {
-              setSelectedPerson(idx);
-              setCategorySlideDir(null);
-              setCategoryIndex(-1);
-              setSelectedSlots([]);
-            }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all active:scale-95 ${
-              selectedPerson === idx
-                ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
-            }`}
-          >
-            {idx === 0 ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
-            <span>{idx === 0 ? 'Applicant' : `Co-Applicant ${idx}`}</span>
-          </button>
-        ))}
+        {orderedPersonIndices.map((slotIdx) => {
+          const personName = people[slotIdx] || `Person ${slotIdx + 1}`;
+          const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+          return (
+            <button
+              key={`${personName}-${slotIdx}`}
+              type="button"
+              data-testid={role.isPrimary ? 'docs-person-tab-applicant' : `docs-person-tab-co-${role.coNumber}`}
+              onClick={() => {
+                setSelectedPerson(slotIdx);
+                setCategorySlideDir(null);
+                setCategoryIndex(-1);
+                setSelectedSlots([]);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all active:scale-95 ${
+                selectedPerson === slotIdx
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
+              }`}
+            >
+              {role.isPrimary ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
+              <span>{role.isPrimary ? 'Applicant' : `Co-Applicant ${role.coNumber}`}</span>
+            </button>
+          );
+        })}
       </div>
 
       {statusNotice && (

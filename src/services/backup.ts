@@ -691,9 +691,27 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
       fileCount += 1;
     }
 
-    // 2. Profile Photo
+    // 2. Profile Photos (Applicant + Co-applicants)
     if (customer.photoUri) {
       await addMediaUriToFolder(customer.photoUri, `${customerDir}/Profile_Photo`, undefined, 'profile_photo');
+    }
+    try {
+      const coList = JSON.parse(customer.coApplicantsJson || '[]');
+      if (Array.isArray(coList)) {
+        for (let i = 0; i < coList.length; i++) {
+          const coPhotoUri = typeof coList[i]?.photoUri === 'string' ? coList[i].photoUri : '';
+          if (coPhotoUri) {
+            await addMediaUriToFolder(
+              coPhotoUri,
+              `${customerDir}/Profile_Photo`,
+              undefined,
+              `co_applicant_${i + 1}_photo`
+            );
+          }
+        }
+      }
+    } catch {
+      // ignore invalid coApplicantsJson
     }
 
     // 3. Photos folder

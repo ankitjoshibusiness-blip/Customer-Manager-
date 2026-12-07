@@ -1,4 +1,5 @@
 import type { Customer, CustomerStatus } from '../types/customer';
+import { getTaggedApplicantSummary } from './swapApplicant';
 
 export type CustomerStatusFilter = 'All' | CustomerStatus;
 
@@ -20,9 +21,12 @@ export function filterCustomers(
       return false;
     }
     if (!q) return true;
+    const tagged = getTaggedApplicantSummary(c);
     return (
       c.name.toLowerCase().includes(q) ||
       c.mobile.toLowerCase().includes(q) ||
+      tagged.name.toLowerCase().includes(q) ||
+      tagged.mobile.toLowerCase().includes(q) ||
       (c.loanType || '').toLowerCase().includes(q)
     );
   });

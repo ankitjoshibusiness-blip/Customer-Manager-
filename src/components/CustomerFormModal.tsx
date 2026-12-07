@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Loader2, Trash2, UserPlus, X } from 'lucide-react';
+import { ArrowLeftRight, Camera, Loader2, Trash2, UserPlus, X } from 'lucide-react';
 import type {
   AddressDraft,
   ApplicationDetails,
@@ -13,7 +13,14 @@ import {
   MARITAL_STATUS_OPTIONS,
   normalizeSpouseName,
 } from '../utils/customerFormHelpers';
-import { swapChecklistPersonBuckets } from '../utils/swapApplicant';
+import {
+  getOrderedPersonIndices,
+  getPersonRoleInfo,
+  normalizePrimaryApplicantIndex,
+} from '../utils/swapApplicant';
+import { getCustomerInitials } from '../utils/customerFilter';
+import { resolveMediaUrl, saveMediaBlob } from '../services/db';
+import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
 
 interface CustomerFormModalProps {
   initial: Customer | null;
@@ -88,6 +95,7 @@ function propertyAddressFromObj(obj: Record<string, unknown>): AddressDraft {
 
 interface CoApplicantDraft {
   name: string;
+  photoUri: string;
   relationship: string;
   maritalStatus: string;
   fatherName: string;
@@ -116,6 +124,7 @@ interface CoApplicantDraft {
 
 const emptyCoApplicant = (): CoApplicantDraft => ({
   name: '',
+  photoUri: '',
   relationship: '',
   maritalStatus: '',
   fatherName: '',
@@ -407,7 +416,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   })();
 
-  const [selectedTab, setSelectedTab] = useState(0);
+  const initialCoCount = (() => {
+    try {
+      const arr = JSON.parse(initial?.coApplicantsJson || '[]');
+      return Array.isArray(arr) && arr.length > 0 ? arr.length : 1;
+    } catch {
+      return 1;
+    }
+  })();
+
+  const [selectedTab, setSelectedTab] = useState<number>(() =>
+    normalizePrimaryApplicantIndex(saved.primaryApplicantIndex, initialCoCount)
+  );
+  const [photoUri, setPhotoUri] = useState(initial?.photoUri ?? '');
   const [name, setName] = useState(initial?.name ?? '');
   const [relationship, setRelationship] = useState(saved.relationship ?? '');
   const [maritalStatus, setMaritalStatus] = useState(saved.maritalStatus ?? '');
@@ -452,7 +473,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [customerId, setCustomerId] = useState(saved.customerId ?? '');
   const [loanId, setLoanId] = useState(saved.loanId ?? '');
 
-  const [coApplicants, setCoApplicants] = useState<CoApplicantDraft[]>(() => {
+  const initialCoApplicants: CoApplicantDraft[] = (() => {
     try {
       const arr = JSON.parse(initial?.coApplicantsJson || '[]');
       if (Array.isArray(arr) && arr.length > 0) {
@@ -460,6 +481,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           const coMaritalStatus = String(p.maritalStatus ?? '');
           return {
             name: String(p.name ?? ''),
+            photoUri: String(p.photoUri ?? ''),
             relationship: String(p.relationship ?? ''),
             maritalStatus: coMaritalStatus,
             fatherName: String(p.fatherName ?? ''),
@@ -491,49 +513,85 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       // ignore
     }
     return [emptyCoApplicant()];
-  });
+  })();
 
-  const [checklistDraft, setChecklistDraft] = useState(saved.documentChecklist);
+  const [coApplicants, setCoApplicants] = useState<CoApplicantDraft[]>(initialCoApplicants);
+  const [primaryApplicantIndex, setPrimaryApplicantIndex] = useState<number>(() =>
+    normalizePrimaryApplicantIndex(saved.primaryApplicantIndex, initialCoApplicants.length)
+  );
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photoCropSlot, setPhotoCropSlot] = useState<number | null>(null);
+  const [resolvedPhotoUrls, setResolvedPhotoUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const uris = [photoUri, ...coApplicants.map((p) => p.photoUri)].filter(Boolean);
+    let cancelled = false;
+    if (uris.length === 0) {
+      setResolvedPhotoUrls({});
+      return;
+    }
+    Promise.all(
+      uris.map(async (uri) => {
+        const res = await resolveMediaUrl(uri);
+        return res ? ([uri, res.url] as const) : null;
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      const map: Record<string, string> = {};
+      entries.forEach((entry) => {
+        if (entry) map[entry[0]] = entry[1];
+      });
+      setResolvedPhotoUrls(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [photoUri, coApplicants]);
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
+      if (photoCropSlot !== null) setPhotoCropSlot(null);
+      else if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
       else onDismiss();
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [selectedTab, onDismiss]);
+  }, [photoCropSlot, selectedTab, onDismiss]);
 
   const isEmailValid = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
   const handleSave = async () => {
-    const filledCo = coApplicants.filter((p) =>
-      hasCoApplicantContent({
-        name: p.name,
-        mobile: p.mobile,
-        formattedAddress: formatAddressDisplay(p.address),
-        email: p.email,
-        fatherName: p.fatherName,
-        motherName: p.motherName,
-        spouseName: normalizeSpouseName(p.maritalStatus, p.spouseName),
-        businessName: p.businessName,
-        businessAddress: p.businessAddress,
-      })
-    );
+    const filledCoWithSlot = coApplicants
+      .map((p, idx) => ({ p, slotIdx: idx + 1 }))
+      .filter(
+        ({ p }) =>
+          Boolean(p.photoUri.trim()) ||
+          hasCoApplicantContent({
+            name: p.name,
+            mobile: p.mobile,
+            formattedAddress: formatAddressDisplay(p.address),
+            email: p.email,
+            fatherName: p.fatherName,
+            motherName: p.motherName,
+            spouseName: normalizeSpouseName(p.maritalStatus, p.spouseName),
+            businessName: p.businessName,
+            businessAddress: p.businessAddress,
+          })
+      );
+    const filledCo = filledCoWithSlot.map((item) => item.p);
 
     if (!name.trim()) {
       setSelectedTab(0);
-      setError('Applicant name is required');
+      setError('Name is required');
       return;
     }
     if (mobile.length !== 10) {
       setSelectedTab(0);
-      setError('Applicant mobile number must be exactly 10 digits');
+      setError('Mobile number must be exactly 10 digits');
       return;
     }
     if (filledCo.some((p) => p.mobile.length > 0 && p.mobile.length !== 10)) {
@@ -542,7 +600,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
     if (email.trim() && !isEmailValid(email)) {
       setSelectedTab(0);
-      setError('Enter a valid applicant email address');
+      setError('Enter a valid email address');
       return;
     }
     if (filledCo.some((p) => p.email.trim() && !isEmailValid(p.email))) {
@@ -550,10 +608,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
 
+    let persistedPrimaryIdx = 0;
+    if (primaryApplicantIndex > 0) {
+      const survivingIdx = filledCoWithSlot.findIndex(
+        (item) => item.slotIdx === primaryApplicantIndex
+      );
+      persistedPrimaryIdx = survivingIdx >= 0 ? survivingIdx + 1 : 0;
+    }
+
     const formattedPropertyAddress = hasPropertyAddress ? formatAddressDisplay(propertyAddress) : '';
 
     const detailsObj: ApplicationDetails = {
       ...saved,
+      primaryApplicantIndex: persistedPrimaryIdx,
       customerId: customerId.trim(),
       loanId: loanId.trim(),
       relationship,
@@ -595,11 +662,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       propertyAddressState: hasPropertyAddress ? propertyAddress.state : '',
       propertyAddressPinCode: hasPropertyAddress ? propertyAddress.pinCode : '',
       itrStatus,
-      documentChecklist: checklistDraft,
     };
 
     const coList: CoApplicantData[] = filledCo.map((p) => ({
       name: p.name,
+      photoUri: p.photoUri,
       relationship: p.relationship,
       maritalStatus: p.maritalStatus,
       fatherName: p.fatherName.trim(),
@@ -642,7 +709,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         address: formatAddressDisplay(applicantAddress),
         loanType: loanType.trim(),
         loanAmount: loanAmount.trim(),
-        photoUri: initial?.photoUri ?? '',
+        photoUri,
         photos: initial?.photos ?? '',
         documents: initial?.documents ?? '',
         videos: initial?.videos ?? '',
@@ -661,77 +728,28 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     setCoApplicants((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
-  const handleSwapWithCoApplicant = (coIdx: number) => {
-    const target = coApplicants[coIdx];
-    if (!target) return;
+  const orderedTabs = getOrderedPersonIndices(coApplicants.length, primaryApplicantIndex);
+  const nonPrimaryTabs = orderedTabs.filter((slot) => slot !== primaryApplicantIndex);
 
-    const targetAddrFormatted = formatAddressDisplay(target.address);
-    const nextApplicantAddr: AddressDraft =
-      target.sameAsApplicant && !targetAddrFormatted
-        ? { ...applicantAddress }
-        : { ...target.address };
+  const getTabPersonName = (slotIdx: number): string => {
+    if (slotIdx === 0) return name.trim();
+    return coApplicants[slotIdx - 1]?.name.trim() || '';
+  };
 
-    const demotedApplicant: CoApplicantDraft = {
-      name,
-      relationship,
-      maritalStatus,
-      fatherName,
-      motherName,
-      spouseName,
-      aadhaarNumber,
-      panNumber,
-      mobile,
-      address: { ...applicantAddress },
-      sameAsApplicant: target.sameAsApplicant,
-      workStatus,
-      businessName,
-      businessAddress,
-      business,
-      salary,
-      salaryMode,
-      email,
-      bankAccountNumber,
-      bankName,
-      accountHolderName,
-      ifsc,
-      branchName: bankBranch,
-      checkAvailable,
-      itrStatus,
-    };
-
-    setName(target.name);
-    setRelationship(target.relationship);
-    setMaritalStatus(target.maritalStatus);
-    setFatherName(target.fatherName);
-    setMotherName(target.motherName);
-    setSpouseName(normalizeSpouseName(target.maritalStatus, target.spouseName));
-    setAadhaarNumber(target.aadhaarNumber);
-    setPanNumber(target.panNumber);
-    setMobile(target.mobile);
-    setApplicantAddress(nextApplicantAddr);
-    setWorkStatus(target.workStatus || 'Not Working');
-    setBusinessName(target.businessName);
-    setBusinessAddress(target.businessAddress);
-    setBusiness(target.business);
-    setSalary(target.salary);
-    setSalaryMode(target.salaryMode);
-    setEmail(target.email);
-    setBankAccountNumber(target.bankAccountNumber);
-    setBankName(target.bankName);
-    setAccountHolderName(target.accountHolderName);
-    setIfsc(target.ifsc);
-    setBankBranch(target.branchName);
-    setCheckAvailable(target.checkAvailable);
-    setItrStatus(target.itrStatus === 'Yes' ? 'Yes' : 'No');
-
-    setCoApplicants((prev) => prev.map((item, i) => (i === coIdx ? demotedApplicant : item)));
-    setChecklistDraft((prev) => swapChecklistPersonBuckets(prev, coIdx));
+  const handleSetApplicantTag = (targetSlotIdx: number) => {
+    if (targetSlotIdx === primaryApplicantIndex) return;
+    const role = getPersonRoleInfo(targetSlotIdx, primaryApplicantIndex);
+    setPrimaryApplicantIndex(targetSlotIdx);
     setError('');
-    setSwapNotice(`Swapped Applicant with Co-applicant ${coIdx + 1}. Click Save to apply.`);
-    setSelectedTab(0);
+    setSwapNotice(
+      role.coNumber
+        ? `Swapped Applicant tag with Co-applicant ${role.coNumber}. Click Save to apply.`
+        : 'Swapped Applicant and Co-applicant tags. Click Save to apply.'
+    );
   };
 
   const loanOptions = loanType && !LOAN_TYPES.includes(loanType) ? [loanType, ...LOAN_TYPES] : LOAN_TYPES;
+  const activeSlotRole = getPersonRoleInfo(selectedTab, primaryApplicantIndex);
 
   return (
     <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
@@ -758,31 +776,24 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
         {/* Person Tabs */}
         <div className="px-6 pt-3 pb-2.5 bg-white border-b border-[#E4E7EC] flex items-center gap-2 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setSelectedTab(0)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              selectedTab === 0
-                ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
-                : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
-            }`}
-          >
-            Applicant
-          </button>
-          {coApplicants.map((_, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => setSelectedTab(idx + 1)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                selectedTab === idx + 1
-                  ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
-                  : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
-              }`}
-            >
-              Co-applicant {idx + 1}
-            </button>
-          ))}
+          {orderedTabs.map((slotIdx) => {
+            const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+            return (
+              <button
+                key={slotIdx}
+                type="button"
+                data-testid={role.isPrimary ? 'form-tab-applicant' : `form-tab-co-${role.coNumber}`}
+                onClick={() => setSelectedTab(slotIdx)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  selectedTab === slotIdx
+                    ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
+                    : 'bg-[#F2F4F7] text-[#475467] hover:text-[#0F172A]'
+                }`}
+              >
+                {role.isPrimary ? 'Applicant' : `Co-applicant ${role.coNumber}`}
+              </button>
+            );
+          })}
         </div>
 
         {/* Body */}
@@ -807,13 +818,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           {selectedTab === 0 ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">APPLICANT DETAILS</p>
-                {coApplicants.some((p) => p.name.trim() || p.mobile.trim()) && (
-                  coApplicants.length === 1 ? (
+                <p
+                  data-testid="form-section-role-heading"
+                  className="text-xs font-bold tracking-wider uppercase text-[#0F766E]"
+                >
+                  {activeSlotRole.isPrimary
+                    ? 'APPLICANT DETAILS'
+                    : `CO-APPLICANT ${activeSlotRole.coNumber} DETAILS`}
+                </p>
+                {activeSlotRole.isPrimary ? (
+                  nonPrimaryTabs.length > 0 &&
+                  (nonPrimaryTabs.length === 1 ? (
                     <button
                       type="button"
                       data-testid="form-swap-with-co-btn"
-                      onClick={() => handleSwapWithCoApplicant(0)}
+                      onClick={() => handleSetApplicantTag(nonPrimaryTabs[0])}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F766E]/25 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-xs font-semibold text-[#0F766E] transition-colors"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -823,31 +842,109 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     <div className="inline-flex items-center gap-1.5">
                       <ArrowLeftRight className="w-3.5 h-3.5 text-[#0F766E]" />
                       <select
-                        aria-label="Swap Applicant with Co-applicant"
+                        aria-label="Swap Applicant tag with Co-applicant"
                         defaultValue=""
                         onChange={(e) => {
                           if (e.target.value !== '') {
-                            handleSwapWithCoApplicant(Number(e.target.value));
+                            handleSetApplicantTag(Number(e.target.value));
                             e.target.value = '';
                           }
                         }}
                         className="px-2.5 py-1.5 rounded-lg border border-[#0F766E]/25 bg-[#F0FDFA] text-xs font-semibold text-[#0F766E] focus:outline-none cursor-pointer"
                       >
                         <option value="">Swap with Co-applicant…</option>
-                        {coApplicants.map((co, i) => (
-                          <option key={i} value={i}>
-                            Co-applicant {i + 1}{co.name.trim() ? `: ${co.name.trim()}` : ''}
-                          </option>
-                        ))}
+                        {nonPrimaryTabs.map((slotIdx) => {
+                          const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+                          const personLabel = getTabPersonName(slotIdx);
+                          return (
+                            <option key={slotIdx} value={slotIdx}>
+                              Co-applicant {role.coNumber}{personLabel ? `: ${personLabel}` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
-                  )
+                  ))
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="form-make-applicant-btn"
+                    onClick={() => handleSetApplicantTag(0)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    Make Applicant
+                  </button>
                 )}
               </div>
+
+              {/* Profile Photo Card for Slot 0 */}
+              <div
+                data-testid="form-person-photo-card"
+                data-photo-uri={photoUri}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#E4E7EC]"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoCropSlot(0)}
+                    aria-label={photoUri ? 'Change photo' : 'Add photo'}
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#0F766E] transition-all text-sm font-bold relative group"
+                  >
+                    {photoUri && resolvedPhotoUrls[photoUri] ? (
+                      <img
+                        src={resolvedPhotoUrls[photoUri]}
+                        alt={name || 'Profile photo'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span>{getCustomerInitials(name || (activeSlotRole.isPrimary ? 'Applicant' : 'Co-applicant'))}</span>
+                    )}
+                    <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                      <Camera className="w-4 h-4 text-white" />
+                    </span>
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      {activeSlotRole.isPrimary
+                        ? 'Applicant Photo'
+                        : `Co-applicant ${activeSlotRole.coNumber} Photo`}
+                    </p>
+                    <p className="text-[11px] text-[#667085] mt-0.5 leading-snug">
+                      {activeSlotRole.isPrimary
+                        ? 'Shown on profile and dashboard'
+                        : 'Shown automatically when set as Applicant'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 sm:pl-2">
+                  <button
+                    type="button"
+                    data-testid="form-edit-photo-btn"
+                    onClick={() => setPhotoCropSlot(0)}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-[#F8FAFC] hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 text-xs font-semibold text-[#0F172A] transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#0F766E]" />
+                    <span>{photoUri ? 'Change Photo' : 'Add Photo'}</span>
+                  </button>
+                  {photoUri && (
+                    <button
+                      type="button"
+                      data-testid="form-remove-photo-btn"
+                      onClick={() => setPhotoUri('')}
+                      aria-label="Remove photo"
+                      className="p-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#475467] mb-1">
-                    Applicant Name *
+                    {activeSlotRole.isPrimary ? 'Applicant Name *' : 'Co-applicant Name *'}
                   </label>
                   <input
                     type="text"
@@ -1307,25 +1404,78 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-bold tracking-wider uppercase text-[#0F766E]">
-                      CO-APPLICANT {idx + 1} DETAILS
+                    <p
+                      data-testid="form-section-role-heading"
+                      className="text-xs font-bold tracking-wider uppercase text-[#0F766E]"
+                    >
+                      {activeSlotRole.isPrimary
+                        ? 'APPLICANT DETAILS'
+                        : `CO-APPLICANT ${activeSlotRole.coNumber} DETAILS`}
                     </p>
                     <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        data-testid="form-make-applicant-btn"
-                        onClick={() => handleSwapWithCoApplicant(idx)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors"
-                      >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
-                        Make Applicant
-                      </button>
+                      {activeSlotRole.isPrimary ? (
+                        nonPrimaryTabs.length === 1 ? (
+                          <button
+                            type="button"
+                            data-testid="form-swap-with-co-btn"
+                            onClick={() => handleSetApplicantTag(nonPrimaryTabs[0])}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F766E]/25 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-xs font-semibold text-[#0F766E] transition-colors"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            Swap with Co-applicant 1
+                          </button>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <ArrowLeftRight className="w-3.5 h-3.5 text-[#0F766E]" />
+                            <select
+                              aria-label="Swap Applicant tag with Co-applicant"
+                              defaultValue=""
+                              onChange={(e) => {
+                                if (e.target.value !== '') {
+                                  handleSetApplicantTag(Number(e.target.value));
+                                  e.target.value = '';
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-[#0F766E]/25 bg-[#F0FDFA] text-xs font-semibold text-[#0F766E] focus:outline-none cursor-pointer"
+                            >
+                              <option value="">Swap with Co-applicant…</option>
+                              {nonPrimaryTabs.map((slotIdx) => {
+                                const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+                                const personLabel = getTabPersonName(slotIdx);
+                                return (
+                                  <option key={slotIdx} value={slotIdx}>
+                                    Co-applicant {role.coNumber}{personLabel ? `: ${personLabel}` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="form-make-applicant-btn"
+                          onClick={() => handleSetApplicantTag(selectedTab)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          Make Applicant
+                        </button>
+                      )}
                       {coApplicants.length > 1 && (
                         <button
                           type="button"
                           onClick={() => {
+                            const removedSlot = idx + 1;
                             setCoApplicants((prev) => prev.filter((_, i) => i !== idx));
-                            setSelectedTab((prev) => Math.max(0, prev - 1));
+                            setPrimaryApplicantIndex((prev) => {
+                              if (prev === removedSlot) return 0;
+                              if (prev > removedSlot) return prev - 1;
+                              return prev;
+                            });
+                            setSelectedTab((prev) =>
+                              prev === removedSlot ? 0 : prev > removedSlot ? prev - 1 : prev
+                            );
                           }}
                           className="text-xs font-semibold text-[#B91C1C] flex items-center gap-1 hover:underline"
                         >
@@ -1336,10 +1486,77 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Profile Photo Card for Co-applicant Slot */}
+                  <div
+                    data-testid="form-person-photo-card"
+                    data-photo-uri={person.photoUri}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#E4E7EC]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setPhotoCropSlot(selectedTab)}
+                        aria-label={person.photoUri ? 'Change photo' : 'Add photo'}
+                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#0F766E] transition-all text-sm font-bold relative group"
+                      >
+                        {person.photoUri && resolvedPhotoUrls[person.photoUri] ? (
+                          <img
+                            src={resolvedPhotoUrls[person.photoUri]}
+                            alt={person.name || 'Profile photo'}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span>
+                            {getCustomerInitials(
+                              person.name || (activeSlotRole.isPrimary ? 'Applicant' : 'Co-applicant')
+                            )}
+                          </span>
+                        )}
+                        <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                          <Camera className="w-4 h-4 text-white" />
+                        </span>
+                      </button>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0F172A]">
+                          {activeSlotRole.isPrimary
+                            ? 'Applicant Photo'
+                            : `Co-applicant ${activeSlotRole.coNumber} Photo`}
+                        </p>
+                        <p className="text-[11px] text-[#667085] mt-0.5 leading-snug">
+                          {activeSlotRole.isPrimary
+                            ? 'Shown on profile and dashboard'
+                            : 'Shown automatically when set as Applicant'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 sm:pl-2">
+                      <button
+                        type="button"
+                        data-testid="form-edit-photo-btn"
+                        onClick={() => setPhotoCropSlot(selectedTab)}
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-[#F8FAFC] hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 text-xs font-semibold text-[#0F172A] transition-colors"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#0F766E]" />
+                        <span>{person.photoUri ? 'Change Photo' : 'Add Photo'}</span>
+                      </button>
+                      {person.photoUri && (
+                        <button
+                          type="button"
+                          data-testid="form-remove-photo-btn"
+                          onClick={() => updateCo(idx, { photoUri: '' })}
+                          aria-label="Remove photo"
+                          className="p-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-[#475467] mb-1">
-                        Co-applicant Name
+                        {activeSlotRole.isPrimary ? 'Applicant Name' : 'Co-applicant Name'}
                       </label>
                       <input
                         type="text"
@@ -1719,6 +1936,24 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           </button>
         </div>
       </div>
+
+      {photoCropSlot !== null && (
+        <ProfilePhotoCropModal
+          title={(() => {
+            const role = getPersonRoleInfo(photoCropSlot, primaryApplicantIndex);
+            return role.isPrimary ? 'Applicant Photo' : `Co-applicant ${role.coNumber} Photo`;
+          })()}
+          onClose={() => setPhotoCropSlot(null)}
+          onSaveCropped={async (blob) => {
+            const uri = await saveMediaBlob(blob, `profile_slot_${photoCropSlot}_${Date.now()}.jpg`, 'image/jpeg');
+            if (photoCropSlot === 0) {
+              setPhotoUri(uri);
+            } else {
+              updateCo(photoCropSlot - 1, { photoUri: uri });
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

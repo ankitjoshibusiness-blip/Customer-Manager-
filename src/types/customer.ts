@@ -25,6 +25,7 @@ export interface DocumentChecklistData {
 }
 
 export interface ApplicationDetails {
+  primaryApplicantIndex?: number;
   customerId?: string;
   loanId?: string;
   relationship?: string;
@@ -72,6 +73,7 @@ export interface ApplicationDetails {
 
 export interface CoApplicantData {
   name: string;
+  photoUri?: string;
   relationship: string;
   maritalStatus?: string;
   fatherName?: string;

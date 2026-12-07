@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 interface ProfilePhotoCropModalProps {
+  title?: string;
   onClose: () => void;
   onSaveCropped: (blob: Blob) => Promise<void>;
 }
 
 export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
+  title = 'Customer Photo',
   onClose,
   onSaveCropped,
 }) => {
@@ -144,11 +146,14 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div
+      data-testid="profile-photo-crop-modal"
+      className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+    >
       <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-md p-6 space-y-5 shadow-xl">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-[#0F172A]">Customer Photo</h3>
+            <h3 className="text-lg font-bold text-[#0F172A]">{title}</h3>
             <p className="text-xs text-[#667085]">
               Choose from gallery or camera, then crop 1:1 before saving.
             </p>
