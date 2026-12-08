@@ -1,10 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Camera, Loader2, Trash2, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Camera,
+  CheckCircle2,
+  CreditCard,
+  FileText,
+  Loader2,
+  Trash2,
+  Upload,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import type {
   AddressDraft,
   ApplicationDetails,
   CoApplicantData,
   Customer,
+  DocumentChecklistData,
+  UploadedDocFile,
 } from '../types/customer';
 import { formatAadhaarNumber, formatPanNumber } from '../utils/idCardExtractor';
 import {
@@ -20,6 +33,7 @@ import {
 } from '../utils/swapApplicant';
 import { getCustomerInitials } from '../utils/customerFilter';
 import { resolveMediaUrl, saveMediaBlob } from '../services/db';
+import { scanIdentityDetailsFromFiles } from '../services/idDocScanner';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
 
 interface CustomerFormModalProps {
@@ -180,10 +194,10 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
         if (office) {
           onChange({
             ...value,
-            villageCity: office.Name || value.villageCity,
-            taluka: office.Block || value.taluka,
-            district: office.District || value.district,
-            state: office.State || value.state,
+            villageCity: value.villageCity.trim() ? value.villageCity : (office.Name || ''),
+            taluka: value.taluka.trim() ? value.taluka : (office.Block || ''),
+            district: value.district.trim() ? value.district : (office.District || ''),
+            state: value.state.trim() ? value.state : (office.State || ''),
           });
           setPinMsg('Address details filled from PIN code');
         } else {
@@ -519,6 +533,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [primaryApplicantIndex, setPrimaryApplicantIndex] = useState<number>(() =>
     normalizePrimaryApplicantIndex(saved.primaryApplicantIndex, initialCoApplicants.length)
   );
+  const [checklistDraft, setChecklistDraft] = useState<DocumentChecklistData>(
+    () => saved.documentChecklist ?? {}
+  );
+  const [idUploadBusy, setIdUploadBusy] = useState<'aadhaar' | 'pan' | null>(null);
+  const [idUploadStatus, setIdUploadStatus] = useState<{
+    kind: 'success' | 'info' | 'error';
+    message: string;
+  } | null>(null);
+  const aadhaarInputRef = useRef<HTMLInputElement>(null);
+  const panInputRef = useRef<HTMLInputElement>(null);
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -567,9 +591,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const handleSave = async () => {
     const filledCoWithSlot = coApplicants
       .map((p, idx) => ({ p, slotIdx: idx + 1 }))
-      .filter(
-        ({ p }) =>
+      .filter(({ p, slotIdx }) => {
+        const bucket = checklistDraft[`person_${slotIdx}`];
+        const hasBucketDocs = Boolean(
+          bucket &&
+            Object.entries(bucket).some(
+              ([k, v]) => k.startsWith('files_') && Array.isArray(v) && v.length > 0
+            )
+        );
+        return (
           Boolean(p.photoUri.trim()) ||
+          Boolean(p.aadhaarNumber.trim()) ||
+          Boolean(p.panNumber.trim()) ||
+          hasBucketDocs ||
           hasCoApplicantContent({
             name: p.name,
             mobile: p.mobile,
@@ -581,7 +615,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             businessName: p.businessName,
             businessAddress: p.businessAddress,
           })
-      );
+        );
+      });
     const filledCo = filledCoWithSlot.map((item) => item.p);
 
     if (!name.trim()) {
@@ -662,6 +697,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       propertyAddressState: hasPropertyAddress ? propertyAddress.state : '',
       propertyAddressPinCode: hasPropertyAddress ? propertyAddress.pinCode : '',
       itrStatus,
+      documentChecklist: checklistDraft,
     };
 
     const coList: CoApplicantData[] = filledCo.map((p) => ({
@@ -748,15 +784,233 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     );
   };
 
+  const handleAddCoApplicant = () => {
+    if (coApplicants.length < 10) {
+      setCoApplicants((prev) => [...prev, emptyCoApplicant()]);
+      setSelectedTab(coApplicants.length + 1);
+      setError('');
+    } else {
+      setError('Maximum 10 co-applicants can be added');
+    }
+  };
+
+  const getUploadedCountForSlot = (slotIdx: number, docTitle: 'Aadhaar Card' | 'PAN Card'): number => {
+    const bucket = checklistDraft[`person_${slotIdx}`];
+    const files = bucket?.[`files_${docTitle}`];
+    return Array.isArray(files) ? files.length : 0;
+  };
+
+  const handleIdDocumentUpload = async (
+    docType: 'aadhaar' | 'pan',
+    fileList: FileList | null
+  ) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
+
+    const targetSlot = selectedTab;
+    const docTitle: 'Aadhaar Card' | 'PAN Card' = docType === 'aadhaar' ? 'Aadhaar Card' : 'PAN Card';
+    const filesKey = `files_${docTitle}`;
+    const bucketKey = `person_${targetSlot}`;
+
+    setIdUploadBusy(docType);
+    setIdUploadStatus(null);
+    setError('');
+
+    try {
+      // 1. Save uploaded file(s) into IndexedDB and attach to this person's Documents checklist
+      const savedEntries: UploadedDocFile[] = [];
+      for (const file of files) {
+        const uri = await saveMediaBlob(
+          file,
+          file.name || `${docType}_${Date.now()}`,
+          file.type || 'application/octet-stream'
+        );
+        savedEntries.push({
+          uri,
+          name: file.name || `${docTitle}`,
+          source: 'Imported',
+        });
+      }
+
+      setChecklistDraft((prev) => {
+        const existingBucket = prev[bucketKey] ?? {};
+        const existingFiles = Array.isArray(existingBucket[filesKey])
+          ? (existingBucket[filesKey] as UploadedDocFile[])
+          : [];
+        return {
+          ...prev,
+          [bucketKey]: {
+            ...existingBucket,
+            [docTitle]: true,
+            [filesKey]: [...existingFiles, ...savedEntries],
+          },
+        };
+      });
+
+      // 2. Scan and extract details to auto-fill active person's fields
+      const scanned = await scanIdentityDetailsFromFiles(files, docType);
+      const updatedFields: string[] = [];
+
+      if (docType === 'aadhaar' && scanned.aadhaar) {
+        const d = scanned.aadhaar;
+        if (targetSlot === 0) {
+          if (d.name) {
+            setName(d.name);
+            updatedFields.push('Name');
+          }
+          if (d.fatherName) {
+            setFatherName(d.fatherName);
+            updatedFields.push("Father's Name");
+          }
+          if (d.spouseName) {
+            setSpouseName(d.spouseName);
+            setMaritalStatus((prev) => (prev ? prev : 'Married'));
+            updatedFields.push("Spouse's Name");
+          }
+          if (d.aadhaarNumber) {
+            setAadhaarNumber(formatAadhaarNumber(d.aadhaarNumber));
+            updatedFields.push('Aadhaar No.');
+          }
+          if (d.mobile && !mobile.trim()) {
+            setMobile(d.mobile);
+            updatedFields.push('Mobile');
+          }
+          if (d.address) {
+            const parsedAddr = d.address;
+            const nextAddress: AddressDraft = {
+              houseNo: parsedAddr.houseNo || applicantAddress.houseNo,
+              street: parsedAddr.street || applicantAddress.street,
+              villageCity: parsedAddr.villageCity || applicantAddress.villageCity,
+              taluka: parsedAddr.taluka || applicantAddress.taluka,
+              district: parsedAddr.district || applicantAddress.district,
+              state: parsedAddr.state || applicantAddress.state,
+              pinCode: parsedAddr.pinCode || applicantAddress.pinCode,
+            };
+            setApplicantAddress(nextAddress);
+            if (propertySameAsApplicant) {
+              setPropertyAddress(nextAddress);
+            }
+            setCoApplicants((prev) =>
+              prev.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
+            );
+            updatedFields.push('Address');
+          }
+        } else {
+          const coIdx = targetSlot - 1;
+          const currentCo = coApplicants[coIdx];
+          if (currentCo) {
+            const patch: Partial<CoApplicantDraft> = {};
+            if (d.name) {
+              patch.name = d.name;
+              updatedFields.push('Name');
+            }
+            if (d.fatherName) {
+              patch.fatherName = d.fatherName;
+              updatedFields.push("Father's Name");
+            }
+            if (d.spouseName) {
+              patch.spouseName = d.spouseName;
+              if (!currentCo.maritalStatus) patch.maritalStatus = 'Married';
+              updatedFields.push("Spouse's Name");
+            }
+            if (d.aadhaarNumber) {
+              patch.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
+              updatedFields.push('Aadhaar No.');
+            }
+            if (d.mobile && !currentCo.mobile.trim()) {
+              patch.mobile = d.mobile;
+              updatedFields.push('Mobile');
+            }
+            if (d.address) {
+              const parsedAddr = d.address;
+              patch.sameAsApplicant = false;
+              patch.address = {
+                houseNo: parsedAddr.houseNo || currentCo.address.houseNo,
+                street: parsedAddr.street || currentCo.address.street,
+                villageCity: parsedAddr.villageCity || currentCo.address.villageCity,
+                taluka: parsedAddr.taluka || currentCo.address.taluka,
+                district: parsedAddr.district || currentCo.address.district,
+                state: parsedAddr.state || currentCo.address.state,
+                pinCode: parsedAddr.pinCode || currentCo.address.pinCode,
+              };
+              updatedFields.push('Address');
+            }
+            if (Object.keys(patch).length > 0) {
+              updateCo(coIdx, patch);
+            }
+          }
+        }
+      } else if (docType === 'pan' && scanned.pan) {
+        const d = scanned.pan;
+        if (targetSlot === 0) {
+          if (d.panNumber) {
+            setPanNumber(formatPanNumber(d.panNumber));
+            updatedFields.push('PAN No.');
+          }
+          if (d.name && !name.trim()) {
+            setName(d.name);
+            updatedFields.push('Name');
+          }
+          if (d.fatherName && !fatherName.trim()) {
+            setFatherName(d.fatherName);
+            updatedFields.push("Father's Name");
+          }
+        } else {
+          const coIdx = targetSlot - 1;
+          const currentCo = coApplicants[coIdx];
+          if (currentCo) {
+            const patch: Partial<CoApplicantDraft> = {};
+            if (d.panNumber) {
+              patch.panNumber = formatPanNumber(d.panNumber);
+              updatedFields.push('PAN No.');
+            }
+            if (d.name && !currentCo.name.trim()) {
+              patch.name = d.name;
+              updatedFields.push('Name');
+            }
+            if (d.fatherName && !currentCo.fatherName.trim()) {
+              patch.fatherName = d.fatherName;
+              updatedFields.push("Father's Name");
+            }
+            if (Object.keys(patch).length > 0) {
+              updateCo(coIdx, patch);
+            }
+          }
+        }
+      }
+
+      if (updatedFields.length > 0) {
+        setIdUploadStatus({
+          kind: 'success',
+          message: `Fetched from ${docTitle}: ${updatedFields.join(', ')}`,
+        });
+      } else {
+        setIdUploadStatus({
+          kind: 'info',
+          message: `${docTitle} saved to Documents. Could not read text clearly—please verify or enter details manually.`,
+        });
+      }
+    } catch {
+      setIdUploadStatus({
+        kind: 'error',
+        message: `Could not process ${docTitle}. Please try a clearer image or PDF.`,
+      });
+    } finally {
+      setIdUploadBusy(null);
+    }
+  };
+
   const loanOptions = loanType && !LOAN_TYPES.includes(loanType) ? [loanType, ...LOAN_TYPES] : LOAN_TYPES;
   const activeSlotRole = getPersonRoleInfo(selectedTab, primaryApplicantIndex);
+  const aadhaarUploadedCount = getUploadedCountForSlot(selectedTab, 'Aadhaar Card');
+  const panUploadedCount = getUploadedCountForSlot(selectedTab, 'PAN Card');
 
   return (
     <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div className="bg-[#F7F8FA] rounded-2xl border border-[#E4E7EC] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[#E4E7EC] flex items-start justify-between gap-4 bg-white">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-bold tracking-tight text-[#0F172A]">
               {initial ? 'Edit customer' : 'Add customer'}
             </h2>
@@ -764,14 +1018,26 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               Manage applicant and co-applicant profiles separately
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
-            aria-label="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="form-add-coapplicant-icon-btn"
+              onClick={handleAddCoApplicant}
+              className="p-2 rounded-xl bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4] hover:bg-[#CCFBF1] transition-colors"
+              aria-label="Add Co-applicant"
+              title="Add Co-applicant"
+            >
+              <UserPlus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
+              aria-label="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Person Tabs */}
@@ -783,7 +1049,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 key={slotIdx}
                 type="button"
                 data-testid={role.isPrimary ? 'form-tab-applicant' : `form-tab-co-${role.coNumber}`}
-                onClick={() => setSelectedTab(slotIdx)}
+                onClick={() => {
+                  setSelectedTab(slotIdx);
+                  setIdUploadStatus(null);
+                }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   selectedTab === slotIdx
                     ? 'bg-[#EDE5FF] text-[#553C8B] border border-[#CDBBFA]'
@@ -798,6 +1067,136 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {/* Quick Aadhaar & PAN Upload with Auto-Fill */}
+          <div
+            data-testid="form-id-upload-bar"
+            className="p-3 rounded-xl bg-white border border-[#E4E7EC] shadow-xs space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Upload className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                <p className="text-xs font-bold text-[#0F172A] truncate">
+                  Quick ID Upload & Auto-Fill
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold text-[#667085] shrink-0">
+                {activeSlotRole.isPrimary ? 'Applicant' : `Co-applicant ${activeSlotRole.coNumber}`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                ref={aadhaarInputRef}
+                type="file"
+                accept="image/*,application/pdf"
+                multiple
+                data-testid="form-upload-aadhaar-input"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  void handleIdDocumentUpload('aadhaar', files).finally(() => {
+                    e.target.value = '';
+                  });
+                }}
+              />
+              <button
+                type="button"
+                data-testid="form-upload-aadhaar-btn"
+                disabled={idUploadBusy !== null}
+                onClick={() => aadhaarInputRef.current?.click()}
+                className="flex items-center gap-2 px-2.5 py-2.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 text-left transition-colors disabled:opacity-60"
+              >
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#E6F4F1] text-[#0F766E] flex items-center justify-center shrink-0">
+                  {idUploadBusy === 'aadhaar' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : aadhaarUploadedCount > 0 ? (
+                    <CheckCircle2 className="w-4 h-4" />
+                  ) : (
+                    <CreditCard className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-bold text-[#0F172A] leading-tight whitespace-nowrap">
+                    Aadhaar Card
+                  </p>
+                  <p className="text-[11px] text-[#667085] leading-tight mt-0.5 truncate">
+                    {idUploadBusy === 'aadhaar'
+                      ? 'Fetching…'
+                      : aadhaarUploadedCount > 0
+                        ? `Uploaded (${aadhaarUploadedCount})`
+                        : 'Auto-fill'}
+                  </p>
+                </div>
+              </button>
+
+              <input
+                ref={panInputRef}
+                type="file"
+                accept="image/*,application/pdf"
+                data-testid="form-upload-pan-input"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  void handleIdDocumentUpload('pan', files).finally(() => {
+                    e.target.value = '';
+                  });
+                }}
+              />
+              <button
+                type="button"
+                data-testid="form-upload-pan-btn"
+                disabled={idUploadBusy !== null}
+                onClick={() => panInputRef.current?.click()}
+                className="flex items-center gap-2 px-2.5 py-2.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F5F3FF] hover:border-[#6D28D9]/40 text-left transition-colors disabled:opacity-60"
+              >
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
+                  {idUploadBusy === 'pan' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : panUploadedCount > 0 ? (
+                    <CheckCircle2 className="w-4 h-4" />
+                  ) : (
+                    <FileText className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-bold text-[#0F172A] leading-tight whitespace-nowrap">
+                    PAN Card
+                  </p>
+                  <p className="text-[11px] text-[#667085] leading-tight mt-0.5 truncate">
+                    {idUploadBusy === 'pan'
+                      ? 'Fetching…'
+                      : panUploadedCount > 0
+                        ? `Uploaded (${panUploadedCount})`
+                        : 'Auto-fill'}
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {idUploadStatus && (
+              <div
+                data-testid="form-id-upload-status"
+                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium ${
+                  idUploadStatus.kind === 'success'
+                    ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                    : idUploadStatus.kind === 'error'
+                      ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C]'
+                      : 'bg-[#F8FAFC] border border-[#E2E8F0] text-[#475467]'
+                }`}
+              >
+                <span>{idUploadStatus.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setIdUploadStatus(null)}
+                  className="p-0.5 opacity-75 hover:opacity-100 shrink-0"
+                  aria-label="Dismiss status"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           {swapNotice && (
             <div
               data-testid="form-swap-notice"
@@ -1896,23 +2295,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               );
             })()
           )}
-
-          <button
-            type="button"
-            onClick={() => {
-              if (coApplicants.length < 10) {
-                setCoApplicants((prev) => [...prev, emptyCoApplicant()]);
-                setSelectedTab(coApplicants.length + 1);
-                setError('');
-              } else {
-                setError('Maximum 10 co-applicants can be added');
-              }
-            }}
-            className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#CBD5E1] text-[#0F766E] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#F0FDFA] hover:border-[#0F766E]/50 transition-colors"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add More Co-applicant
-          </button>
 
           {error && <p className="text-xs font-semibold text-[#B91C1C]">{error}</p>}
         </div>

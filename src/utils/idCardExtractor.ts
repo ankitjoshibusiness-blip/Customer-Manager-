@@ -223,3 +223,431 @@ export function collectIdentityDocUrisForPerson(
     signature: `a:${aadhaarUris.join(',')}|p:${panUris.join(',')}`,
   };
 }
+
+export interface ParsedAddressFields {
+  houseNo?: string;
+  street?: string;
+  villageCity?: string;
+  taluka?: string;
+  district?: string;
+  state?: string;
+  pinCode?: string;
+}
+
+export interface ParsedAadhaarDetails {
+  name?: string;
+  fatherName?: string;
+  spouseName?: string;
+  aadhaarNumber?: string;
+  mobile?: string;
+  address?: ParsedAddressFields;
+}
+
+export interface ParsedPanDetails {
+  panNumber?: string;
+  name?: string;
+  fatherName?: string;
+}
+
+const INDIAN_STATES = [
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Orissa',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+  'Andaman and Nicobar Islands',
+  'Chandigarh',
+  'Dadra and Nagar Haveli and Daman and Diu',
+  'Dadra and Nagar Haveli',
+  'Daman and Diu',
+  'Delhi',
+  'Jammu and Kashmir',
+  'Ladakh',
+  'Lakshadweep',
+  'Puducherry',
+];
+
+const AADHAAR_NOISE_PATTERNS = [
+  /government\s+of\s+india/i,
+  /unique\s+identification/i,
+  /\buidai\b/i,
+  /\baadhaar?\b/i,
+  /\baddress\b/i,
+  /\bdownload\s*date\b/i,
+  /\bissue\s*date\b/i,
+  /\benrol/i,
+  /\bvid\b/i,
+  /\bmale\b|\bfemale\b|\btransgender\b/i,
+  /\bdob\b|date\s+of\s+birth|year\s+of\s+birth|\byob\b/i,
+  /help@|www\.|http|1947/i,
+  /mera\s+aadhaar|meri\s+pehchan|proof\s+of\s+identity/i,
+  /income\s+tax|permanent\s+account|govt\.?\s+of\s+india/i,
+  /^(to|from|signature|verified|valid|digitally\s+signed)$/i,
+];
+
+function cleanNameLine(raw: string): string {
+  return raw
+    .replace(/^[^A-Za-z]+/, '')
+    .replace(/[^A-Za-z.\s'-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLikelyEnglishPersonName(raw: string): boolean {
+  const cleaned = cleanNameLine(raw);
+  if (cleaned.length < 3 || cleaned.length > 50) return false;
+  if (/\d/.test(cleaned)) return false;
+  if (/^(S\/O|D\/O|W\/O|C\/O|S\.O|D\.O|W\.O|C\.O)\b/i.test(cleaned)) return false;
+  if (AADHAAR_NOISE_PATTERNS.some((re) => re.test(cleaned))) return false;
+  // Must be primarily Latin letters and spaces
+  const lettersOnly = cleaned.replace(/[^A-Za-z]/g, '');
+  if (lettersOnly.length < 3) return false;
+  if (lettersOnly.length / cleaned.replace(/\s/g, '').length < 0.85) return false;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 5) return false;
+  return true;
+}
+
+function extractRelativeFromSegment(segment: string): {
+  kind: 'father' | 'spouse';
+  name: string;
+  remainder: string;
+} | null {
+  const match = segment.match(
+    /^\s*(?:(S\s*\/\s*O|D\s*\/\s*O|C\s*\/\s*O|S\.O\.?|D\.O\.?|C\.O\.?|Father(?:'s)?\s*Name)|(W\s*\/\s*O|W\.O\.?|Husband(?:'s)?\s*Name))\s*[:.\-]?\s*(.+)$/i
+  );
+  if (!match) return null;
+  const isSpouse = Boolean(match[2]);
+  const afterLabel = match[3].trim();
+  // Stop at first comma or digit-led house/address token if on the same line
+  const commaIdx = afterLabel.indexOf(',');
+  const rawRel = commaIdx >= 0 ? afterLabel.slice(0, commaIdx) : afterLabel;
+  const remainder = commaIdx >= 0 ? afterLabel.slice(commaIdx + 1).trim() : '';
+  const relName = cleanNameLine(rawRel);
+  if (!relName || relName.length < 2) return null;
+  return {
+    kind: isSpouse ? 'spouse' : 'father',
+    name: relName,
+    remainder,
+  };
+}
+
+function looksLikeHouseNumber(token: string): boolean {
+  const t = token.trim();
+  if (!t || t.length > 28) return false;
+  if (/^(house|flat|plot|shop|block|h\.?\s*no|f\.?\s*no|no\.?|sr\.?\s*no|ward|room|bldg|building|bungalow|quarter)\b/i.test(t)) {
+    return true;
+  }
+  if (/^[A-Za-z]?\s*-?\s*\d+[A-Za-z0-9/\-]*$/.test(t)) return true;
+  if (/^\d+[A-Za-z0-9/\-]*\s+[A-Za-z]/.test(t) && t.length <= 18) return true;
+  return false;
+}
+
+function parseAddressBlock(rawBlock: string): {
+  address: ParsedAddressFields;
+  fatherName?: string;
+  spouseName?: string;
+} {
+  let block = normalizeIndianDigits(rawBlock)
+    .replace(/\r/g, '\n')
+    .replace(/[|]+/g, ',')
+    .replace(/\b(help@uidai[^\s]*|www\.uidai[^\s]*|1947)\b/gi, '')
+    .trim();
+
+  let fatherName: string | undefined;
+  let spouseName: string | undefined;
+  const address: ParsedAddressFields = {};
+
+  // Extract 6-digit Indian PIN code (prefer last valid 6-digit PIN in block)
+  const pinMatches = Array.from(block.matchAll(/(?<!\d)([1-9]\d{5})(?!\d)/g));
+  if (pinMatches.length > 0) {
+    const lastPin = pinMatches[pinMatches.length - 1];
+    address.pinCode = lastPin[1];
+    // Trim anything after the PIN code (e.g. footer / barcode text / Aadhaar number)
+    block = block.slice(0, (lastPin.index ?? block.length)).trim();
+  }
+
+  // Strip explicit "Address:" prefix if still present
+  block = block.replace(/^(?:address|પતા|સરનામું|पता)\s*[:.\-]?\s*/i, '').trim();
+
+  // Extract state name if present
+  for (const state of INDIAN_STATES) {
+    const stateRe = new RegExp(`(?:^|[,\\s\\-])${state.replace(/\s+/g, '\\s+')}(?=$|[,\\s\\-])`, 'i');
+    if (stateRe.test(block)) {
+      address.state = state === 'Orissa' ? 'Odisha' : state;
+      block = block.replace(stateRe, ',').trim();
+      break;
+    }
+  }
+
+  // Split into cleaned tokens by newline and comma
+  const rawTokens = block
+    .split(/[\n,]+/)
+    .map((s) => s.replace(/^[\s\-:;]+|[\s\-:;]+$/g, '').trim())
+    .filter(Boolean);
+
+  const addressTokens: string[] = [];
+  for (const token of rawTokens) {
+    if (AADHAAR_NOISE_PATTERNS.some((re) => re.test(token))) continue;
+    // Skip standalone 10-12 digit numbers (mobile/aadhaar)
+    if (/^\d[\d\s\-]{8,}$/.test(token)) continue;
+    if (/^(?:india|pin|pincode|pin\s*code)$/i.test(token)) continue;
+
+    // Check S/O, D/O, W/O, C/O
+    const rel = extractRelativeFromSegment(token);
+    if (rel) {
+      if (rel.kind === 'spouse' && !spouseName) spouseName = rel.name;
+      if (rel.kind === 'father' && !fatherName) fatherName = rel.name;
+      if (rel.remainder) addressTokens.push(rel.remainder);
+      continue;
+    }
+
+    // Check explicit labeled tokens (Dist, Taluka, VTC/PO/Village)
+    const distMatch = token.match(/^(?:dist(?:rict)?)\s*[:.\-]?\s*(.+)$/i);
+    if (distMatch) {
+      address.district = distMatch[1].trim();
+      continue;
+    }
+    const talMatch = token.match(/^(?:tal(?:uka)?|tehsil|sub[\s-]*dist(?:rict)?|block)\s*[:.\-]?\s*(.+)$/i);
+    if (talMatch) {
+      address.taluka = talMatch[1].trim();
+      continue;
+    }
+    const vtcMatch = token.match(/^(?:vtc|vill(?:age)?|city|town|p\.?o\.?|post(?:\s*office)?)\s*[:.\-]?\s*(.+)$/i);
+    if (vtcMatch) {
+      if (!address.villageCity) address.villageCity = vtcMatch[1].trim();
+      continue;
+    }
+
+    // Strip embedded "DIST: X" or "PIN: 123456" tails
+    const cleanedToken = token.replace(/\bpin\s*(?:code)?\s*[:.\-]?$/i, '').trim();
+    if (cleanedToken) addressTokens.push(cleanedToken);
+  }
+
+  // De-duplicate adjacent identical tokens (e.g., "Rajula, Rajula" common on Aadhaar back)
+  const deduped: string[] = [];
+  for (const tok of addressTokens) {
+    if (deduped.length === 0 || deduped[deduped.length - 1].toLowerCase() !== tok.toLowerCase()) {
+      deduped.push(tok);
+    }
+  }
+
+  // Assign structured fields from remaining positional tokens
+  const remaining = [...deduped];
+  if (remaining.length > 0 && looksLikeHouseNumber(remaining[0])) {
+    address.houseNo = remaining.shift();
+  }
+
+  if (!address.district && remaining.length >= 2) {
+    address.district = remaining.pop();
+  }
+  if (!address.villageCity && remaining.length >= 1) {
+    // If more than 1 token left, last is village/city and earlier ones are street/area
+    if (remaining.length >= 2 || address.houseNo) {
+      address.villageCity = remaining.pop();
+    }
+  }
+  if (remaining.length > 0) {
+    address.street = remaining.join(', ');
+  }
+
+  return { address, fatherName, spouseName };
+}
+
+/**
+ * Extracts structured Applicant/Co-applicant fields (Name, Father/Spouse Name,
+ * Aadhaar Number, Mobile, and Address breakdown) from Aadhaar card OCR or PDF text.
+ */
+export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetails {
+  if (!rawText || !rawText.trim()) return {};
+
+  const text = normalizeIndianDigits(rawText).replace(/\r/g, '\n');
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const result: ParsedAadhaarDetails = {};
+
+  const aadhaarNumber = extractAadhaarNumber(text);
+  if (aadhaarNumber) result.aadhaarNumber = aadhaarNumber;
+
+  // Mobile number if explicitly labeled (common in e-Aadhaar PDFs)
+  const mobileMatch = text.match(/(?:mobile|mob|phone|ph)\s*(?:no\.?|number)?\s*[:.\-]?\s*(?:\+?91[\s\-]?)?([6-9]\d{9})(?!\d)/i);
+  if (mobileMatch) {
+    result.mobile = mobileMatch[1];
+  }
+
+  // 1. Extract Name:
+  // Strategy A: Explicit "Name:" label (excluding Father's/Mother's/Spouse's Name)
+  for (const line of lines) {
+    const labeled = line.match(/^(?:full\s+)?name\s*[:.\-]\s*(.+)$/i);
+    if (labeled && isLikelyEnglishPersonName(labeled[1])) {
+      result.name = cleanNameLine(labeled[1]);
+      break;
+    }
+  }
+
+  // Strategy B: Line(s) directly above DOB / Year of Birth line (standard Aadhaar front)
+  if (!result.name) {
+    const dobIdx = lines.findIndex((l) =>
+      /\b(dob|date\s+of\s+birth|year\s+of\s+birth|yob)\b|જન્મ|जन्म/i.test(l)
+    );
+    if (dobIdx > 0) {
+      for (let i = dobIdx - 1; i >= Math.max(0, dobIdx - 4); i--) {
+        if (isLikelyEnglishPersonName(lines[i])) {
+          result.name = cleanNameLine(lines[i]);
+          break;
+        }
+      }
+    }
+  }
+
+  // Strategy C: Line following "To" (standard e-Aadhaar letter)
+  if (!result.name) {
+    const toIdx = lines.findIndex((l) => /^to\b[:.\-]?$/i.test(l));
+    if (toIdx >= 0) {
+      for (let i = toIdx + 1; i < Math.min(lines.length, toIdx + 5); i++) {
+        if (isLikelyEnglishPersonName(lines[i])) {
+          result.name = cleanNameLine(lines[i]);
+          break;
+        }
+      }
+    }
+  }
+
+  // Strategy D: First clean person name line appearing right before S/O, D/O, W/O, C/O
+  if (!result.name) {
+    const relIdx = lines.findIndex((l) => /^(S\s*\/\s*O|D\s*\/\s*O|W\s*\/\s*O|C\s*\/\s*O)\b/i.test(l));
+    if (relIdx > 0) {
+      for (let i = relIdx - 1; i >= Math.max(0, relIdx - 3); i--) {
+        if (isLikelyEnglishPersonName(lines[i])) {
+          result.name = cleanNameLine(lines[i]);
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Scan lines for explicit S/O, D/O, W/O, C/O even if outside Address block
+  for (const line of lines) {
+    const rel = extractRelativeFromSegment(line);
+    if (rel) {
+      if (rel.kind === 'spouse' && !result.spouseName) result.spouseName = rel.name;
+      if (rel.kind === 'father' && !result.fatherName) result.fatherName = rel.name;
+    }
+  }
+
+  // 3. Extract Address block:
+  // Look for explicit "Address" keyword first, otherwise start from S/O|D/O|W/O|C/O line
+  const addrLabelMatch = text.match(/(?:^|\n)\s*(?:address|પતા|સરનામું|पता)\s*[:.\-]?\s*([\s\S]+)/i);
+  let rawAddrBlock = '';
+  if (addrLabelMatch) {
+    rawAddrBlock = addrLabelMatch[1];
+  } else {
+    const relStartMatch = text.match(/(?:^|\n)\s*((?:S\s*\/\s*O|D\s*\/\s*O|W\s*\/\s*O|C\s*\/\s*O)[\s\S]+)/i);
+    if (relStartMatch) {
+      rawAddrBlock = relStartMatch[1];
+    }
+  }
+
+  if (rawAddrBlock) {
+    const parsedAddr = parseAddressBlock(rawAddrBlock);
+    if (parsedAddr.fatherName && !result.fatherName) result.fatherName = parsedAddr.fatherName;
+    if (parsedAddr.spouseName && !result.spouseName) result.spouseName = parsedAddr.spouseName;
+    const hasAnyAddress = Object.values(parsedAddr.address).some((v) => Boolean(v && v.trim()));
+    if (hasAnyAddress) {
+      result.address = parsedAddr.address;
+    }
+  } else {
+    // Minimal PIN fallback if address label wasn't recognized at all
+    const pinMatch = text.match(/(?<!\d)([1-9]\d{5})(?!\d)/);
+    if (pinMatch) {
+      result.address = { pinCode: pinMatch[1] };
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Extracts PAN Number, Name, and Father's Name from PAN card OCR or PDF text.
+ */
+export function parsePanDetailsFromText(rawText: string): ParsedPanDetails {
+  if (!rawText || !rawText.trim()) return {};
+
+  const text = normalizeIndianDigits(rawText).replace(/\r/g, '\n');
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const result: ParsedPanDetails = {};
+  const panNumber = extractPanNumber(text);
+  if (panNumber) result.panNumber = panNumber;
+
+  // Labeled PAN 2.0 format: "Name" / "Father's Name"
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^(?:father'?s?\s*name)\s*[:.\-]?$/i.test(line) && lines[i + 1] && isLikelyEnglishPersonName(lines[i + 1])) {
+      result.fatherName = cleanNameLine(lines[i + 1]);
+      continue;
+    }
+    const inlineFather = line.match(/^father'?s?\s*name\s*[:.\-]\s*(.+)$/i);
+    if (inlineFather && isLikelyEnglishPersonName(inlineFather[1])) {
+      result.fatherName = cleanNameLine(inlineFather[1]);
+      continue;
+    }
+    if (/^(?:name)\s*[:.\-]?$/i.test(line) && lines[i + 1] && isLikelyEnglishPersonName(lines[i + 1])) {
+      if (!result.name) result.name = cleanNameLine(lines[i + 1]);
+      continue;
+    }
+    const inlineName = line.match(/^name\s*[:.\-]\s*(.+)$/i);
+    if (inlineName && isLikelyEnglishPersonName(inlineName[1]) && !result.name) {
+      result.name = cleanNameLine(inlineName[1]);
+    }
+  }
+
+  // Classic PAN layout fallback: candidate alphabetic lines before DOB date (DD/MM/YYYY)
+  if (!result.name || !result.fatherName) {
+    const dobIdx = lines.findIndex((l) => /\b\d{2}[\/\-]\d{2}[\/\-]\d{4}\b/.test(l));
+    const searchEnd = dobIdx > 0 ? dobIdx : lines.length;
+    const candidateNames: string[] = [];
+    for (let i = 0; i < searchEnd; i++) {
+      const line = lines[i];
+      if (panNumber && line.toUpperCase().includes(panNumber)) continue;
+      if (/^name\b|^father'?s?\s*name\b|^permanent\s+account/i.test(line)) continue;
+      if (isLikelyEnglishPersonName(line)) {
+        candidateNames.push(cleanNameLine(line));
+      }
+    }
+    if (!result.name && candidateNames[0]) result.name = candidateNames[0];
+    if (!result.fatherName && candidateNames[1]) result.fatherName = candidateNames[1];
+  }
+
+  return result;
+}

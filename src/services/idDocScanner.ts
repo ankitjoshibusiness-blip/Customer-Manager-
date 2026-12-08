@@ -1,7 +1,14 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { getMediaRecord } from './db';
-import { extractAadhaarNumber, extractPanNumber } from '../utils/idCardExtractor';
+import {
+  extractAadhaarNumber,
+  extractPanNumber,
+  parseAadhaarDetailsFromText,
+  parsePanDetailsFromText,
+  type ParsedAadhaarDetails,
+  type ParsedPanDetails,
+} from '../utils/idCardExtractor';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -9,6 +16,12 @@ export interface IdentityScanResult {
   aadhaarNumber: string | null;
   panNumber: string | null;
   scannedDocsCount: number;
+}
+
+export interface DirectIdUploadScanResult {
+  aadhaar?: ParsedAadhaarDetails;
+  pan?: ParsedPanDetails;
+  rawText: string;
 }
 
 function isPdfMimeOrName(mimeType: string, name: string): boolean {
@@ -32,9 +45,31 @@ async function extractPdfText(blob: Blob): Promise<string> {
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const pageText = textContent.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .join(' ');
+      const lines: string[] = [];
+      let currentLine = '';
+      let lastY: number | null = null;
+      for (const item of textContent.items) {
+        if (!('str' in item)) continue;
+        const str = item.str;
+        const y =
+          'transform' in item && Array.isArray(item.transform)
+            ? Number(item.transform[5])
+            : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) {
+          if (currentLine.trim()) lines.push(currentLine.trim());
+          currentLine = str;
+        } else {
+          currentLine = currentLine ? `${currentLine} ${str}` : str;
+        }
+        if (y !== null) lastY = y;
+        if ('hasEOL' in item && item.hasEOL) {
+          if (currentLine.trim()) lines.push(currentLine.trim());
+          currentLine = '';
+          lastY = null;
+        }
+      }
+      if (currentLine.trim()) lines.push(currentLine.trim());
+      const pageText = lines.join('\n');
       if (pageText.trim()) chunks.push(pageText);
     }
     return chunks.join('\n');
@@ -201,4 +236,82 @@ export async function scanIdentityNumbersFromDocs(params: {
   }
 
   return { aadhaarNumber, panNumber, scannedDocsCount };
+}
+
+async function runFastEnglishOcr(source: Blob | HTMLCanvasElement, timeoutMs = 30000): Promise<string> {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+  let timer: number | undefined;
+  try {
+    const recognition = worker.recognize(source).then((result) => result.data.text || '');
+    const timeout = new Promise<string>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error('OCR timed out')), timeoutMs);
+    });
+    return await Promise.race([recognition, timeout]);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+    await worker.terminate().catch(() => undefined);
+  }
+}
+
+async function extractTextFromUploadedFile(file: File): Promise<string> {
+  const mime = file.type || '';
+  const name = file.name || '';
+
+  if (isPdfMimeOrName(mime, name)) {
+    let text = '';
+    try {
+      text = await extractPdfText(file);
+    } catch {
+      text = '';
+    }
+    if (text.trim().length >= 25) {
+      return text;
+    }
+    // Fallback to OCR for scanned image-only PDFs
+    try {
+      const ocrText = await runOcrOnAllPdfPages(file, text);
+      return `${text}\n${ocrText}`.trim();
+    } catch {
+      return text;
+    }
+  }
+
+  if (isImageMimeOrName(mime, name)) {
+    try {
+      return await runFastEnglishOcr(file);
+    } catch {
+      return '';
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Extracts full structured details directly from one or more uploaded Aadhaar or PAN files
+ * (supports images and PDFs, e.g., Aadhaar front + back uploaded together).
+ */
+export async function scanIdentityDetailsFromFiles(
+  files: File[],
+  docType: 'aadhaar' | 'pan'
+): Promise<DirectIdUploadScanResult> {
+  const texts: string[] = [];
+  for (const file of files.slice(0, 3)) {
+    const text = await extractTextFromUploadedFile(file);
+    if (text.trim()) texts.push(text.trim());
+  }
+  const combinedText = texts.join('\n\n');
+
+  if (docType === 'aadhaar') {
+    return {
+      aadhaar: parseAadhaarDetailsFromText(combinedText),
+      rawText: combinedText,
+    };
+  }
+
+  return {
+    pan: parsePanDetailsFromText(combinedText),
+    rawText: combinedText,
+  };
 }

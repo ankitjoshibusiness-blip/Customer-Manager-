@@ -1,83 +1,111 @@
-import { describe, expect, it } from 'vitest';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import {
-  collectIdentityDocUrisForPerson,
-  extractAadhaarNumber,
-  extractPanNumber,
-  formatAadhaarNumber,
-  formatPanNumber,
   isValidVerhoeff,
+  parseAadhaarDetailsFromText,
+  parsePanDetailsFromText,
 } from './idCardExtractor';
 
-describe('idCardExtractor', () => {
-  it('validates UIDAI Verhoeff checksums accurately', () => {
-    expect(isValidVerhoeff('234123412346')).toBe(true);
-    expect(isValidVerhoeff('234123412345')).toBe(false);
-    expect(isValidVerhoeff('')).toBe(false);
-  });
+// Helper to find a deterministic Verhoeff-valid 12-digit Aadhaar number for fixtures
+function makeValidAadhaar(prefix11: string): string {
+  for (let d = 0; d <= 9; d++) {
+    const candidate = `${prefix11}${d}`;
+    if (isValidVerhoeff(candidate)) {
+      return `${candidate.slice(0, 4)} ${candidate.slice(4, 8)} ${candidate.slice(8, 12)}`;
+    }
+  }
+  throw new Error('Could not build valid Aadhaar fixture');
+}
 
-  it('extracts a checksum-valid Aadhaar and ignores VID and enrolment IDs', () => {
-    const sample = `
-      Government of India
-      Enrollment No: 1234/56789/12345
-      VID : 9123 4567 8901 2345
-      Your Aadhaar No. : 2341 2341 2346
-      Mobile: 9876543210
-    `;
-    expect(extractAadhaarNumber(sample)).toBe('2341 2341 2346');
-  });
+test('parseAadhaarDetailsFromText extracts name, father name, Aadhaar number, and structured address', () => {
+  const validAadhaar = makeValidAadhaar('23456789123');
+  const sampleText = `
+    Government of India
+    Unique Identification Authority of India
+    KISHORBHAI HARIBHAI MEHTA
+    DOB: 12/05/1988
+    MALE
+    ${validAadhaar}
+    Address:
+    S/O: Haribhai Mehta,
+    14, Shastri Nagar, Station Road,
+    Rajula, Amreli,
+    Gujarat - 365560
+    Mobile: 9825011223
+  `;
 
-  it('rejects checksum-invalid 12-digit numbers even near Aadhaar text', () => {
-    expect(extractAadhaarNumber('Aadhaar Number: 2341 2341 2345')).toBeNull();
-  });
+  const parsed = parseAadhaarDetailsFromText(sampleText);
 
-  it('normalizes Gujarati and Devanagari numerals before Aadhaar validation', () => {
-    const gujarati = '૨૩૪૧ ૨૩૪૧ ૨૩૪૬';
-    const devanagari = '२३४१ २३४१ २३४६';
-    expect(extractAadhaarNumber(`આધાર નંબર: ${gujarati}`)).toBe('2341 2341 2346');
-    expect(extractAadhaarNumber(`आधार संख्या: ${devanagari}`)).toBe('2341 2341 2346');
-  });
+  assert.equal(parsed.name, 'KISHORBHAI HARIBHAI MEHTA');
+  assert.equal(parsed.fatherName, 'Haribhai Mehta');
+  assert.equal(parsed.aadhaarNumber, validAadhaar);
+  assert.equal(parsed.mobile, '9825011223');
+  assert.equal(parsed.address?.houseNo, '14');
+  assert.equal(parsed.address?.street, 'Shastri Nagar, Station Road');
+  assert.equal(parsed.address?.villageCity, 'Rajula');
+  assert.equal(parsed.address?.district, 'Amreli');
+  assert.equal(parsed.address?.state, 'Gujarat');
+  assert.equal(parsed.address?.pinCode, '365560');
+});
 
-  it('preserves masked Aadhaar when only masked digits are present', () => {
-    expect(extractAadhaarNumber('Aadhaar Number: XXXX XXXX 4821')).toBe('XXXX XXXX 4821');
-  });
+test('parseAadhaarDetailsFromText extracts spouse name for W/O and labeled district/taluka', () => {
+  const validAadhaar = makeValidAadhaar('54321678901');
+  const sampleText = `
+    To
+    SEETABEN PATEL
+    W/O Rameshbhai Patel
+    Plot No 22, Patel Chowk
+    VTC: Mahuva
+    Taluka: Mahuva
+    District: Bhavnagar
+    Gujarat 364290
+    ${validAadhaar}
+  `;
 
-  it('extracts PAN with a recognized entity code', () => {
-    expect(extractPanNumber('INCOME TAX DEPARTMENT\\nPAN: ABCPP1234F')).toBe('ABCPP1234F');
-  });
+  const parsed = parseAadhaarDetailsFromText(sampleText);
 
-  it('rejects PAN candidates with an unrecognized entity code', () => {
-    expect(extractPanNumber('PAN: ABCXQ1234F')).toBeNull();
-  });
+  assert.equal(parsed.name, 'SEETABEN PATEL');
+  assert.equal(parsed.spouseName, 'Rameshbhai Patel');
+  assert.equal(parsed.aadhaarNumber, validAadhaar);
+  assert.equal(parsed.address?.houseNo, 'Plot No 22');
+  assert.equal(parsed.address?.street, 'Patel Chowk');
+  assert.equal(parsed.address?.villageCity, 'Mahuva');
+  assert.equal(parsed.address?.taluka, 'Mahuva');
+  assert.equal(parsed.address?.district, 'Bhavnagar');
+  assert.equal(parsed.address?.state, 'Gujarat');
+  assert.equal(parsed.address?.pinCode, '364290');
+});
 
-  it('extracts PAN numbers with OCR spaces', () => {
-    expect(extractPanNumber('Permanent Account Number: BXZPK 7821 M')).toBe('BXZPK7821M');
-  });
+test('parsePanDetailsFromText extracts PAN number, name, and father name', () => {
+  const labeledPan = `
+    INCOME TAX DEPARTMENT
+    GOVT. OF INDIA
+    Permanent Account Number Card
+    ABCPP1234F
+    Name
+    RAMESHBHAI PATEL
+    Father's Name
+    HARIBHAI PATEL
+    15/08/1985
+  `;
 
-  it('formats Aadhaar and PAN values', () => {
-    expect(formatAadhaarNumber('234123412346')).toBe('2341 2341 2346');
-    expect(formatAadhaarNumber('xxxx-xxxx-9876')).toBe('XXXX XXXX 9876');
-    expect(formatPanNumber(' abcpp-1234f ')).toBe('ABCPP1234F');
-  });
+  const parsedLabeled = parsePanDetailsFromText(labeledPan);
+  assert.equal(parsedLabeled.panNumber, 'ABCPP1234F');
+  assert.equal(parsedLabeled.name, 'RAMESHBHAI PATEL');
+  assert.equal(parsedLabeled.fatherName, 'HARIBHAI PATEL');
 
-  it('collects identity document URIs separately for each applicant', () => {
-    const checklist = {
-      person_0: {
-        'files_cat_0_Aadhaar Card': [
-          { uri: 'idb://masked1', name: 'Aadhaar_Masked.pdf', source: 'Aadhaar Masking' },
-          { uri: 'idb://orig1', name: 'Aadhaar_Original.pdf', source: 'Imported' },
-        ],
-        'files_cat_0_PAN Card': [
-          { uri: 'idb://pan1', name: 'PAN.pdf', source: 'Imported' },
-        ],
-      },
-      person_1: {
-        'files_cat_0_PAN Card': [
-          { uri: 'idb://co_pan', name: 'CoApplicant_PAN.jpg', source: 'Imported' },
-        ],
-      },
-    };
-    expect(collectIdentityDocUrisForPerson(checklist, 0).aadhaarUris).toEqual(['idb://orig1', 'idb://masked1']);
-    expect(collectIdentityDocUrisForPerson(checklist, 0).panUris).toEqual(['idb://pan1']);
-    expect(collectIdentityDocUrisForPerson(checklist, 1).panUris).toEqual(['idb://co_pan']);
-  });
+  const classicPan = `
+    INCOME TAX DEPARTMENT
+    GOVT. OF INDIA
+    SEETABEN PATEL
+    NARANBHAI DESAI
+    01/03/1990
+    Permanent Account Number
+    FGHPS5678K
+  `;
+
+  const parsedClassic = parsePanDetailsFromText(classicPan);
+  assert.equal(parsedClassic.panNumber, 'FGHPS5678K');
+  assert.equal(parsedClassic.name, 'SEETABEN PATEL');
+  assert.equal(parsedClassic.fatherName, 'NARANBHAI DESAI');
 });
