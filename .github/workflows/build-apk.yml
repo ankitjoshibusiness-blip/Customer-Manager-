@@ -584,7 +584,7 @@ jobs:
                                   throw error
                               }
                           } else {
-                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), targetSubfolder)
+                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
                               if (!folder.exists() && !folder.mkdirs()) {
                                   throw IllegalStateException("Could not create the Downloads folder")
                               }
