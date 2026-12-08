@@ -457,6 +457,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [applicantAddress, setApplicantAddress] = useState<AddressDraft>(() =>
     addressFromObj(saved, initial?.address ?? '')
   );
+  const applicantAddressRef = useRef<AddressDraft>(applicantAddress);
+  applicantAddressRef.current = applicantAddress;
   const initialPropertyAddress = propertyAddressFromObj(saved);
   const [hasPropertyAddress, setHasPropertyAddress] = useState<boolean>(() =>
     Boolean(saved.hasPropertyAddress || saved.propertyAddress || formatAddressDisplay(initialPropertyAddress))
@@ -877,68 +879,62 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           }
           if (d.address) {
             const parsedAddr = d.address;
+            const prevAddr = applicantAddressRef.current;
             const nextAddress: AddressDraft = {
-              houseNo: parsedAddr.houseNo || applicantAddress.houseNo,
-              street: parsedAddr.street || applicantAddress.street,
-              villageCity: parsedAddr.villageCity || applicantAddress.villageCity,
-              taluka: parsedAddr.taluka || applicantAddress.taluka,
-              district: parsedAddr.district || applicantAddress.district,
-              state: parsedAddr.state || applicantAddress.state,
-              pinCode: parsedAddr.pinCode || applicantAddress.pinCode,
+              houseNo: parsedAddr.houseNo || prevAddr.houseNo,
+              street: parsedAddr.street || prevAddr.street,
+              villageCity: parsedAddr.villageCity || prevAddr.villageCity,
+              taluka: parsedAddr.taluka || prevAddr.taluka,
+              district: parsedAddr.district || prevAddr.district,
+              state: parsedAddr.state || prevAddr.state,
+              pinCode: parsedAddr.pinCode || prevAddr.pinCode,
             };
+            applicantAddressRef.current = nextAddress;
             setApplicantAddress(nextAddress);
             if (propertySameAsApplicant) {
               setPropertyAddress(nextAddress);
             }
-            setCoApplicants((prev) =>
-              prev.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
+            setCoApplicants((prevCo) =>
+              prevCo.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
             );
             updatedFields.push('Address');
           }
         } else {
           const coIdx = targetSlot - 1;
-          const currentCo = coApplicants[coIdx];
-          if (currentCo) {
-            const patch: Partial<CoApplicantDraft> = {};
-            if (d.name) {
-              patch.name = d.name;
-              updatedFields.push('Name');
-            }
-            if (d.fatherName) {
-              patch.fatherName = d.fatherName;
-              updatedFields.push("Father's Name");
-            }
-            if (d.spouseName) {
-              patch.spouseName = d.spouseName;
-              if (!currentCo.maritalStatus) patch.maritalStatus = 'Married';
-              updatedFields.push("Spouse's Name");
-            }
-            if (d.aadhaarNumber) {
-              patch.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
-              updatedFields.push('Aadhaar No.');
-            }
-            if (d.mobile && !currentCo.mobile.trim()) {
-              patch.mobile = d.mobile;
-              updatedFields.push('Mobile');
-            }
-            if (d.address) {
-              const parsedAddr = d.address;
-              patch.sameAsApplicant = false;
-              patch.address = {
-                houseNo: parsedAddr.houseNo || currentCo.address.houseNo,
-                street: parsedAddr.street || currentCo.address.street,
-                villageCity: parsedAddr.villageCity || currentCo.address.villageCity,
-                taluka: parsedAddr.taluka || currentCo.address.taluka,
-                district: parsedAddr.district || currentCo.address.district,
-                state: parsedAddr.state || currentCo.address.state,
-                pinCode: parsedAddr.pinCode || currentCo.address.pinCode,
-              };
-              updatedFields.push('Address');
-            }
-            if (Object.keys(patch).length > 0) {
-              updateCo(coIdx, patch);
-            }
-          }
+          setCoApplicants((prevCo) =>
+            prevCo.map((currentCo, idx) => {
+              if (idx !== coIdx) return currentCo;
+              const next: CoApplicantDraft = { ...currentCo };
+              if (d.name) next.name = d.name;
+              if (d.fatherName) next.fatherName = d.fatherName;
+              if (d.spouseName) {
+                next.spouseName = d.spouseName;
+                if (!currentCo.maritalStatus) next.maritalStatus = 'Married';
+              }
+              if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
+              if (d.mobile && !currentCo.mobile.trim()) next.mobile = d.mobile;
+              if (d.address) {
+                const parsedAddr = d.address;
+                next.sameAsApplicant = false;
+                next.address = {
+                  houseNo: parsedAddr.houseNo || currentCo.address.houseNo,
+                  street: parsedAddr.street || currentCo.address.street,
+                  villageCity: parsedAddr.villageCity || currentCo.address.villageCity,
+                  taluka: parsedAddr.taluka || currentCo.address.taluka,
+                  district: parsedAddr.district || currentCo.address.district,
+                  state: parsedAddr.state || currentCo.address.state,
+                  pinCode: parsedAddr.pinCode || currentCo.address.pinCode,
+                };
+              }
+              return next;
+            })
+          );
+          if (d.name) updatedFields.push('Name');
+          if (d.fatherName) updatedFields.push("Father's Name");
+          if (d.spouseName) updatedFields.push("Spouse's Name");
+          if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
+          if (d.mobile && !coApplicants[coIdx]?.mobile.trim()) updatedFields.push('Mobile');
+          if (d.address) updatedFields.push('Address');
         }
       } else if (docType === 'pan' && scanned.pan) {
         const d = scanned.pan;
@@ -980,9 +976,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       }
 
       if (updatedFields.length > 0) {
+        const missingAddressHint =
+          docType === 'aadhaar' && !updatedFields.includes('Address')
+            ? ' (Upload back side too to auto-fill Address)'
+            : '';
         setIdUploadStatus({
           kind: 'success',
-          message: `Fetched from ${docTitle}: ${updatedFields.join(', ')}`,
+          message: `Fetched from ${docTitle}: ${updatedFields.join(', ')}${missingAddressHint}`,
         });
       } else {
         setIdUploadStatus({

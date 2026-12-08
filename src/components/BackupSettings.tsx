@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Download,
   FolderArchive,
+  FolderOpen,
   HardDrive,
   Lock,
   RefreshCw,
@@ -15,16 +16,22 @@ import {
 } from 'lucide-react';
 import type { StoredBackupInfo } from '../types/customer';
 import {
+  clearBackupDirHandle,
   getBackupDirHandle,
   getLatestBackup,
   saveBackupDirHandle,
 } from '../services/db';
 import {
+  clearAndroidBackupFolder,
   createEncryptedBackup,
   exportAllDataAsZip,
+  getAndroidBackupFolderLabel,
+  hasAndroidBackupFolderBridge,
   loadBackupPrefs,
+  pickAndroidBackupFolder,
   restoreEncryptedBackup,
   saveBackupPrefs,
+  setAndroidBackupSubfolder,
   triggerBackupReplaceDownload,
   writeOrReplaceInDirectory,
 } from '../services/backup';
@@ -50,8 +57,12 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [passwordModalMode, setPasswordModalMode] = useState<BackupPasswordModalMode | null>(null);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [customFolderInput, setCustomFolderInput] = useState('');
+  const [folderNote, setFolderNote] = useState('');
 
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const webkitFolderInputRef = useRef<HTMLInputElement | null>(null);
   const pendingRestorePasswordRef = useRef<string>('');
   const dailyAutoRanRef = useRef(false);
 
@@ -62,6 +73,17 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
         if (handle) setDirHandle(handle);
       })
       .catch(() => {});
+
+    // Sync persisted Android SAF folder label when running inside the Android APK
+    const androidLabel = getAndroidBackupFolderLabel();
+    if (androidLabel) {
+      setPrefs((prev) => {
+        if (prev.folderLabel === androidLabel) return prev;
+        const next = { ...prev, folderLabel: androidLabel };
+        saveBackupPrefs(next);
+        return next;
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -69,11 +91,12 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
       event.preventDefault();
       event.stopImmediatePropagation();
       if (passwordModalMode) setPasswordModalMode(null);
+      else if (folderModalOpen) setFolderModalOpen(false);
       else onBack();
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [passwordModalMode, onBack]);
+  }, [passwordModalMode, folderModalOpen, onBack]);
 
   const formatSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -196,31 +219,110 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
     }
   };
 
+  const applyNamedBackupFolder = async (folderName: string, fullLabel?: string) => {
+    const cleaned = folderName
+      .replace(/[<>:"\\|?*\u0000-\u001F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned) return;
+    const label = fullLabel || cleaned;
+    setDirHandle(null);
+    await clearBackupDirHandle().catch(() => {});
+    setAndroidBackupSubfolder(cleaned);
+    const next = { ...prefs, folderLabel: label, customSubfolder: cleaned };
+    setPrefs(next);
+    saveBackupPrefs(next);
+    setFolderModalOpen(false);
+    setFolderNote(`Active folder: ${label}`);
+    setMessage({
+      type: 'ok',
+      text: `Backup folder updated to "${label}". Future backups will save here automatically.`,
+    });
+  };
+
+  const handleResetBackupFolder = async () => {
+    setDirHandle(null);
+    await clearBackupDirHandle().catch(() => {});
+    clearAndroidBackupFolder();
+    const next = { ...prefs, folderLabel: '', customSubfolder: '' };
+    setPrefs(next);
+    saveBackupPrefs(next);
+    setFolderModalOpen(false);
+    setFolderNote('Reset to default folder');
+    setMessage({
+      type: 'ok',
+      text: 'Backup folder reset to default (Downloads/Customer Manager).',
+    });
+  };
+
+  const handleWebkitFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    const firstFile = files && files.length > 0 ? files[0] : null;
+    e.target.value = '';
+    const relPath =
+      firstFile && 'webkitRelativePath' in firstFile
+        ? String((firstFile as File & { webkitRelativePath?: string }).webkitRelativePath || '')
+        : '';
+    const pickedName = relPath.includes('/') ? relPath.split('/')[0].trim() : '';
+    if (!pickedName) return;
+    await applyNamedBackupFolder(pickedName, pickedName);
+  };
+
   const handleChooseFolder = async () => {
+    setFolderNote('');
+
+    // 1. Android APK: open the real native Android system folder picker (ACTION_OPEN_DOCUMENT_TREE)
+    if (hasAndroidBackupFolderBridge()) {
+      const picked = await pickAndroidBackupFolder();
+      if (picked.success && picked.label) {
+        setDirHandle(null);
+        await clearBackupDirHandle().catch(() => {});
+        const next = { ...prefs, folderLabel: picked.label, customSubfolder: '' };
+        setPrefs(next);
+        saveBackupPrefs(next);
+        setFolderNote(`Active folder: ${picked.label}`);
+        setMessage({
+          type: 'ok',
+          text: `Backup folder selected: ${picked.label} (future backups will overwrite the previous file here).`,
+        });
+        return;
+      }
+      if (picked.cancelled) return;
+      // If Android picker returned an error, fall through to our Backup Folder modal
+    }
+
+    // 2. Standalone Chromium desktop: try File System Access API
     const picker = (
       window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }
     ).showDirectoryPicker;
-    if (!picker) {
-      setMessage({
-        type: 'ok',
-        text: 'Device Downloads folder will replace the previous backup file automatically.',
-      });
-      return;
+    if (picker) {
+      try {
+        const handle = await picker();
+        setDirHandle(handle);
+        await saveBackupDirHandle(handle).catch(() => {});
+        const label = handle.name || 'Selected folder';
+        const next = { ...prefs, folderLabel: label, customSubfolder: '' };
+        setPrefs(next);
+        saveBackupPrefs(next);
+        setFolderNote(`Active folder: ${label}`);
+        setMessage({
+          type: 'ok',
+          text: `Backup folder selected: ${label} (future backups will overwrite old file here).`,
+        });
+        return;
+      } catch (err) {
+        const errName = err instanceof DOMException || err instanceof Error ? err.name : '';
+        if (errName === 'AbortError') {
+          // User explicitly dismissed the OS directory picker
+          return;
+        }
+        // SecurityError (e.g. iframe preview) or unsupported context -> fall through to folder modal
+      }
     }
-    try {
-      const handle = await picker();
-      setDirHandle(handle);
-      await saveBackupDirHandle(handle).catch(() => {});
-      const next = { ...prefs, folderLabel: handle.name || 'Selected folder' };
-      setPrefs(next);
-      saveBackupPrefs(next);
-      setMessage({
-        type: 'ok',
-        text: `Backup folder selected: ${handle.name} (future backups will overwrite old file here).`,
-      });
-    } catch {
-      // User cancelled
-    }
+
+    // 3. Mobile browsers / Safari / Firefox / embedded preview: open dedicated Backup Folder modal
+    setCustomFolderInput(prefs.customSubfolder || prefs.folderLabel || '');
+    setFolderModalOpen(true);
   };
 
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -475,19 +577,26 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
           <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-[#F2F4F7] flex items-center justify-center shrink-0 mt-0.5">
-                <CloudUpload className="w-4 h-4 text-[#0F766E]" />
+                <FolderOpen className="w-4 h-4 text-[#0F766E]" />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#0F172A]">
                   {t('backup.folderTitle')}
                 </p>
-                <p className="text-xs text-[#667085] mt-0.5 leading-relaxed">
+                <p
+                  data-testid="backup-folder-label"
+                  className="text-xs text-[#667085] mt-0.5 leading-relaxed break-words"
+                >
                   {prefs.folderLabel || t('backup.folderDefault')}
                 </p>
+                {folderNote && (
+                  <p className="text-[11px] font-semibold text-[#0F766E] mt-1">{folderNote}</p>
+                )}
               </div>
             </div>
             <button
               type="button"
+              data-testid="backup-choose-folder-btn"
               onClick={handleChooseFolder}
               className="min-h-[40px] ml-[50px] sm:ml-0 px-3.5 py-2 rounded-xl border border-[#E4E7EC] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 self-start sm:self-center transition-colors"
             >
@@ -565,6 +674,135 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
         onChange={handleRestoreFile}
         className="hidden"
       />
+
+      <input
+        ref={webkitFolderInputRef}
+        type="file"
+        data-testid="backup-webkit-folder-input"
+        webkitdirectory=""
+        onChange={handleWebkitFolderPicked}
+        className="hidden"
+      />
+
+      {folderModalOpen && (
+        <div
+          data-testid="backup-folder-modal"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E7EC] w-full max-w-md overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-[#E4E7EC] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1] flex items-center justify-center shrink-0">
+                  <FolderOpen className="w-4 h-4 text-[#0F766E]" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[#0F172A] truncate">
+                    {t('backup.chooseFolder')}
+                  </h3>
+                  <p className="text-[11px] text-[#667085] truncate">
+                    Select where backup files are saved
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close folder picker"
+                onClick={() => setFolderModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#667085]">
+                  Quick folders
+                </p>
+                <div className="grid grid-cols-1 gap-2">
+                  {[
+                    { name: 'Customer Manager', label: 'Downloads / Customer Manager' },
+                    { name: 'CUBE Backups', label: 'Downloads / CUBE Backups' },
+                    { name: 'Documents/CUBE Backups', label: 'Documents / CUBE Backups' },
+                  ].map((preset) => {
+                    const active = prefs.folderLabel === preset.label;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => void applyNamedBackupFolder(preset.name, preset.label)}
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors ${
+                          active
+                            ? 'border-[#0F766E] bg-[#F0FDFA] text-[#115E59]'
+                            : 'border-[#E4E7EC] bg-[#F8FAFC] hover:bg-[#F0FDFA]/60 text-[#0F172A]'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold truncate">{preset.label}</span>
+                        {active && <CheckCircle2 className="w-4 h-4 text-[#0F766E] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="backup-custom-folder-input"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#667085]"
+                >
+                  Custom folder name
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="backup-custom-folder-input"
+                    data-testid="backup-custom-folder-input"
+                    type="text"
+                    value={customFolderInput}
+                    onChange={(e) => setCustomFolderInput(e.target.value)}
+                    placeholder="e.g. Office Backups"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-xs text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="backup-save-folder-btn"
+                    disabled={!customFolderInput.trim()}
+                    onClick={() =>
+                      void applyNamedBackupFolder(
+                        customFolderInput.trim(),
+                        `Downloads / ${customFolderInput.trim()}`
+                      )
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold disabled:opacity-50 shrink-0 transition-colors"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#F2F4F7] flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => webkitFolderInputRef.current?.click()}
+                  className="px-3 py-2 rounded-xl border border-[#E4E7EC] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] flex items-center gap-1.5 transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#0F766E]" />
+                  Browse device folder
+                </button>
+                {prefs.folderLabel && (
+                  <button
+                    type="button"
+                    data-testid="backup-reset-folder-btn"
+                    onClick={() => void handleResetBackupFolder()}
+                    className="px-3 py-2 rounded-xl text-xs font-semibold text-[#667085] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
+                  >
+                    Reset default
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {passwordModalMode && (
         <BackupPasswordModal

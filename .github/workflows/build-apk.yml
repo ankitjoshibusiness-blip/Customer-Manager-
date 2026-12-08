@@ -584,7 +584,7 @@ jobs:
                                   throw error
                               }
                           } else {
-                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
+                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), targetSubfolder)
                               if (!folder.exists() && !folder.mkdirs()) {
                                   throw IllegalStateException("Could not create the Downloads folder")
                               }
@@ -612,10 +612,19 @@ jobs:
                           val mime = requestedMime.ifBlank { "application/octet-stream" }
                           val bytes = Base64.decode(base64, Base64.DEFAULT)
 
+                          if (writeBackupToSelectedSafFolder(safeName, mime, bytes)) {
+                              val label = getSavedBackupFolderLabel().ifBlank { "Selected folder" }
+                              runOnUiThread {
+                                  Toast.makeText(this@MainActivity, "Backup updated in $label: $safeName", Toast.LENGTH_LONG).show()
+                              }
+                              return true
+                          }
+
+                          val targetSubfolder = getSelectedBackupSubfolder()
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                              val relPath = Environment.DIRECTORY_DOWNLOADS + "/Customer Manager/"
+                              val relPath = Environment.DIRECTORY_DOWNLOADS + "/" + targetSubfolder + "/"
                               val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-                              val selectionArgs = arrayOf(safeName, "${Environment.DIRECTORY_DOWNLOADS}/Customer Manager%")
+                              val selectionArgs = arrayOf(safeName, "${Environment.DIRECTORY_DOWNLOADS}/$targetSubfolder%")
                               var existingUri: Uri? = null
                               contentResolver.query(
                                   MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -670,7 +679,7 @@ jobs:
                                   }
                               }
                           } else {
-                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
+                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), targetSubfolder)
                               if (!folder.exists() && !folder.mkdirs()) {
                                   throw IllegalStateException("Could not create the Downloads folder")
                               }
@@ -1127,6 +1136,238 @@ jobs:
           print("Android Phone Dialer bridge and WebViewClient external URL handler installed.")
           PY
 
+      - name: Integrate native Android Backup Folder Picker (SAF)
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          MAIN="$PROJECT_DIR/app/src/main/java/com/customermanager/app/MainActivity.kt"
+          python3 - "$MAIN" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          p = Path(sys.argv[1])
+          source = p.read_text()
+
+          pkg_line = re.search(r"^package .*?$", source, re.M)
+          if not pkg_line:
+              raise SystemExit("Could not find Kotlin package declaration")
+          for item in [
+              "import android.content.Context",
+              "import android.provider.DocumentsContract",
+          ]:
+              if item not in source:
+                  source = source[:pkg_line.end()] + "\n" + item + source[pkg_line.end():]
+                  pkg_line = re.search(r"^package .*?$", source, re.M)
+
+          backup_folder_code = '''
+              private val backupFolderLauncher =
+                  registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
+                      if (treeUri != null) {
+                          try {
+                              val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                              runCatching { contentResolver.takePersistableUriPermission(treeUri, flags) }
+                              val label = formatSafTreeLabel(treeUri)
+                              getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE).edit()
+                                  .putString("backup_tree_uri", treeUri.toString())
+                                  .putString("backup_folder_label", label)
+                                  .remove("backup_subfolder_name")
+                                  .apply()
+                              val payload = JSONObject()
+                                  .put("success", true)
+                                  .put("label", label)
+                                  .put("uri", treeUri.toString())
+                                  .toString()
+                              runOnUiThread {
+                                  if (::webView.isInitialized) {
+                                      webView.evaluateJavascript(
+                                          "window.__cubeBackupFolderPicked && window.__cubeBackupFolderPicked($payload);",
+                                          null
+                                      )
+                                  }
+                              }
+                          } catch (err: Exception) {
+                              val payload = JSONObject()
+                                  .put("success", false)
+                                  .put("error", err.message ?: "Could not save folder permission")
+                                  .toString()
+                              runOnUiThread {
+                                  if (::webView.isInitialized) {
+                                      webView.evaluateJavascript(
+                                          "window.__cubeBackupFolderPicked && window.__cubeBackupFolderPicked($payload);",
+                                          null
+                                      )
+                                  }
+                              }
+                          }
+                      } else {
+                          val payload = JSONObject()
+                              .put("success", false)
+                              .put("cancelled", true)
+                              .toString()
+                          runOnUiThread {
+                              if (::webView.isInitialized) {
+                                  webView.evaluateJavascript(
+                                      "window.__cubeBackupFolderPicked && window.__cubeBackupFolderPicked($payload);",
+                                      null
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+              private fun formatSafTreeLabel(treeUri: Uri): String {
+                  return try {
+                      val docId = DocumentsContract.getTreeDocumentId(treeUri) ?: return "Selected folder"
+                      when {
+                          docId.startsWith("primary:") -> {
+                              val rel = docId.removePrefix("primary:").trim('/')
+                              if (rel.isBlank()) "Internal Storage" else "Internal Storage / $rel"
+                          }
+                          docId.contains(":") -> {
+                              val parts = docId.split(":", limit = 2)
+                              val rel = parts.getOrNull(1)?.trim('/').orEmpty()
+                              if (rel.isBlank()) "External Storage" else "External Storage / $rel"
+                          }
+                          else -> docId
+                      }
+                  } catch (_: Throwable) {
+                      "Selected folder"
+                  }
+              }
+
+              private fun getSavedBackupFolderLabel(): String {
+                  return getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE)
+                      .getString("backup_folder_label", "") ?: ""
+              }
+
+              private fun getSelectedBackupSubfolder(): String {
+                  val raw = getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE)
+                      .getString("backup_subfolder_name", "") ?: ""
+                  val cleaned = raw.replace(Regex("[^A-Za-z0-9 ._/-]"), "").trim().trim('/')
+                  return cleaned.ifBlank { "Customer Manager" }
+              }
+
+              private fun writeBackupToSelectedSafFolder(safeName: String, mime: String, bytes: ByteArray): Boolean {
+                  val treeUriStr = getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE)
+                      .getString("backup_tree_uri", null) ?: return false
+                  return try {
+                      val treeUri = Uri.parse(treeUriStr)
+                      val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                      val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+                      val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+                      var existingDocUri: Uri? = null
+                      contentResolver.query(
+                          childrenUri,
+                          arrayOf(
+                              DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                              DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                          ),
+                          null,
+                          null,
+                          null
+                      )?.use { cursor ->
+                          while (cursor.moveToNext()) {
+                              val childId = cursor.getString(0) ?: continue
+                              val childName = cursor.getString(1) ?: continue
+                              if (childName.equals(safeName, ignoreCase = true)) {
+                                  val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                                  if (existingDocUri == null) {
+                                      existingDocUri = docUri
+                                  } else {
+                                      runCatching { DocumentsContract.deleteDocument(contentResolver, docUri) }
+                                  }
+                              }
+                          }
+                      }
+
+                      if (existingDocUri != null) {
+                          val rewrote = runCatching {
+                              contentResolver.openOutputStream(existingDocUri!!, "wt")?.use { it.write(bytes) }
+                                  ?: throw IllegalStateException("Could not rewrite SAF backup file")
+                              true
+                          }.getOrElse {
+                              runCatching { DocumentsContract.deleteDocument(contentResolver, existingDocUri!!) }
+                              false
+                          }
+                          if (rewrote) return true
+                      }
+
+                      val createdUri = DocumentsContract.createDocument(contentResolver, parentDocUri, mime, safeName)
+                          ?: return false
+                      contentResolver.openOutputStream(createdUri, "w")?.use { it.write(bytes) }
+                          ?: return false
+                      true
+                  } catch (_: Throwable) {
+                      false
+                  }
+              }
+
+              inner class AndroidBackupFolder {
+                  @JavascriptInterface
+                  fun pickFolder() {
+                      runOnUiThread {
+                          try {
+                              backupFolderLauncher.launch(null)
+                          } catch (err: Throwable) {
+                              val payload = JSONObject()
+                                  .put("success", false)
+                                  .put("error", err.message ?: "Folder picker failed")
+                                  .toString()
+                              if (::webView.isInitialized) {
+                                  webView.evaluateJavascript(
+                                      "window.__cubeBackupFolderPicked && window.__cubeBackupFolderPicked($payload);",
+                                      null
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun getSavedFolderLabel(): String = getSavedBackupFolderLabel()
+
+                  @JavascriptInterface
+                  fun clearSavedFolder(): Boolean {
+                      getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE).edit()
+                          .remove("backup_tree_uri")
+                          .remove("backup_folder_label")
+                          .remove("backup_subfolder_name")
+                          .apply()
+                      return true
+                  }
+
+                  @JavascriptInterface
+                  fun setSubfolderName(name: String): Boolean {
+                      val cleaned = name.replace(Regex("[^A-Za-z0-9 ._/-]"), "").trim().trim('/')
+                      getSharedPreferences("cube_backup_prefs", Context.MODE_PRIVATE).edit()
+                          .remove("backup_tree_uri")
+                          .putString("backup_subfolder_name", cleaned)
+                          .putString("backup_folder_label", if (cleaned.isBlank()) "" else "Downloads / $cleaned")
+                          .apply()
+                      return true
+                  }
+              }
+
+          '''
+
+          marker = "    inner class AndroidDownloader {"
+          if "inner class AndroidBackupFolder" not in source:
+              if marker not in source:
+                  raise SystemExit("Could not find AndroidDownloader marker for AndroidBackupFolder")
+              source = source.replace(marker, backup_folder_code + marker, 1)
+
+          reg_anchor = '            addJavascriptInterface(AndroidDialer(), "AndroidDialer")'
+          reg_addition = reg_anchor + '\n            addJavascriptInterface(AndroidBackupFolder(), "AndroidBackupFolder")'
+          if 'addJavascriptInterface(AndroidBackupFolder(), "AndroidBackupFolder")' not in source:
+              if reg_anchor not in source:
+                  raise SystemExit("Could not find WebView bridge registration anchor for AndroidBackupFolder")
+              source = source.replace(reg_anchor, reg_addition, 1)
+
+          p.write_text(source)
+          print("Android SAF Backup Folder picker bridge installed.")
+          PY
+
       - name: Add startup crash diagnostics
         run: |
           set -e
@@ -1239,6 +1480,7 @@ jobs:
               "inner class AndroidFileDownloader",
               "inner class AndroidBiometric",
               "inner class AndroidDialer",
+              "inner class AndroidBackupFolder",
               "override fun shouldOverrideUrlLoading",
               "inner class AndroidApp",
           ]

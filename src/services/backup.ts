@@ -23,15 +23,22 @@ export interface BackupPrefs {
   dailyEnabled: boolean;
   lastDailyRunAt: number;
   folderLabel: string;
+  customSubfolder?: string;
 }
 
 export function loadBackupPrefs(): BackupPrefs {
   try {
     const raw = localStorage.getItem(BACKUP_PREFS_KEY);
-    if (!raw) return { dailyEnabled: false, lastDailyRunAt: 0, folderLabel: '' };
-    return { dailyEnabled: false, lastDailyRunAt: 0, folderLabel: '', ...JSON.parse(raw) };
+    if (!raw) return { dailyEnabled: false, lastDailyRunAt: 0, folderLabel: '', customSubfolder: '' };
+    return {
+      dailyEnabled: false,
+      lastDailyRunAt: 0,
+      folderLabel: '',
+      customSubfolder: '',
+      ...JSON.parse(raw),
+    };
   } catch {
-    return { dailyEnabled: false, lastDailyRunAt: 0, folderLabel: '' };
+    return { dailyEnabled: false, lastDailyRunAt: 0, folderLabel: '', customSubfolder: '' };
   }
 }
 
@@ -276,6 +283,92 @@ interface AndroidDownloaderBridge {
 interface AndroidFileDownloaderBridge {
   saveBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
   replaceBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
+}
+
+interface AndroidBackupFolderBridge {
+  pickFolder?: () => void;
+  getSavedFolderLabel?: () => string;
+  clearSavedFolder?: () => boolean;
+  setSubfolderName?: (name: string) => boolean;
+}
+
+export interface AndroidFolderPickResult {
+  success: boolean;
+  cancelled?: boolean;
+  label?: string;
+  uri?: string;
+  error?: string;
+}
+
+export function hasAndroidBackupFolderBridge(): boolean {
+  const bridge = (window as unknown as { AndroidBackupFolder?: AndroidBackupFolderBridge })
+    .AndroidBackupFolder;
+  return Boolean(bridge && typeof bridge.pickFolder === 'function');
+}
+
+export function getAndroidBackupFolderLabel(): string {
+  const bridge = (window as unknown as { AndroidBackupFolder?: AndroidBackupFolderBridge })
+    .AndroidBackupFolder;
+  try {
+    return bridge?.getSavedFolderLabel?.()?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearAndroidBackupFolder(): void {
+  const bridge = (window as unknown as { AndroidBackupFolder?: AndroidBackupFolderBridge })
+    .AndroidBackupFolder;
+  try {
+    bridge?.clearSavedFolder?.();
+  } catch {
+    // Ignore when bridge unavailable
+  }
+}
+
+export function setAndroidBackupSubfolder(folderName: string): void {
+  const bridge = (window as unknown as { AndroidBackupFolder?: AndroidBackupFolderBridge })
+    .AndroidBackupFolder;
+  try {
+    bridge?.setSubfolderName?.(folderName);
+  } catch {
+    // Ignore when bridge unavailable
+  }
+}
+
+export function pickAndroidBackupFolder(): Promise<AndroidFolderPickResult> {
+  const win = window as unknown as {
+    AndroidBackupFolder?: AndroidBackupFolderBridge;
+    __cubeBackupFolderPicked?: (result: AndroidFolderPickResult) => void;
+  };
+  const bridge = win.AndroidBackupFolder;
+  if (!bridge?.pickFolder) {
+    return Promise.resolve({ success: false, error: 'Android folder picker unavailable' });
+  }
+
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      delete win.__cubeBackupFolderPicked;
+      resolve({ success: false, cancelled: true });
+    }, 120_000);
+
+    win.__cubeBackupFolderPicked = (result: AndroidFolderPickResult) => {
+      window.clearTimeout(timer);
+      delete win.__cubeBackupFolderPicked;
+      resolve(result || { success: false, cancelled: true });
+    };
+
+    try {
+      bridge.pickFolder?.();
+    } catch (err) {
+      window.clearTimeout(timer);
+      delete win.__cubeBackupFolderPicked;
+      resolve({
+        success: false,
+        error: err instanceof Error ? err.message : 'Could not open Android folder picker',
+      });
+    }
+  });
 }
 
 interface PermissionCapableDirHandle extends FileSystemDirectoryHandle {
