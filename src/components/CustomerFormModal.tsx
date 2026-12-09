@@ -923,7 +923,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             setCoApplicants((prevCo) =>
               prevCo.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
             );
-            updatedFields.push('Address');
+            const hasLocality = Boolean(
+              parsedAddr.houseNo ||
+                parsedAddr.street ||
+                parsedAddr.villageCity ||
+                parsedAddr.taluka ||
+                parsedAddr.district ||
+                parsedAddr.state
+            );
+            if (hasLocality) updatedFields.push('Address');
+            if (parsedAddr.pinCode) updatedFields.push('PIN Code');
           }
         } else {
           const coIdx = targetSlot - 1;
@@ -964,7 +973,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           if (d.spouseName) updatedFields.push("Spouse's Name");
           if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
           if (d.mobile && !coApplicants[coIdx]?.mobile.trim()) updatedFields.push('Mobile');
-          if (d.address) updatedFields.push('Address');
+          if (d.address) {
+            const hasLocality = Boolean(
+              d.address.houseNo ||
+                d.address.street ||
+                d.address.villageCity ||
+                d.address.taluka ||
+                d.address.district ||
+                d.address.state
+            );
+            if (hasLocality) updatedFields.push('Address');
+            if (d.address.pinCode) updatedFields.push('PIN Code');
+          }
         }
       } else if (docType === 'pan' && scanned.pan) {
         const d = scanned.pan;
@@ -1007,7 +1027,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
       if (updatedFields.length > 0) {
         const missingAddressHint =
-          docType === 'aadhaar' && !updatedFields.includes('Address')
+          docType === 'aadhaar' &&
+          !updatedFields.includes('Address') &&
+          !updatedFields.includes('PIN Code')
             ? ' (Upload back side too to auto-fill Address)'
             : '';
         setIdUploadStatus({

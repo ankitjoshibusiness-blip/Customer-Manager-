@@ -149,30 +149,33 @@ export function extractAadhaarNumber(text: string): string | null {
     verhoeffCandidates.push({ digits: rawDigits, score });
   };
 
-  const aadhaarRegex = /(?<!\d)([2-9]\d{3})([\s\-–—]+)?(\d{4})([\s\-–—]+)?(\d{4})(?!\d)/g;
+  const aadhaarRegex = /(?<!\d)([2-9]\d{3})([\s.\-–—_]+)?(\d{4})([\s.\-–—_]+)?(\d{4})(?!\d)/g;
   let match: RegExpExecArray | null;
   while ((match = aadhaarRegex.exec(sanitized)) !== null) {
     const sep1 = Boolean(match[2]);
     const sep2 = Boolean(match[4]);
-    // Avoid matching partial digit runs when only one side has a separator
-    if (sep1 !== sep2) continue;
-    addVerhoeffCandidate(`${match[1]}${match[3]}${match[5]}`, sep1, match.index, match[0].length);
+    addVerhoeffCandidate(`${match[1]}${match[3]}${match[5]}`, sep1 && sep2, match.index, match[0].length);
   }
 
-  // Pass 2: Repair common OCR digit lookalikes (O->0, I/l/|->1, S->5, B->8) inside 4-4-4 groups,
-  // strictly guarded by Verhoeff checksum validation so false positives are rejected.
+  // Pass 2: Repair common OCR digit lookalikes (O/D->0, I/l/|->1, Z->2, S->5, G->6, T->7, B->8, q->9)
+  // inside 4-4-4 groups, strictly guarded by Verhoeff checksum validation so false positives are rejected.
   if (verhoeffCandidates.length === 0) {
-    const fuzzyRegex = /(?<![A-Za-z0-9])([2-9OoIl|SB\d]{4})[\s\-–—]+([0-9OoIl|SB]{4})[\s\-–—]+([0-9OoIl|SB]{4})(?![A-Za-z0-9])/g;
+    const fuzzyRegex =
+      /(?<![A-Za-z0-9])([2-9OoDIl|ZzSsGTBq\d]{4})[\s.\-–—_]+([0-9OoDIl|ZzSsGTBq]{4})[\s.\-–—_]+([0-9OoDIl|ZzSsGTBq]{4})(?![A-Za-z0-9])/g;
     while ((match = fuzzyRegex.exec(sanitized)) !== null) {
       const raw = `${match[1]}${match[2]}${match[3]}`;
-      // Require at least 9 real digits so normal 4-letter English words never get converted
+      // Require at least 9 real digits so normal English words never get converted
       const realDigitCount = (raw.match(/\d/g) || []).length;
       if (realDigitCount < 9) continue;
       const repaired = raw
-        .replace(/[Oo]/g, '0')
+        .replace(/[OoD]/g, '0')
         .replace(/[Il|]/g, '1')
-        .replace(/S/g, '5')
-        .replace(/B/g, '8');
+        .replace(/[Zz]/g, '2')
+        .replace(/[Ss]/g, '5')
+        .replace(/G/g, '6')
+        .replace(/T/g, '7')
+        .replace(/B/g, '8')
+        .replace(/q/g, '9');
       addVerhoeffCandidate(repaired, true, match.index, match[0].length);
     }
   }
@@ -333,10 +336,11 @@ const AADHAAR_NOISE_PATTERNS = [
 ];
 
 function cleanNameLine(raw: string): string {
-  // Cut off anything after QR/border punctuation artifacts (e.g. `Maganbhai Patel "aaa aaa` or `Patel | [===]`)
-  const beforeQrJunk = raw.split(/["[\]{}|=<>~_*#@^\\]/)[0] || '';
+  // Strip leading photo-frame / card-border artifacts FIRST (e.g. `| Rameshbhai Patel`, `] Rameshbhai Patel`)
+  const withoutLeadingBorder = raw.replace(/^[^A-Za-z]+/, '');
+  // Then cut off trailing QR/border punctuation artifacts (e.g. `Maganbhai Patel "aaa aaa` or `Patel | [===]`)
+  const beforeQrJunk = withoutLeadingBorder.split(/["[\]{}|=<>~_*#@^\\]/)[0] || '';
   const cleaned = beforeQrJunk
-    .replace(/^[^A-Za-z]+/, '')
     .replace(/[^A-Za-z.\s'-]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -631,16 +635,41 @@ function parseAddressBlock(
   }
 
   // Extract 6-digit Indian PIN code — prefer PIN labeled or adjacent to state/end of address
-  const pinMatches = Array.from(block.matchAll(/(?<!\d)([1-9]\d{5})(?!\d)/g));
+  // Also handles OCR-spaced PINs ("364 710") and lookalike typos ("36471O" / "3647I0") right after PIN/State.
+  const pinMatches = Array.from(block.matchAll(/(?<!\d)([1-9]\d{2})\s?(\d{3})(?!\d)/g));
   if (pinMatches.length > 0) {
     const chosenPin =
       pinMatches.find((m) => {
         const before = block.slice(Math.max(0, (m.index ?? 0) - 55), m.index ?? 0);
         return /\bpin\b/i.test(before) || Boolean(findIndianStateInText(before));
-      }) ?? pinMatches[0];
-    address.pinCode = chosenPin[1];
+      }) ??
+      pinMatches.find((m) => !/\s/.test(m[0])) ??
+      pinMatches[0];
+    address.pinCode = `${chosenPin[1]}${chosenPin[2]}`;
     // Trim footer / barcode / back-card boilerplate after the PIN code
     block = block.slice(0, chosenPin.index ?? block.length).trim();
+  } else {
+    // Anchored fuzzy PIN fallback inside address block (e.g. "Gujarat - 36471O" or "PIN: 3647I0")
+    const fuzzyBlockPin = block.match(
+      /(?:\bpin\s*(?:code)?\s*[:.\-]?|[-,])\s*([1-9][0-9OoIl|SBZG]{2}\s?[0-9OoIl|SBZG]{3})(?![A-Za-z0-9])/i
+    );
+    if (fuzzyBlockPin) {
+      const compact = fuzzyBlockPin[1].replace(/\s+/g, '');
+      const realDigits = (compact.match(/\d/g) || []).length;
+      if (realDigits >= 4) {
+        const repaired = compact
+          .replace(/[Oo]/g, '0')
+          .replace(/[Il|]/g, '1')
+          .replace(/Z/gi, '2')
+          .replace(/S/gi, '5')
+          .replace(/G/g, '6')
+          .replace(/B/g, '8');
+        if (/^[1-9]\d{5}$/.test(repaired)) {
+          address.pinCode = repaired;
+          block = block.slice(0, fuzzyBlockPin.index ?? block.length).trim();
+        }
+      }
+    }
   }
 
   // Extract state name if present (also handle "State: Gujarat")
@@ -747,16 +776,33 @@ function parseAddressBlock(
     }
   }
 
+  const looksLikeStreetToken = (tok: string) =>
+    /\b(road|rd|street|st|nagar|society|soc|colony|park|marg|lane|chowk|circle|bazar|bazaar|near|nr|opp|behind|sector|phase|apt|apartment|tower|complex|residency|enclave|vihar|kunj|plaza|chawl|faliya|sheri|pol|gali|main|cross)\b/i.test(
+      tok
+    );
+
   // Assign structured fields from remaining positional tokens
   const remaining = [...deduped];
   if (remaining.length > 0 && looksLikeHouseNumber(remaining[0])) {
     address.houseNo = remaining.shift();
   }
 
-  if (!address.district && remaining.length >= 2) {
+  // If the last token is a city/village and the token right before it is clearly a street/road/society,
+  // assign the last token as villageCity so "Station Road" stays in street instead of becoming villageCity.
+  if (
+    !address.villageCity &&
+    !address.district &&
+    remaining.length >= 2 &&
+    !looksLikeStreetToken(remaining[remaining.length - 1]) &&
+    looksLikeStreetToken(remaining[remaining.length - 2])
+  ) {
+    address.villageCity = remaining.pop();
+  }
+
+  if (!address.district && remaining.length >= 2 && !looksLikeStreetToken(remaining[remaining.length - 1])) {
     address.district = remaining.pop();
   }
-  if (!address.villageCity && remaining.length >= 1) {
+  if (!address.villageCity && remaining.length >= 1 && !looksLikeStreetToken(remaining[remaining.length - 1])) {
     if (remaining.length >= 2 || address.houseNo) {
       address.villageCity = remaining.pop();
     } else if (!address.street && address.district) {
@@ -880,7 +926,9 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
   // Strategy B: Line(s) directly above DOB / Year of Birth / DD/MM/YYYY birth date line (standard Aadhaar front)
   if (!result.name) {
     const dobIdx = lines.findIndex((l) =>
-      /\b(d[o0]b|date\s+of\s+birth|year\s+of\s+birth|y[o0]b)\b|જન્મ|जन्म|\b\d{2}[\/\-]\d{2}[\/\-](?:19|20)\d{2}\b/i.test(l)
+      /\b(d[o0][b8]|date\s+of\s+birth|year\s+of\s+birth|y[o0][b8]|birth)\b|જન્મ|जन्म|\b\d{2}[\/.\-]\d{2}[\/.\-](?:19|20)\d{2}\b/i.test(
+        l
+      )
     );
     if (dobIdx > 0) {
       for (let i = dobIdx - 1; i >= Math.max(0, dobIdx - 4); i--) {
@@ -922,11 +970,41 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
 
   // Strategy E: Line above MALE / FEMALE gender line if DOB was blurred out
   if (!result.name) {
-    const genderIdx = lines.findIndex((l) => /\b(male|female|transgender)\b/i.test(l));
+    const genderIdx = lines.findIndex((l) => /\b(ma[l1i]e|fema[l1i]e|transgender)\b/i.test(l));
     if (genderIdx > 0) {
       for (let i = genderIdx - 1; i >= Math.max(0, genderIdx - 5); i--) {
         if (isLikelyEnglishPersonName(lines[i])) {
           result.name = cleanNameLine(lines[i]);
+          break;
+        }
+      }
+    }
+  }
+
+  // Strategy F: First clean 2-4 word English person name right below front-card "Government of India" header
+  if (!result.name) {
+    const govIdx = lines.findIndex((l) => /government\s+of\s+india/i.test(l));
+    if (govIdx >= 0) {
+      for (let i = govIdx + 1; i < Math.min(lines.length, govIdx + 6); i++) {
+        const rawLine = lines[i];
+        if (rawLine.includes(',') || /\d/.test(rawLine)) continue;
+        if (
+          /\b(road|rd|street|nagar|society|colony|park|plot|flat|house|marg|chowk|bazar|lane|near|opp|sector|ward|village|dist|taluka)\b/i.test(
+            rawLine
+          )
+        ) {
+          continue;
+        }
+        const cleaned = cleanNameLine(rawLine);
+        const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+        if (
+          wordCount >= 2 &&
+          wordCount <= 4 &&
+          isLikelyEnglishPersonName(rawLine) &&
+          !findIndianStateInText(cleaned) &&
+          !isGarbledOcrToken(cleaned)
+        ) {
+          result.name = cleaned;
           break;
         }
       }
@@ -963,22 +1041,76 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
     }
   }
 
+  const fallbackPin = extractIndianPinCode(text);
+
   if (best && best.score >= 15) {
     if (best.parsed.fatherName && !result.fatherName) result.fatherName = best.parsed.fatherName;
     if (best.parsed.spouseName && !result.spouseName) result.spouseName = best.parsed.spouseName;
-    result.address = best.parsed.address;
-  } else {
-    // Minimal PIN fallback if no structured address was detected
-    const sanitizedForPin = text
-      .replace(/\bVID\s*[:#-]?\s*(?:\d[\s-]?){16}\b/gi, ' ')
-      .replace(/(?<!\d)[2-9]\d{3}[\s-]\d{4}[\s-]\d{4}(?!\d)/g, ' ');
-    const pinMatch = sanitizedForPin.match(/(?<!\d)([1-9]\d{5})(?!\d)/);
-    if (pinMatch) {
-      result.address = { pinCode: pinMatch[1] };
-    }
+    result.address = {
+      ...best.parsed.address,
+      pinCode: best.parsed.address.pinCode || fallbackPin || undefined,
+    };
+  } else if (fallbackPin) {
+    result.address = { pinCode: fallbackPin };
   }
 
   return result;
+}
+
+/**
+ * Reliably extracts a 6-digit Indian PIN code from Aadhaar text/OCR, ignoring VIDs,
+ * Aadhaar numbers, enrollment IDs, and mobile numbers, while repairing common OCR lookalikes.
+ */
+export function extractIndianPinCode(rawText: string): string | null {
+  if (!rawText || !rawText.trim()) return null;
+  const sanitized = normalizeIndianDigits(rawText)
+    .replace(/\bVID\s*[:#-]?\s*(?:\d[\s-]?){16}\b/gi, ' ')
+    .replace(/(?<!\d)\d{4}[\s.\-–—_]?\d{4}[\s.\-–—_]?\d{4}[\s.\-–—_]?\d{4}(?!\d)/g, ' ')
+    .replace(/(?<!\d)[2-9]\d{3}[\s.\-–—_]\d{4}[\s.\-–—_]\d{4}(?!\d)/g, ' ')
+    .replace(/(?<!\d)\d{4}\/\d{5}\/\d{5}(?!\d)/g, ' ')
+    .replace(/(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{9}(?!\d)/g, ' ');
+
+  const repairPinDigits = (raw: string): string | null => {
+    const compact = raw.replace(/\s+/g, '');
+    if (compact.length !== 6) return null;
+    const realDigits = (compact.match(/\d/g) || []).length;
+    if (realDigits < 4) return null;
+    const repaired = compact
+      .replace(/[Oo]/g, '0')
+      .replace(/[Il|]/g, '1')
+      .replace(/Z/gi, '2')
+      .replace(/S/gi, '5')
+      .replace(/G/g, '6')
+      .replace(/B/g, '8');
+    return /^[1-9]\d{5}$/.test(repaired) ? repaired : null;
+  };
+
+  // Pass 1: Explicitly labeled PIN ("PIN: 364710", "Pin Code - 364 710", "PIN 36471O")
+  const labeledMatch = sanitized.match(
+    /\bpin\s*(?:code)?\s*[:.\-]?\s*([1-9][0-9OoIl|SBZG]{2}\s?[0-9OoIl|SBZG]{3})(?![A-Za-z0-9])/i
+  );
+  if (labeledMatch) {
+    const pin = repairPinDigits(labeledMatch[1]);
+    if (pin) return pin;
+  }
+
+  // Pass 2: PIN appearing right after an Indian State name (e.g. "Gujarat - 364710", "Gujarat, 364 710")
+  const allLooseMatches = Array.from(
+    sanitized.matchAll(/(?<![A-Za-z0-9])([1-9][0-9OoIl|SBZG]{2}\s?[0-9OoIl|SBZG]{3})(?![A-Za-z0-9])/g)
+  );
+  for (const m of allLooseMatches) {
+    const before = sanitized.slice(Math.max(0, (m.index ?? 0) - 55), m.index ?? 0);
+    if (findIndianStateInText(before)) {
+      const pin = repairPinDigits(m[1]);
+      if (pin) return pin;
+    }
+  }
+
+  // Pass 3: Clean exact 6-digit standalone PIN code
+  const exactMatch = sanitized.match(/(?<!\d)([1-9]\d{5})(?!\d)/);
+  if (exactMatch) return exactMatch[1];
+
+  return null;
 }
 
 /**

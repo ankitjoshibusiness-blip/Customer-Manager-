@@ -128,7 +128,8 @@ async function extractPdfText(blob: Blob): Promise<string> {
 
 async function runOcrWithTimeout(source: Blob | HTMLCanvasElement, timeoutMs = 30000): Promise<string> {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng+hin+guj');
+  // English-first OCR keeps Aadhaar/PAN numbers, names, addresses, and PIN codes crisp & fast
+  const worker = await createWorker('eng');
   let timer: number | undefined;
   try {
     const recognition = worker.recognize(source).then((result) => result.data.text || '');
@@ -144,7 +145,7 @@ async function runOcrWithTimeout(source: Blob | HTMLCanvasElement, timeoutMs = 3
 
 async function runOcrOnAllPdfPages(blob: Blob, existingText = ''): Promise<string> {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng+hin+guj');
+  const worker = await createWorker('eng');
   const buffer = await blob.arrayBuffer();
   const loadingTask = getDocument({ data: new Uint8Array(buffer) });
   const pdf = await loadingTask.promise;
@@ -647,13 +648,18 @@ async function recognizeWithWorkerTimeout(
   worker: TesseractWorkerLike,
   source: Blob | HTMLCanvasElement,
   timeoutMs = 30000,
-  psm?: '3' | '6'
+  psm?: '3' | '6',
+  charWhitelist = ''
 ): Promise<string> {
-  if (psm && typeof worker.setParameters === 'function') {
+  if (typeof worker.setParameters === 'function') {
+    const params: Record<string, string> = {
+      tessedit_char_whitelist: charWhitelist,
+    };
+    if (psm) params.tessedit_pageseg_mode = psm;
     try {
-      await worker.setParameters({ tessedit_pageseg_mode: psm });
+      await worker.setParameters(params);
     } catch {
-      // Proceed with default PSM if parameter update is unsupported
+      // Proceed with default parameters if unsupported
     }
   }
   let timer: number | undefined;
@@ -682,10 +688,20 @@ async function runFrontCardCropFallback(
   const currentParsed = parseAadhaarDetailsFromText([existingText, ...chunks].join('\n\n'));
   if (currentParsed.name && hasFullUnmaskedAadhaar(currentParsed.aadhaarNumber)) return;
 
-  const frontRegions: CropRegion[] = [
-    { x: 0, y: 0, w: 1, h: 0.54 }, // Top half (Front on top, Back on bottom)
-    { x: 0, y: 0, w: 0.56, h: 1 }, // Left half (Front on left, Back on right)
-  ];
+  const isPortraitOrTall = sourceCanvas.height >= sourceCanvas.width * 0.95;
+
+  // 1. Targeted English Name + DOB + Gender + Front card crops (isolating text right of the passport photo)
+  const frontRegions: CropRegion[] = isPortraitOrTall
+    ? [
+        { x: 0.24, y: 0.06, w: 0.74, h: 0.44 }, // Right of photo on top card (Front+Back stacked)
+        { x: 0, y: 0, w: 1, h: 0.54 }, // Top half (Front on top, Back on bottom)
+        { x: 0, y: 0, w: 0.56, h: 1 }, // Left half (Front on left, Back on right)
+      ]
+    : [
+        { x: 0.24, y: 0.12, w: 0.74, h: 0.72 }, // Right of photo on single-side front card
+        { x: 0, y: 0, w: 0.56, h: 1 }, // Left half (Front+Back side-by-side)
+        { x: 0, y: 0, w: 1, h: 0.56 }, // Top half
+      ];
 
   for (const region of frontRegions) {
     try {
@@ -701,15 +717,41 @@ async function runFrontCardCropFallback(
     }
   }
 
-  // Binarized retry on top half if Name or Aadhaar Number is still missing
+  // 2. Binarized English retry for Name if still missing
   const afterGray = parseAadhaarDetailsFromText([existingText, ...chunks].join('\n\n'));
-  if (!afterGray.name || !hasFullUnmaskedAadhaar(afterGray.aadhaarNumber)) {
+  if (!afterGray.name) {
     try {
-      const binFront = createBinarizedCanvas(cropCanvas(sourceCanvas, { x: 0, y: 0, w: 1, h: 0.54 }, 1300));
-      const binText = await recognizeWithWorkerTimeout(worker, binFront, 20000, '6');
+      const binNameCrop = createBinarizedCanvas(cropCanvas(sourceCanvas, frontRegions[0], 1300));
+      const binText = await recognizeWithWorkerTimeout(worker, binNameCrop, 20000, '6');
       if (binText.trim()) chunks.push(binText.trim());
     } catch {
       // Ignore binarized fallback errors
+    }
+  }
+
+  // 3. Dedicated digits-only OCR pass on Aadhaar number bands if 12-digit Aadhaar number is STILL missing
+  const afterNamePass = parseAadhaarDetailsFromText([existingText, ...chunks].join('\n\n'));
+  if (!hasFullUnmaskedAadhaar(afterNamePass.aadhaarNumber)) {
+    const numberBands: CropRegion[] = isPortraitOrTall
+      ? [
+          { x: 0.08, y: 0.30, w: 0.84, h: 0.26 }, // Bottom of front card (stacked layout)
+          { x: 0.08, y: 0.72, w: 0.84, h: 0.28 }, // Bottom of back card (stacked layout)
+        ]
+      : [
+          { x: 0.08, y: 0.62, w: 0.84, h: 0.36 }, // Bottom of single front card / side-by-side
+        ];
+
+    for (const band of numberBands) {
+      try {
+        const bandCanvas = createBinarizedCanvas(cropCanvas(sourceCanvas, band, 1300));
+        const digitsText = await recognizeWithWorkerTimeout(worker, bandCanvas, 15000, '6', '0123456789 ');
+        if (digitsText.trim()) {
+          chunks.push(digitsText.trim());
+          if (hasFullUnmaskedAadhaar(extractAadhaarNumber(digitsText) ?? undefined)) break;
+        }
+      } catch {
+        // Continue to next number band
+      }
     }
   }
 }
@@ -731,6 +773,7 @@ async function scanUploadedImage(file: File, docType: 'aadhaar' | 'pan'): Promis
 
   const ocrCanvas = createOcrCanvas(rawCanvas);
   const { createWorker } = await import('tesseract.js');
+  // English is scanned as the first and primary OCR language for Aadhaar & PAN
   const worker = (await createWorker('eng')) as unknown as TesseractWorkerLike & {
     terminate: () => Promise<unknown>;
   };
@@ -745,12 +788,13 @@ async function scanUploadedImage(file: File, docType: 'aadhaar' | 'pan'): Promis
         await runFrontCardCropFallback(worker, ocrCanvas, chunks, '');
       }
 
-      // If QR already gave the exact structured Address, skip slow address crop retries
-      if (!(qrAadhaar && hasStrongParsedAddress(qrAadhaar))) {
+      // If QR already gave the exact structured Address + PIN, skip slow address crop retries
+      if (!(qrAadhaar && hasStrongParsedAddress(qrAadhaar) && qrAadhaar.address?.pinCode)) {
         const initialCombined = chunks.join('\n\n');
         const initialParsed = parseAadhaarDetailsFromText(initialCombined);
         const needsCropPass =
           !hasStrongParsedAddress(initialParsed) ||
+          !initialParsed.address?.pinCode ||
           (containsOcrQrNoise(initialCombined) && !initialParsed.address?.houseNo);
 
         if (needsCropPass) {
@@ -927,12 +971,13 @@ async function scanUploadedPdf(
           await runFrontCardCropFallback(worker, ocrPages[0], chunks, embeddedText);
         }
 
-        // Targeted address crop fallback ONLY when QR did NOT decode a strong address
-        if (!(qrAadhaar && hasStrongParsedAddress(qrAadhaar))) {
+        // Targeted address crop fallback ONLY when QR did NOT decode a strong address + PIN
+        if (!(qrAadhaar && hasStrongParsedAddress(qrAadhaar) && qrAadhaar.address?.pinCode)) {
           const fullCombined = [embeddedText, ...chunks].join('\n\n');
           const fullParsed = parseAadhaarDetailsFromText(fullCombined);
           const needsCropPass =
             !hasStrongParsedAddress(fullParsed) ||
+            !fullParsed.address?.pinCode ||
             (containsOcrQrNoise(fullCombined) && !fullParsed.address?.houseNo);
 
           if (needsCropPass) {

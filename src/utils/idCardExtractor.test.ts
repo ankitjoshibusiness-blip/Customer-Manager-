@@ -444,6 +444,30 @@ describe('idCardExtractor', () => {
     expect(reconciled.state).toBe('Gujarat');
   });
 
+  it('extracts Name with leading photo-border pipe/bracket, dot-separated Aadhaar, and OCR-spaced/lookalike PIN code', () => {
+    const validAadhaar = makeValidAadhaar('34567891234');
+    const dotSeparated = validAadhaar.replace(/\s+/g, '.');
+    const ocrSample = `
+      Government of India
+      | Prakashbhai Devjibhai Parmar
+      D08: 12.06.1985
+      Ma1e
+      ${dotSeparated}
+
+      Address:
+      S/O: Devjibhai Parmar
+      12, Patel Society, Station Road
+      Botad, Gujarat - 364 71O
+    `;
+    const parsed = parseAadhaarDetailsFromText(ocrSample);
+    expect(parsed.name).toBe('Prakashbhai Devjibhai Parmar');
+    expect(parsed.fatherName).toBe('Devjibhai Parmar');
+    expect(parsed.aadhaarNumber).toBe(validAadhaar);
+    expect(parsed.address?.houseNo).toBe('12');
+    expect(parsed.address?.street).toBe('Patel Society, Station Road');
+    expect(parsed.address?.pinCode).toBe('364710');
+  });
+
   it('parsePanDetailsFromText extracts PAN number, name, and father name', () => {
     const labeledPan = `
       INCOME TAX DEPARTMENT
