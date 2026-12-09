@@ -19,7 +19,12 @@ import type {
   DocumentChecklistData,
   UploadedDocFile,
 } from '../types/customer';
-import { formatAadhaarNumber, formatPanNumber } from '../utils/idCardExtractor';
+import {
+  formatAadhaarNumber,
+  formatPanNumber,
+  isGarbledOcrToken,
+  reconcileAddressWithPinOffices,
+} from '../utils/idCardExtractor';
 import {
   hasCoApplicantContent,
   isMarriedStatus,
@@ -169,11 +174,20 @@ interface AddressFieldsProps {
   title: string;
   value: AddressDraft;
   onChange: (next: AddressDraft) => void;
+  autoFilledPinStamp?: number;
 }
 
-const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange }) => {
+const AddressFields: React.FC<AddressFieldsProps> = ({
+  title,
+  value,
+  onChange,
+  autoFilledPinStamp = 0,
+}) => {
   const [pinMsg, setPinMsg] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
+  const latestValueRef = useRef<AddressDraft>(value);
+  latestValueRef.current = value;
+  const lastAutoStampRef = useRef<number>(autoFilledPinStamp);
 
   useEffect(() => {
     const pin = value.pinCode.trim();
@@ -182,6 +196,12 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
       setPinLoading(false);
       return;
     }
+    const preferAuthoritative =
+      autoFilledPinStamp > 0 && autoFilledPinStamp !== lastAutoStampRef.current;
+    if (preferAuthoritative) {
+      lastAutoStampRef.current = autoFilledPinStamp;
+    }
+
     let cancelled = false;
     setPinLoading(true);
     setPinMsg('Finding city and address details…');
@@ -190,15 +210,17 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
       .then((json) => {
         if (cancelled) return;
         const result = Array.isArray(json) ? json[0] : null;
-        const office = result?.Status === 'Success' ? result?.PostOffice?.[0] : null;
-        if (office) {
-          onChange({
-            ...value,
-            villageCity: value.villageCity.trim() ? value.villageCity : (office.Name || ''),
-            taluka: value.taluka.trim() ? value.taluka : (office.Block || ''),
-            district: value.district.trim() ? value.district : (office.District || ''),
-            state: value.state.trim() ? value.state : (office.State || ''),
-          });
+        const offices =
+          result?.Status === 'Success' && Array.isArray(result?.PostOffice)
+            ? result.PostOffice
+            : [];
+        if (offices.length > 0) {
+          const reconciled = reconcileAddressWithPinOffices(
+            latestValueRef.current,
+            offices,
+            preferAuthoritative
+          );
+          onChange(reconciled);
           setPinMsg('Address details filled from PIN code');
         } else {
           setPinMsg('PIN code not found. You can enter details manually.');
@@ -214,7 +236,7 @@ const AddressFields: React.FC<AddressFieldsProps> = ({ title, value, onChange })
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value.pinCode]);
+  }, [value.pinCode, autoFilledPinStamp]);
 
   return (
     <div className="space-y-2.5">
@@ -545,6 +567,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   } | null>(null);
   const aadhaarInputRef = useRef<HTMLInputElement>(null);
   const panInputRef = useRef<HTMLInputElement>(null);
+  const [applicantAutoPinStamp, setApplicantAutoPinStamp] = useState(0);
+  const [coAutoPinStamps, setCoAutoPinStamps] = useState<Record<number, number>>({});
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -880,17 +904,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           if (d.address) {
             const parsedAddr = d.address;
             const prevAddr = applicantAddressRef.current;
+            const keepClean = (val: string) => (val.trim() && !isGarbledOcrToken(val) ? val : '');
             const nextAddress: AddressDraft = {
-              houseNo: parsedAddr.houseNo || prevAddr.houseNo,
-              street: parsedAddr.street || prevAddr.street,
-              villageCity: parsedAddr.villageCity || prevAddr.villageCity,
-              taluka: parsedAddr.taluka || prevAddr.taluka,
-              district: parsedAddr.district || prevAddr.district,
-              state: parsedAddr.state || prevAddr.state,
+              houseNo: parsedAddr.houseNo || keepClean(prevAddr.houseNo),
+              street: parsedAddr.street || keepClean(prevAddr.street),
+              villageCity: parsedAddr.villageCity || keepClean(prevAddr.villageCity),
+              taluka: parsedAddr.taluka || keepClean(prevAddr.taluka),
+              district: parsedAddr.district || keepClean(prevAddr.district),
+              state: parsedAddr.state || keepClean(prevAddr.state),
               pinCode: parsedAddr.pinCode || prevAddr.pinCode,
             };
             applicantAddressRef.current = nextAddress;
             setApplicantAddress(nextAddress);
+            setApplicantAutoPinStamp((s) => s + 1);
             if (propertySameAsApplicant) {
               setPropertyAddress(nextAddress);
             }
@@ -901,6 +927,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           }
         } else {
           const coIdx = targetSlot - 1;
+          const keepClean = (val: string) => (val.trim() && !isGarbledOcrToken(val) ? val : '');
           setCoApplicants((prevCo) =>
             prevCo.map((currentCo, idx) => {
               if (idx !== coIdx) return currentCo;
@@ -917,18 +944,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 const parsedAddr = d.address;
                 next.sameAsApplicant = false;
                 next.address = {
-                  houseNo: parsedAddr.houseNo || currentCo.address.houseNo,
-                  street: parsedAddr.street || currentCo.address.street,
-                  villageCity: parsedAddr.villageCity || currentCo.address.villageCity,
-                  taluka: parsedAddr.taluka || currentCo.address.taluka,
-                  district: parsedAddr.district || currentCo.address.district,
-                  state: parsedAddr.state || currentCo.address.state,
+                  houseNo: parsedAddr.houseNo || keepClean(currentCo.address.houseNo),
+                  street: parsedAddr.street || keepClean(currentCo.address.street),
+                  villageCity: parsedAddr.villageCity || keepClean(currentCo.address.villageCity),
+                  taluka: parsedAddr.taluka || keepClean(currentCo.address.taluka),
+                  district: parsedAddr.district || keepClean(currentCo.address.district),
+                  state: parsedAddr.state || keepClean(currentCo.address.state),
                   pinCode: parsedAddr.pinCode || currentCo.address.pinCode,
                 };
               }
               return next;
             })
           );
+          if (d.address) {
+            setCoAutoPinStamps((prev) => ({ ...prev, [coIdx]: (prev[coIdx] || 0) + 1 }));
+          }
           if (d.name) updatedFields.push('Name');
           if (d.fatherName) updatedFields.push("Father's Name");
           if (d.spouseName) updatedFields.push("Spouse's Name");
@@ -1500,6 +1530,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               <AddressFields
                 title="CURRENT ADDRESS • વર્તમાન સરનામું"
                 value={applicantAddress}
+                autoFilledPinStamp={applicantAutoPinStamp}
                 onChange={(updated) => {
                   setApplicantAddress(updated);
                   if (propertySameAsApplicant) {
@@ -2130,6 +2161,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   <AddressFields
                     title="CURRENT ADDRESS • વર્તમાન સરનામું"
                     value={person.address}
+                    autoFilledPinStamp={coAutoPinStamps[idx] || 0}
                     onChange={(updated) =>
                       updateCo(idx, { address: updated, sameAsApplicant: false })
                     }

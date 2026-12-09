@@ -1368,6 +1368,98 @@ jobs:
           print("Android SAF Backup Folder picker bridge installed.")
           PY
 
+      - name: Integrate native Android ML Kit QR Scanner
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          APP_DIR="$PROJECT_DIR/app"
+          python3 - "$APP_DIR" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          app = Path(sys.argv[1])
+          gradle = app / "build.gradle.kts"
+          gtext = gradle.read_text()
+          dep = '    implementation("com.google.mlkit:barcode-scanning:17.3.0")'
+          if "com.google.mlkit:barcode-scanning" not in gtext:
+              if "dependencies {" not in gtext:
+                  raise SystemExit("Could not find dependencies block in app/build.gradle.kts")
+              gtext = gtext.replace("dependencies {", "dependencies {\n" + dep, 1)
+              gradle.write_text(gtext)
+
+          main = app / "src/main/java/com/customermanager/app/MainActivity.kt"
+          source = main.read_text()
+
+          pkg_line = re.search(r"^package .*?$", source, re.M)
+          if not pkg_line:
+              raise SystemExit("Could not find Kotlin package declaration")
+          for item in [
+              "import android.graphics.BitmapFactory",
+              "import com.google.android.gms.tasks.Tasks",
+              "import com.google.mlkit.vision.barcode.BarcodeScannerOptions",
+              "import com.google.mlkit.vision.barcode.BarcodeScanning",
+              "import com.google.mlkit.vision.barcode.common.Barcode",
+              "import com.google.mlkit.vision.common.InputImage",
+              "import java.util.concurrent.TimeUnit",
+          ]:
+              if item not in source:
+                  source = source[:pkg_line.end()] + "\n" + item + source[pkg_line.end():]
+                  pkg_line = re.search(r"^package .*?$", source, re.M)
+
+          qr_bridge_code = '''
+              inner class AndroidQrScanner {
+                  @JavascriptInterface
+                  fun scanQrFromBase64(base64Png: String): String {
+                      if (base64Png.isBlank()) return ""
+                      var bitmap: android.graphics.Bitmap? = null
+                      val options = BarcodeScannerOptions.Builder()
+                          .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                          .build()
+                      val scanner = BarcodeScanning.getClient(options)
+                      return try {
+                          val bytes = Base64.decode(base64Png, Base64.DEFAULT)
+                          bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
+                          val image = InputImage.fromBitmap(bitmap, 0)
+                          val barcodes = Tasks.await(scanner.process(image), 8, TimeUnit.SECONDS)
+                          for (barcode in barcodes) {
+                              val raw = barcode.rawValue
+                              if (!raw.isNullOrBlank()) return raw
+                              val rawBytes = barcode.rawBytes
+                              if (rawBytes != null && rawBytes.isNotEmpty()) {
+                                  val decoded = String(rawBytes, Charsets.UTF_8)
+                                  if (decoded.isNotBlank()) return decoded
+                              }
+                          }
+                          ""
+                      } catch (_: Throwable) {
+                          ""
+                      } finally {
+                          try { scanner.close() } catch (_: Throwable) { }
+                          try { bitmap?.recycle() } catch (_: Throwable) { }
+                      }
+                  }
+              }
+
+          '''
+
+          marker = "    inner class AndroidDownloader {"
+          if "inner class AndroidQrScanner" not in source:
+              if marker not in source:
+                  raise SystemExit("Could not find AndroidDownloader marker for AndroidQrScanner")
+              source = source.replace(marker, qr_bridge_code + marker, 1)
+
+          reg_anchor = '            addJavascriptInterface(AndroidBackupFolder(), "AndroidBackupFolder")'
+          reg_addition = reg_anchor + '\n            addJavascriptInterface(AndroidQrScanner(), "AndroidQrScanner")'
+          if 'addJavascriptInterface(AndroidQrScanner(), "AndroidQrScanner")' not in source:
+              if reg_anchor not in source:
+                  raise SystemExit("Could not find WebView bridge registration anchor for AndroidQrScanner")
+              source = source.replace(reg_anchor, reg_addition, 1)
+
+          main.write_text(source)
+          print("Native Android ML Kit QR Scanner bridge installed.")
+          PY
+
       - name: Add startup crash diagnostics
         run: |
           set -e
@@ -1481,6 +1573,7 @@ jobs:
               "inner class AndroidBiometric",
               "inner class AndroidDialer",
               "inner class AndroidBackupFolder",
+              "inner class AndroidQrScanner",
               "override fun shouldOverrideUrlLoading",
               "inner class AndroidApp",
           ]

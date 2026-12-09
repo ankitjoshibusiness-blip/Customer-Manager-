@@ -123,19 +123,17 @@ export function extractAadhaarNumber(text: string): string | null {
   const verhoeffCandidates: Array<{ digits: string; score: number }> = [];
   const seen = new Set<string>();
 
-  // Match 4-4-4 spaced/hyphenated or contiguous 12-digit numbers starting with 2-9
-  const aadhaarRegex = /(?<!\d)([2-9]\d{3})([\s-]?)(\d{4})\2(\d{4})(?!\d)/g;
-  let match: RegExpExecArray | null;
-  while ((match = aadhaarRegex.exec(sanitized)) !== null) {
-    const sep = match[2];
-    const digits = `${match[1]}${match[3]}${match[4]}`;
-    if (seen.has(digits)) continue;
+  // Match 4-4-4 spaced/hyphenated (allowing variable whitespace) or contiguous 12-digit numbers starting with 2-9
+  const addVerhoeffCandidate = (rawDigits: string, hasSeparator: boolean, matchIndex: number, matchLen: number) => {
+    if (!/^[2-9]\d{11}$/.test(rawDigits)) return;
+    if (seen.has(rawDigits)) return;
     // Reject trivial repeated patterns like 222222222222
-    if (/^(\d)\1{11}$/.test(digits)) continue;
-    seen.add(digits);
+    if (/^(\d)\1{11}$/.test(rawDigits)) return;
+    if (!isValidVerhoeff(rawDigits)) return;
+    seen.add(rawDigits);
 
-    const start = Math.max(0, match.index - 100);
-    const end = Math.min(upper.length, match.index + match[0].length + 60);
+    const start = Math.max(0, matchIndex - 100);
+    const end = Math.min(upper.length, matchIndex + matchLen + 60);
     const context = upper.slice(start, end);
     const nearAadhaarKeyword =
       context.includes('AADHAAR') ||
@@ -147,10 +145,35 @@ export function extractAadhaarNumber(text: string): string | null {
       sanitized.slice(start, end).includes('આધાર') ||
       sanitized.slice(start, end).includes('आधार');
 
-    const score = (sep ? 20 : 0) + (nearAadhaarKeyword ? 40 : 0);
+    const score = (hasSeparator ? 20 : 0) + (nearAadhaarKeyword ? 40 : 0);
+    verhoeffCandidates.push({ digits: rawDigits, score });
+  };
 
-    if (isValidVerhoeff(digits)) {
-      verhoeffCandidates.push({ digits, score });
+  const aadhaarRegex = /(?<!\d)([2-9]\d{3})([\s\-–—]+)?(\d{4})([\s\-–—]+)?(\d{4})(?!\d)/g;
+  let match: RegExpExecArray | null;
+  while ((match = aadhaarRegex.exec(sanitized)) !== null) {
+    const sep1 = Boolean(match[2]);
+    const sep2 = Boolean(match[4]);
+    // Avoid matching partial digit runs when only one side has a separator
+    if (sep1 !== sep2) continue;
+    addVerhoeffCandidate(`${match[1]}${match[3]}${match[5]}`, sep1, match.index, match[0].length);
+  }
+
+  // Pass 2: Repair common OCR digit lookalikes (O->0, I/l/|->1, S->5, B->8) inside 4-4-4 groups,
+  // strictly guarded by Verhoeff checksum validation so false positives are rejected.
+  if (verhoeffCandidates.length === 0) {
+    const fuzzyRegex = /(?<![A-Za-z0-9])([2-9OoIl|SB\d]{4})[\s\-–—]+([0-9OoIl|SB]{4})[\s\-–—]+([0-9OoIl|SB]{4})(?![A-Za-z0-9])/g;
+    while ((match = fuzzyRegex.exec(sanitized)) !== null) {
+      const raw = `${match[1]}${match[2]}${match[3]}`;
+      // Require at least 9 real digits so normal 4-letter English words never get converted
+      const realDigitCount = (raw.match(/\d/g) || []).length;
+      if (realDigitCount < 9) continue;
+      const repaired = raw
+        .replace(/[Oo]/g, '0')
+        .replace(/[Il|]/g, '1')
+        .replace(/S/g, '5')
+        .replace(/B/g, '8');
+      addVerhoeffCandidate(repaired, true, match.index, match[0].length);
     }
   }
 
@@ -160,9 +183,9 @@ export function extractAadhaarNumber(text: string): string | null {
   }
 
   // Final fallback: masked Aadhaar number like "XXXX XXXX 1234"
-  const maskedMatch = sanitized.match(/(?<![A-Za-z0-9])[xX*]{4}[\s-][xX*]{4}[\s-](\d{4})(?!\d)/);
+  const maskedMatch = sanitized.match(/(?<![A-Za-z0-9])[xX*]{4}[\s-]+([xX*]{4})[\s-]+(\d{4})(?!\d)/);
   if (maskedMatch) {
-    return `XXXX XXXX ${maskedMatch[1]}`;
+    return `XXXX XXXX ${maskedMatch[2]}`;
   }
 
   return null;
@@ -310,11 +333,25 @@ const AADHAAR_NOISE_PATTERNS = [
 ];
 
 function cleanNameLine(raw: string): string {
-  return raw
+  // Cut off anything after QR/border punctuation artifacts (e.g. `Maganbhai Patel "aaa aaa` or `Patel | [===]`)
+  const beforeQrJunk = raw.split(/["[\]{}|=<>~_*#@^\\]/)[0] || '';
+  const cleaned = beforeQrJunk
     .replace(/^[^A-Za-z]+/, '')
     .replace(/[^A-Za-z.\s'-]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Drop trailing QR-pattern tokens (e.g. repeated chars like `aaa`, `eee`, `mmm`, or digits)
+  const words = cleaned.split(' ').filter(Boolean);
+  const kept: string[] = [];
+  for (const w of words) {
+    const bare = w.replace(/[^A-Za-z]/g, '');
+    if (!bare) break;
+    if (/^([a-z])\1{2,}$/i.test(bare)) break;
+    if (/\d/.test(w)) break;
+    kept.push(w);
+  }
+  return kept.join(' ').trim();
 }
 
 function isLikelyEnglishPersonName(raw: string): boolean {
@@ -495,6 +532,50 @@ export function containsOcrQrNoise(text: string): boolean {
   return false;
 }
 
+/**
+ * Detects English-OCR gibberish produced when Tesseract (eng) tries to read
+ * Gujarati/Devanagari script or blurry artifacts (e.g. "r Het]: well ofl etsl", "Aes rObiv").
+ */
+export function isGarbledOcrToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return true;
+
+  // Stray brackets, braces, backticks, angle brackets, or tildes never appear in real Indian addresses
+  if (/[\[\]{}<>=~^`\\]/.test(trimmed)) return true;
+
+  // Mid-word colon or semicolon (e.g. "Het]:" or "a:b") outside standard prefixes like "S/O:" / "Plot:"
+  if (/[A-Za-z][\]\)]:|\b[a-z]{1,3}:[a-z]/i.test(trimmed)) return true;
+
+  // Lone lowercase single letter before a capitalized word (e.g. "r Het")
+  if (/^[a-z]\s+[A-Z]/.test(trimmed)) return true;
+
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  let weirdWordCount = 0;
+
+  for (const rawWord of words) {
+    const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+    if (!clean) continue;
+
+    if (isQrGarbageWord(clean)) return true;
+
+    // Internal lowercase->UPPERCASE transition inside a word (e.g. "rObiv", "bOtad") is a classic
+    // English-OCR-misreading-Gujarati-script artifact (skip valid alphanumeric codes like "10A", "B-204").
+    if (/^[A-Za-z]+$/.test(clean) && /[a-z][A-Z]/.test(clean)) {
+      return true;
+    }
+
+    // Impossible English/Indian consonant-cluster endings like "etsl", "edetst", "ofl"
+    if (/^[a-z]{3,}$/.test(clean) && /(?:tsl|tst|fl|bv|gv|dv|kv|pv|tv|wv|zv)$/i.test(clean)) {
+      weirdWordCount++;
+    }
+  }
+
+  if (weirdWordCount >= 2) return true;
+  if (words.length <= 2 && weirdWordCount >= 1) return true;
+
+  return false;
+}
+
 function scoreParsedAddress(addr: ParsedAddressFields): number {
   let score = 0;
   const asciiCount = (v?: string) => (v ? v.replace(/[^A-Za-z]/g, '').length : 0);
@@ -640,12 +721,20 @@ function parseAddressBlock(
       continue;
     }
 
+    // Reject English-OCR gibberish (e.g., Gujarati glyphs misread by English Tesseract)
+    const hasRegionalChars = /[\u0A80-\u0AFF\u0900-\u097F]/.test(token);
+    if (!hasRegionalChars && isGarbledOcrToken(token)) continue;
+
     // Strip embedded trailing "PIN" / "PIN Code" / "State" labels
     const cleanedToken = token
       .replace(/\b(?:pin\s*(?:code)?|state)\s*[:.\-]?$/i, '')
       .replace(/^[\s\-:;]+|[\s\-:;]+$/g, '')
       .trim();
-    if (cleanedToken && cleanedToken.length >= 2) {
+    if (
+      cleanedToken &&
+      cleanedToken.length >= 2 &&
+      (hasRegionalChars || !isGarbledOcrToken(cleanedToken))
+    ) {
       addressTokens.push(cleanedToken);
     }
   }
@@ -681,20 +770,24 @@ function parseAddressBlock(
   return { address, fatherName, spouseName };
 }
 
-function collectAddressCandidates(text: string, lines: string[], detectedName?: string): Array<{ block: string; allowRegional: boolean }> {
-  const candidates: Array<{ block: string; allowRegional: boolean }> = [];
+function collectAddressCandidates(
+  text: string,
+  lines: string[],
+  detectedName?: string
+): Array<{ block: string; allowRegional: boolean; priorityBonus: number }> {
+  const candidates: Array<{ block: string; allowRegional: boolean; priorityBonus: number }> = [];
   const seenBlocks = new Set<string>();
-  const addCandidate = (raw: string, allowRegional = false) => {
+  const addCandidate = (raw: string, allowRegional = false, priorityBonus = 0) => {
     const trimmed = raw.trim();
     if (trimmed.length < 6) return;
     const key = `${allowRegional ? 'R' : 'E'}:${trimmed.slice(0, 120)}`;
     if (seenBlocks.has(key)) return;
     seenBlocks.add(key);
-    candidates.push({ block: trimmed, allowRegional });
+    candidates.push({ block: trimmed, allowRegional, priorityBonus });
   };
 
-  // 1. ALL explicit English "Address:" occurrences (skips instruction sentences like "update your address online")
-  const engAddrRegex = /\b(addr(?:ess|es)?|adrress|addess)\s*[:.\-;]?\s*/gi;
+  // 1. ALL explicit English "Address:" occurrences (including common OCR typos, skipping instruction sentences)
+  const engAddrRegex = /\b(addr(?:ess|es)?|ad[oa]ress|addre[5s]{1,2}|adrress|addess)\s*[:.\-;]?\s*/gi;
   let m: RegExpExecArray | null;
   while ((m = engAddrRegex.exec(text)) !== null) {
     const before = text.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
@@ -703,7 +796,7 @@ function collectAddressCandidates(text: string, lines: string[], detectedName?: 
       continue;
     }
     const slice = text.slice(m.index + m[0].length, m.index + m[0].length + 460);
-    addCandidate(slice, false);
+    addCandidate(slice, false, 25);
   }
 
   // 2. ALL S/O, D/O, W/O, C/O occurrences (including OCR S/0, W/0, SIO, WIO)
@@ -711,7 +804,7 @@ function collectAddressCandidates(text: string, lines: string[], detectedName?: 
   while ((m = relRegex.exec(text)) !== null) {
     const startIdx = m.index + (m[0].length - m[1].length);
     const slice = text.slice(startIdx, startIdx + 460);
-    addCandidate(slice, false);
+    addCandidate(slice, false, 20);
   }
 
   // 3. ALL 6-digit PIN code or Indian State line anchors (handles bilingual cards where Gujarati PIN comes first & English PIN comes second!)
@@ -732,8 +825,11 @@ function collectAddressCandidates(text: string, lines: string[], detectedName?: 
       collected.unshift(cur);
     }
     if (collected.length > 0) {
-      addCandidate(collected.join('\n'), false);
-      addCandidate(collected.join('\n'), true);
+      const joined = collected.join('\n');
+      addCandidate(joined, false, 0);
+      if (/[\u0A80-\u0AFF\u0900-\u097F]/.test(joined)) {
+        addCandidate(joined, true, 0);
+      }
     }
   }
 
@@ -741,7 +837,7 @@ function collectAddressCandidates(text: string, lines: string[], detectedName?: 
   const regionalAddrRegex = /(?:સરનામું|પતા|पता)\s*[:.\-;]?\s*/gi;
   while ((m = regionalAddrRegex.exec(text)) !== null) {
     const slice = text.slice(m.index + m[0].length, m.index + m[0].length + 420);
-    addCandidate(slice, true);
+    addCandidate(slice, true, 5);
   }
 
   return candidates;
@@ -781,10 +877,10 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
     }
   }
 
-  // Strategy B: Line(s) directly above DOB / Year of Birth line (standard Aadhaar front)
+  // Strategy B: Line(s) directly above DOB / Year of Birth / DD/MM/YYYY birth date line (standard Aadhaar front)
   if (!result.name) {
     const dobIdx = lines.findIndex((l) =>
-      /\b(dob|date\s+of\s+birth|year\s+of\s+birth|yob)\b|જન્મ|जन्म/i.test(l)
+      /\b(d[o0]b|date\s+of\s+birth|year\s+of\s+birth|y[o0]b)\b|જન્મ|जन्म|\b\d{2}[\/\-]\d{2}[\/\-](?:19|20)\d{2}\b/i.test(l)
     );
     if (dobIdx > 0) {
       for (let i = dobIdx - 1; i >= Math.max(0, dobIdx - 4); i--) {
@@ -824,6 +920,19 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
     }
   }
 
+  // Strategy E: Line above MALE / FEMALE gender line if DOB was blurred out
+  if (!result.name) {
+    const genderIdx = lines.findIndex((l) => /\b(male|female|transgender)\b/i.test(l));
+    if (genderIdx > 0) {
+      for (let i = genderIdx - 1; i >= Math.max(0, genderIdx - 5); i--) {
+        if (isLikelyEnglishPersonName(lines[i])) {
+          result.name = cleanNameLine(lines[i]);
+          break;
+        }
+      }
+    }
+  }
+
   // 2. Scan lines for explicit S/O, D/O, W/O, C/O even if outside Address block
   for (const line of lines) {
     const rel = extractRelativeFromSegment(line);
@@ -844,8 +953,11 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
     const parsed = parseAddressBlock(cand.block, cand.allowRegional);
     const hasAnyAddress = Object.values(parsed.address).some((v) => Boolean(v && v.trim()));
     if (!hasAnyAddress) continue;
-    // Prefer English candidates over regional-only candidates when scores are comparable
-    const score = scoreParsedAddress(parsed.address) + (cand.allowRegional ? 0 : 15);
+    // Prefer English & explicitly anchored ("Address:", "S/O") candidates over noisy unanchored blocks
+    const score =
+      scoreParsedAddress(parsed.address) +
+      (cand.allowRegional ? 0 : 15) +
+      cand.priorityBonus;
     if (!best || score > best.score) {
       best = { score, parsed };
     }
@@ -867,6 +979,180 @@ export function parseAadhaarDetailsFromText(rawText: string): ParsedAadhaarDetai
   }
 
   return result;
+}
+
+/**
+ * Merges QR-decoded Aadhaar fields (100% authoritative for Name, Care-of, and Address)
+ * with PDF/OCR-extracted fields (which provide the full 12-digit Aadhaar Number & Mobile).
+ */
+export function mergeAadhaarDetails(
+  qrDetails: ParsedAadhaarDetails | null | undefined,
+  textDetails: ParsedAadhaarDetails | null | undefined
+): ParsedAadhaarDetails {
+  if (!qrDetails) return textDetails ?? {};
+  if (!textDetails) return qrDetails;
+
+  const isFullUnmasked = (num?: string) => Boolean(num && /^\d{4}\s\d{4}\s\d{4}$/.test(num.trim()));
+  const mergedAadhaarNumber = isFullUnmasked(qrDetails.aadhaarNumber)
+    ? qrDetails.aadhaarNumber
+    : isFullUnmasked(textDetails.aadhaarNumber)
+      ? textDetails.aadhaarNumber
+      : qrDetails.aadhaarNumber || textDetails.aadhaarNumber;
+
+  const mergedAddress: ParsedAddressFields | undefined =
+    qrDetails.address || textDetails.address
+      ? {
+          houseNo: qrDetails.address?.houseNo || textDetails.address?.houseNo,
+          street: qrDetails.address?.street || textDetails.address?.street,
+          villageCity: qrDetails.address?.villageCity || textDetails.address?.villageCity,
+          taluka: qrDetails.address?.taluka || textDetails.address?.taluka,
+          district: qrDetails.address?.district || textDetails.address?.district,
+          state: qrDetails.address?.state || textDetails.address?.state,
+          pinCode: qrDetails.address?.pinCode || textDetails.address?.pinCode,
+        }
+      : undefined;
+
+  return {
+    name: qrDetails.name || textDetails.name,
+    fatherName: qrDetails.fatherName || textDetails.fatherName,
+    spouseName: qrDetails.spouseName || textDetails.spouseName,
+    aadhaarNumber: mergedAadhaarNumber,
+    mobile: qrDetails.mobile || textDetails.mobile,
+    address: mergedAddress,
+  };
+}
+
+export interface PinPostOfficeInfo {
+  Name?: string;
+  Block?: string;
+  District?: string;
+  State?: string;
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const curr = [i];
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+/**
+ * Reconciles OCR-extracted address fields with authoritative India Post PIN-code records.
+ * Fixes OCR misreads in State, District, Taluka, and Village/City (e.g. "Bats" -> "Botad",
+ * "Aes rObiv" -> "Botad") while preserving valid street/house details.
+ */
+export function reconcileAddressWithPinOffices<
+  T extends {
+    houseNo: string;
+    street: string;
+    villageCity: string;
+    taluka: string;
+    district: string;
+    state: string;
+    pinCode: string;
+  },
+>(addr: T, offices: PinPostOfficeInfo[], preferAuthoritativeDistrict = false): T {
+  if (!Array.isArray(offices) || offices.length === 0) return addr;
+  const primary = offices[0];
+  const officialState = (primary.State || '').trim();
+  const officialDistrict = (primary.District || '').trim();
+  const officialTaluka = (primary.Block && primary.Block !== 'NA' ? primary.Block : '').trim();
+  const cleanOfficeName = (raw: string) =>
+    raw.replace(/\s+(?:H\.?O\.?|S\.?O\.?|B\.?O\.?|M\.?D\.?G\.?|G\.?P\.?O\.?)$/i, '').trim();
+  const officialNames = Array.from(
+    new Set(
+      offices
+        .map((o) => cleanOfficeName((o.Name || '').trim()))
+        .filter(Boolean)
+    )
+  );
+
+  // Clean street/house if they somehow contain OCR garbage
+  const cleanStreet = addr.street.trim() && !isGarbledOcrToken(addr.street) ? addr.street : '';
+
+  // State: fill if empty or garbled (or always trust PIN when reconciling fresh OCR)
+  const nextState =
+    officialState && (preferAuthoritativeDistrict || !addr.state.trim() || isGarbledOcrToken(addr.state))
+      ? officialState
+      : addr.state;
+
+  // District: preserve if clean and matches the PIN's official district, taluka, or post office
+  // (important for newly-formed Indian districts like Botad / Morbi where older India Post APIs still return the parent district).
+  const validDistrictNames = new Set(
+    [officialDistrict, officialTaluka, ...officialNames].filter(Boolean).map((s) => s.toLowerCase())
+  );
+  const currentDistrict = addr.district.trim();
+  const isCurrentDistrictKnownForPin =
+    Boolean(currentDistrict) &&
+    !isGarbledOcrToken(currentDistrict) &&
+    validDistrictNames.has(currentDistrict.toLowerCase());
+  const nextDistrict = isCurrentDistrictKnownForPin
+    ? currentDistrict
+    : officialDistrict &&
+        (preferAuthoritativeDistrict || !currentDistrict || isGarbledOcrToken(currentDistrict))
+      ? officialDistrict
+      : addr.district;
+
+  // Taluka: fill if empty or garbled
+  const nextTaluka =
+    officialTaluka && (!addr.taluka.trim() || isGarbledOcrToken(addr.taluka))
+      ? officialTaluka
+      : addr.taluka;
+
+  // Village / City: fuzzy-snap OCR typos (e.g., "Bats" or "Botao" -> "Botad") against all offices for this PIN
+  let nextVillage = addr.villageCity.trim();
+  if (!nextVillage || isGarbledOcrToken(nextVillage)) {
+    nextVillage = officialNames[0] || officialDistrict || '';
+  } else if (officialNames.length > 0 || officialDistrict) {
+    const lowerVillage = nextVillage.toLowerCase();
+    const candidates = Array.from(
+      new Set([...officialNames, officialTaluka, officialDistrict].filter(Boolean))
+    );
+    const exactMatch = candidates.find((n) => n.toLowerCase() === lowerVillage);
+    if (exactMatch) {
+      nextVillage = exactMatch;
+    } else if (preferAuthoritativeDistrict) {
+      // Find closest PostOffice / Taluka / District match (handles "Bats" -> "Botad", "Rajla" -> "Rajula")
+      let bestMatch: { name: string; dist: number } | null = null;
+      for (const cand of candidates) {
+        const lowerCand = cand.toLowerCase();
+        const d = levenshteinDistance(lowerVillage, lowerCand);
+        const sameFirst = lowerVillage.length >= 3 && lowerVillage[0] === lowerCand[0];
+        const maxDist = sameFirst
+          ? Math.max(2, Math.ceil(lowerCand.length * 0.6))
+          : lowerCand.length <= 5
+            ? 2
+            : 3;
+        if (d <= maxDist && (!bestMatch || d < bestMatch.dist)) {
+          bestMatch = { name: cand, dist: d };
+        }
+      }
+      if (bestMatch) {
+        nextVillage = bestMatch.name;
+      } else if (nextVillage.length <= 3) {
+        nextVillage = officialNames[0] || officialDistrict || nextVillage;
+      }
+    }
+  }
+
+  return {
+    ...addr,
+    street: cleanStreet,
+    villageCity: nextVillage,
+    taluka: nextTaluka,
+    district: nextDistrict,
+    state: nextState,
+  };
 }
 
 /**
