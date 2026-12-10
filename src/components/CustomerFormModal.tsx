@@ -22,8 +22,6 @@ import type {
 import {
   formatAadhaarNumber,
   formatPanNumber,
-  isGarbledOcrToken,
-  reconcileAddressWithPinOffices,
 } from '../utils/idCardExtractor';
 import {
   hasCoApplicantContent,
@@ -174,20 +172,17 @@ interface AddressFieldsProps {
   title: string;
   value: AddressDraft;
   onChange: (next: AddressDraft) => void;
-  autoFilledPinStamp?: number;
 }
 
 const AddressFields: React.FC<AddressFieldsProps> = ({
   title,
   value,
   onChange,
-  autoFilledPinStamp = 0,
 }) => {
   const [pinMsg, setPinMsg] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
   const latestValueRef = useRef<AddressDraft>(value);
   latestValueRef.current = value;
-  const lastAutoStampRef = useRef<number>(autoFilledPinStamp);
 
   useEffect(() => {
     const pin = value.pinCode.trim();
@@ -195,11 +190,6 @@ const AddressFields: React.FC<AddressFieldsProps> = ({
       setPinMsg('');
       setPinLoading(false);
       return;
-    }
-    const preferAuthoritative =
-      autoFilledPinStamp > 0 && autoFilledPinStamp !== lastAutoStampRef.current;
-    if (preferAuthoritative) {
-      lastAutoStampRef.current = autoFilledPinStamp;
     }
 
     let cancelled = false;
@@ -215,12 +205,32 @@ const AddressFields: React.FC<AddressFieldsProps> = ({
             ? result.PostOffice
             : [];
         if (offices.length > 0) {
-          const reconciled = reconcileAddressWithPinOffices(
-            latestValueRef.current,
-            offices,
-            preferAuthoritative
-          );
-          onChange(reconciled);
+          const primaryOffice =
+            offices.find(
+              (o: { Name?: string; BranchType?: string }) =>
+                /head\s+post\s+office/i.test(String(o?.BranchType || '')) ||
+                /\bH\.?O\.?$/i.test(String(o?.Name || ''))
+            ) ||
+            offices.find((o: { BranchType?: string }) =>
+              /sub\s+post\s+office/i.test(String(o?.BranchType || ''))
+            ) ||
+            offices[0];
+          const cleanOfficeName = String(primaryOffice?.Name || '')
+            .replace(/\s+(?:H\.?O\.?|S\.?O\.?|B\.?O\.?|G\.?P\.?O\.?)$/i, '')
+            .trim();
+          const rawBlock = String(primaryOffice?.Block || '').trim();
+          const cleanTaluka = rawBlock && !/^n\/?a$/i.test(rawBlock) ? rawBlock : '';
+          const cleanDistrict = String(primaryOffice?.District || '').trim();
+          const cleanState = String(primaryOffice?.State || '').trim();
+
+          const cur = latestValueRef.current;
+          onChange({
+            ...cur,
+            villageCity: cur.villageCity.trim() || cleanOfficeName,
+            taluka: cur.taluka.trim() || cleanTaluka,
+            district: cur.district.trim() || cleanDistrict,
+            state: cur.state.trim() || cleanState,
+          });
           setPinMsg('Address details filled from PIN code');
         } else {
           setPinMsg('PIN code not found. You can enter details manually.');
@@ -236,7 +246,7 @@ const AddressFields: React.FC<AddressFieldsProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value.pinCode, autoFilledPinStamp]);
+  }, [value.pinCode]);
 
   return (
     <div className="space-y-2.5">
@@ -567,8 +577,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   } | null>(null);
   const aadhaarInputRef = useRef<HTMLInputElement>(null);
   const panInputRef = useRef<HTMLInputElement>(null);
-  const [applicantAutoPinStamp, setApplicantAutoPinStamp] = useState(0);
-  const [coAutoPinStamps, setCoAutoPinStamps] = useState<Record<number, number>>({});
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -884,107 +892,46 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             setName(d.name);
             updatedFields.push('Name');
           }
-          if (d.fatherName) {
-            setFatherName(d.fatherName);
-            updatedFields.push("Father's Name");
-          }
-          if (d.spouseName) {
-            setSpouseName(d.spouseName);
-            setMaritalStatus((prev) => (prev ? prev : 'Married'));
-            updatedFields.push("Spouse's Name");
-          }
           if (d.aadhaarNumber) {
             setAadhaarNumber(formatAadhaarNumber(d.aadhaarNumber));
             updatedFields.push('Aadhaar No.');
           }
-          if (d.mobile && !mobile.trim()) {
-            setMobile(d.mobile);
-            updatedFields.push('Mobile');
-          }
-          if (d.address) {
-            const parsedAddr = d.address;
-            const prevAddr = applicantAddressRef.current;
-            const keepClean = (val: string) => (val.trim() && !isGarbledOcrToken(val) ? val : '');
+          if (d.pinCode) {
             const nextAddress: AddressDraft = {
-              houseNo: parsedAddr.houseNo || keepClean(prevAddr.houseNo),
-              street: parsedAddr.street || keepClean(prevAddr.street),
-              villageCity: parsedAddr.villageCity || keepClean(prevAddr.villageCity),
-              taluka: parsedAddr.taluka || keepClean(prevAddr.taluka),
-              district: parsedAddr.district || keepClean(prevAddr.district),
-              state: parsedAddr.state || keepClean(prevAddr.state),
-              pinCode: parsedAddr.pinCode || prevAddr.pinCode,
+              ...applicantAddressRef.current,
+              pinCode: d.pinCode,
             };
             applicantAddressRef.current = nextAddress;
             setApplicantAddress(nextAddress);
-            setApplicantAutoPinStamp((s) => s + 1);
             if (propertySameAsApplicant) {
               setPropertyAddress(nextAddress);
             }
             setCoApplicants((prevCo) =>
               prevCo.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
             );
-            const hasLocality = Boolean(
-              parsedAddr.houseNo ||
-                parsedAddr.street ||
-                parsedAddr.villageCity ||
-                parsedAddr.taluka ||
-                parsedAddr.district ||
-                parsedAddr.state
-            );
-            if (hasLocality) updatedFields.push('Address');
-            if (parsedAddr.pinCode) updatedFields.push('PIN Code');
+            updatedFields.push('PIN Code');
           }
         } else {
           const coIdx = targetSlot - 1;
-          const keepClean = (val: string) => (val.trim() && !isGarbledOcrToken(val) ? val : '');
           setCoApplicants((prevCo) =>
             prevCo.map((currentCo, idx) => {
               if (idx !== coIdx) return currentCo;
               const next: CoApplicantDraft = { ...currentCo };
               if (d.name) next.name = d.name;
-              if (d.fatherName) next.fatherName = d.fatherName;
-              if (d.spouseName) {
-                next.spouseName = d.spouseName;
-                if (!currentCo.maritalStatus) next.maritalStatus = 'Married';
-              }
               if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
-              if (d.mobile && !currentCo.mobile.trim()) next.mobile = d.mobile;
-              if (d.address) {
-                const parsedAddr = d.address;
+              if (d.pinCode) {
                 next.sameAsApplicant = false;
                 next.address = {
-                  houseNo: parsedAddr.houseNo || keepClean(currentCo.address.houseNo),
-                  street: parsedAddr.street || keepClean(currentCo.address.street),
-                  villageCity: parsedAddr.villageCity || keepClean(currentCo.address.villageCity),
-                  taluka: parsedAddr.taluka || keepClean(currentCo.address.taluka),
-                  district: parsedAddr.district || keepClean(currentCo.address.district),
-                  state: parsedAddr.state || keepClean(currentCo.address.state),
-                  pinCode: parsedAddr.pinCode || currentCo.address.pinCode,
+                  ...currentCo.address,
+                  pinCode: d.pinCode,
                 };
               }
               return next;
             })
           );
-          if (d.address) {
-            setCoAutoPinStamps((prev) => ({ ...prev, [coIdx]: (prev[coIdx] || 0) + 1 }));
-          }
           if (d.name) updatedFields.push('Name');
-          if (d.fatherName) updatedFields.push("Father's Name");
-          if (d.spouseName) updatedFields.push("Spouse's Name");
           if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
-          if (d.mobile && !coApplicants[coIdx]?.mobile.trim()) updatedFields.push('Mobile');
-          if (d.address) {
-            const hasLocality = Boolean(
-              d.address.houseNo ||
-                d.address.street ||
-                d.address.villageCity ||
-                d.address.taluka ||
-                d.address.district ||
-                d.address.state
-            );
-            if (hasLocality) updatedFields.push('Address');
-            if (d.address.pinCode) updatedFields.push('PIN Code');
-          }
+          if (d.pinCode) updatedFields.push('PIN Code');
         }
       } else if (docType === 'pan' && scanned.pan) {
         const d = scanned.pan;
@@ -1026,15 +973,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       }
 
       if (updatedFields.length > 0) {
-        const missingAddressHint =
-          docType === 'aadhaar' &&
-          !updatedFields.includes('Address') &&
-          !updatedFields.includes('PIN Code')
-            ? ' (Upload back side too to auto-fill Address)'
+        const missingPinHint =
+          docType === 'aadhaar' && !updatedFields.includes('PIN Code')
+            ? ' (Upload back side too to auto-fill PIN Code)'
             : '';
         setIdUploadStatus({
           kind: 'success',
-          message: `Fetched from ${docTitle}: ${updatedFields.join(', ')}${missingAddressHint}`,
+          message: `Fetched from ${docTitle}: ${updatedFields.join(', ')}${missingPinHint}`,
         });
       } else {
         setIdUploadStatus({
@@ -1552,7 +1497,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               <AddressFields
                 title="CURRENT ADDRESS • વર્તમાન સરનામું"
                 value={applicantAddress}
-                autoFilledPinStamp={applicantAutoPinStamp}
                 onChange={(updated) => {
                   setApplicantAddress(updated);
                   if (propertySameAsApplicant) {
@@ -2183,7 +2127,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   <AddressFields
                     title="CURRENT ADDRESS • વર્તમાન સરનામું"
                     value={person.address}
-                    autoFilledPinStamp={coAutoPinStamps[idx] || 0}
                     onChange={(updated) =>
                       updateCo(idx, { address: updated, sameAsApplicant: false })
                     }
