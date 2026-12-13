@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 import { formatFileSize } from '../utils/mediaCompression';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   IDENTITY_ZOOM_TRANSFORM,
   applyPanGesture,
@@ -149,6 +150,11 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [currentIndex, urls.length, changePhoto, onClose, zoomBy]);
+
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    onClose();
+    return true;
+  });
 
   if (!currentUrl) return null;
 
@@ -509,6 +515,11 @@ export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose
     };
   }, [onClose]);
 
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    onClose();
+    return true;
+  });
+
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
@@ -814,6 +825,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, zoomBy]);
+
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    onClose();
+    return true;
+  });
 
   const handleStagePointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if (!isImage) return;

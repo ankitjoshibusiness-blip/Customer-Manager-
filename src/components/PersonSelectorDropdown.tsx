@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { getCustomerInitials } from '../utils/customerFilter';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 export interface PersonSelectorOption {
   value: number;
@@ -57,22 +58,23 @@ export const PersonSelectorDropdown: React.FC<PersonSelectorDropdownProps> = ({
       }
     };
 
-    const handleAndroidBack = (event: Event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setOpen(false);
-    };
-
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('androidback', handleAndroidBack, true);
 
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('androidback', handleAndroidBack, true);
     };
   }, [open]);
+
+  useBackHandler(
+    BACK_PRIORITY.DROPDOWN,
+    () => {
+      setOpen(false);
+      return true;
+    },
+    open
+  );
 
   if (!selectedOption) return null;
 

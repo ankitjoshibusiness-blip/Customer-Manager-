@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   Download,
@@ -19,6 +19,7 @@ import {
   renderIconSpecToBlob,
   type LauncherMaskShape,
 } from '../utils/launcherIcon';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 interface LauncherLogoModalProps {
   onDismiss: () => void;
@@ -39,15 +40,10 @@ export const LauncherLogoModal: React.FC<LauncherLogoModalProps> = ({ onDismiss 
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      onDismiss();
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [onDismiss]);
+  useBackHandler(BACK_PRIORITY.MODAL, () => {
+    onDismiss();
+    return true;
+  });
 
   const handleDownloadSingle = async (size: 512 | 192) => {
     const key = size === 512 ? 'png512' : 'png192';

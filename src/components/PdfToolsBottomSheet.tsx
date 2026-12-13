@@ -28,6 +28,7 @@ import {
   wheelHsvToPoint,
   type ColorGradientSpec,
 } from '../utils/pdfColorStudio';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 export type PdfEditorTool = 'hand' | 'pen' | 'highlight' | 'text' | 'signature';
 export type PdfFontKey =
@@ -114,6 +115,15 @@ export const PdfToolsBottomSheet: React.FC<Props> = ({
 
   const wheelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wheelDraggingRef = useRef(false);
+
+  useBackHandler(
+    BACK_PRIORITY.VIEWER_SHEET,
+    () => {
+      onClose();
+      return true;
+    },
+    open
+  );
 
   // Sync mount/unmount with smooth slide-up (open) and slide-down (close) animation
   useEffect(() => {

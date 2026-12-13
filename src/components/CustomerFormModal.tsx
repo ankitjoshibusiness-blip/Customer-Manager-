@@ -1,13 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
-  Camera,
-  CheckCircle2,
-  CreditCard,
-  FileText,
   Loader2,
   Trash2,
-  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -39,6 +34,12 @@ import { scanIdentityDetailsFromFiles } from '../services/idDocScanner';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { PersonPhotoUploadCard } from './PersonPhotoUploadCard';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
+import {
+  QuickIdUploadPanel,
+  type QuickIdDocType,
+  type QuickIdUploadStatus,
+} from './QuickIdUploadPanel';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 interface CustomerFormModalProps {
   initial: Customer | null;
@@ -571,15 +572,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [checklistDraft, setChecklistDraft] = useState<DocumentChecklistData>(
     () => saved.documentChecklist ?? {}
   );
-  const [idUploadBusy, setIdUploadBusy] = useState<'aadhaar_front' | 'aadhaar_back' | 'pan' | null>(null);
-  const [idUploadStatus, setIdUploadStatus] = useState<{
-    kind: 'success' | 'info' | 'error';
-    message: string;
-  } | null>(null);
-  const [scannerTarget, setScannerTarget] = useState<'aadhaar_front' | 'aadhaar_back' | 'pan' | null>(null);
-  const aadhaarFrontInputRef = useRef<HTMLInputElement>(null);
-  const aadhaarBackInputRef = useRef<HTMLInputElement>(null);
-  const panInputRef = useRef<HTMLInputElement>(null);
+  const [idUploadBusy, setIdUploadBusy] = useState<QuickIdDocType | null>(null);
+  const [idUploadStatus, setIdUploadStatus] = useState<QuickIdUploadStatus | null>(null);
+  const [scannerTarget, setScannerTarget] = useState<QuickIdDocType | null>(null);
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -614,17 +609,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     };
   }, [photoUri, coApplicants]);
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (scannerTarget !== null || photoCropRequest !== null) return; // Nested modal handles its own Android Back event
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
-      else onDismiss();
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [scannerTarget, photoCropRequest, selectedTab, onDismiss]);
+  useBackHandler(BACK_PRIORITY.MODAL, () => {
+    if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
+    else onDismiss();
+    return true;
+  });
 
   const isEmailValid = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
@@ -836,47 +825,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   const getUploadedCountForSlot = (
     slotIdx: number,
-    docKey: 'aadhaar_front' | 'aadhaar_back' | 'pan'
+    docKey: QuickIdDocType
   ): number => {
     const bucket = checklistDraft[`person_${slotIdx}`];
-    if (docKey === 'pan') {
-      const files = bucket?.['files_PAN Card'];
-      return Array.isArray(files) ? files.length : 0;
-    }
-    const rawFiles = bucket?.['files_Aadhaar Card'];
-    if (!Array.isArray(rawFiles)) return 0;
-    const files = rawFiles as UploadedDocFile[];
-    const pattern = docKey === 'aadhaar_front' ? /\bfront\b/i : /\bback\b/i;
-    return files.filter((f) => pattern.test(f.source || '') || pattern.test(f.name || '')).length;
+    const filesKey = docKey === 'pan' ? 'files_PAN Card' : 'files_Aadhaar Card';
+    const files = bucket?.[filesKey];
+    return Array.isArray(files) ? files.length : 0;
   };
 
-  const getIdDocMeta = (docType: 'aadhaar_front' | 'aadhaar_back' | 'pan') => {
-    if (docType === 'aadhaar_front') {
+  const getIdDocMeta = (docType: QuickIdDocType) => {
+    if (docType === 'aadhaar') {
       return {
         checklistTitle: 'Aadhaar Card' as const,
-        displayLabel: 'Aadhaar Front',
-        sideTag: 'Front',
-        filePrefix: 'Aadhaar_Front',
-      };
-    }
-    if (docType === 'aadhaar_back') {
-      return {
-        checklistTitle: 'Aadhaar Card' as const,
-        displayLabel: 'Aadhaar Back',
-        sideTag: 'Back',
-        filePrefix: 'Aadhaar_Back',
+        displayLabel: 'Aadhaar Card',
+        filePrefix: 'Aadhaar_Card',
       };
     }
     return {
       checklistTitle: 'PAN Card' as const,
       displayLabel: 'PAN Card',
-      sideTag: '',
       filePrefix: 'PAN_Card',
     };
   };
 
   const handleIdDocumentFiles = async (
-    docType: 'aadhaar_front' | 'aadhaar_back' | 'pan',
+    docType: QuickIdDocType,
     files: File[],
     sourceLabel: 'Imported' | 'Google Scanner' = 'Imported'
   ) => {
@@ -886,7 +859,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     const meta = getIdDocMeta(docType);
     const filesKey = `files_${meta.checklistTitle}`;
     const bucketKey = `person_${targetSlot}`;
-    const entrySource = meta.sideTag ? `${sourceLabel} (${meta.sideTag})` : sourceLabel;
 
     setIdUploadBusy(docType);
     setIdUploadStatus(null);
@@ -905,7 +877,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         savedEntries.push({
           uri,
           name: safeName,
-          source: entrySource,
+          source: sourceLabel,
         });
       }
 
@@ -924,11 +896,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         };
       });
 
-      // 2. Scan and extract strictly the fields for this side/document
+      // 2. Scan and extract fields (Aadhaar: Name + Aadhaar No. + PIN Code; PAN: Father's Name)
       const scanned = await scanIdentityDetailsFromFiles(files, docType);
       const updatedFields: string[] = [];
 
-      if (docType === 'aadhaar_front' && scanned.aadhaar) {
+      if (docType === 'aadhaar' && scanned.aadhaar) {
         const d = scanned.aadhaar;
         if (targetSlot === 0) {
           if (d.name) {
@@ -939,24 +911,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             setAadhaarNumber(formatAadhaarNumber(d.aadhaarNumber));
             updatedFields.push('Aadhaar No.');
           }
-        } else {
-          const coIdx = targetSlot - 1;
-          setCoApplicants((prevCo) =>
-            prevCo.map((currentCo, idx) => {
-              if (idx !== coIdx) return currentCo;
-              const next: CoApplicantDraft = { ...currentCo };
-              if (d.name) next.name = d.name;
-              if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
-              return next;
-            })
-          );
-          if (d.name) updatedFields.push('Name');
-          if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
-        }
-      } else if (docType === 'aadhaar_back' && scanned.aadhaar) {
-        const d = scanned.aadhaar;
-        if (d.pinCode) {
-          if (targetSlot === 0) {
+          if (d.pinCode) {
             const nextAddress: AddressDraft = {
               ...applicantAddressRef.current,
               pinCode: d.pinCode,
@@ -969,23 +924,29 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             setCoApplicants((prevCo) =>
               prevCo.map((co) => (co.sameAsApplicant ? { ...co, address: nextAddress } : co))
             );
-          } else {
-            const coIdx = targetSlot - 1;
-            setCoApplicants((prevCo) =>
-              prevCo.map((currentCo, idx) => {
-                if (idx !== coIdx) return currentCo;
-                return {
-                  ...currentCo,
-                  sameAsApplicant: false,
-                  address: {
-                    ...currentCo.address,
-                    pinCode: d.pinCode || currentCo.address.pinCode,
-                  },
-                };
-              })
-            );
+            updatedFields.push('PIN Code');
           }
-          updatedFields.push('PIN Code');
+        } else {
+          const coIdx = targetSlot - 1;
+          setCoApplicants((prevCo) =>
+            prevCo.map((currentCo, idx) => {
+              if (idx !== coIdx) return currentCo;
+              const next: CoApplicantDraft = { ...currentCo };
+              if (d.name) next.name = d.name;
+              if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
+              if (d.pinCode) {
+                next.sameAsApplicant = false;
+                next.address = {
+                  ...currentCo.address,
+                  pinCode: d.pinCode,
+                };
+              }
+              return next;
+            })
+          );
+          if (d.name) updatedFields.push('Name');
+          if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
+          if (d.pinCode) updatedFields.push('PIN Code');
         }
       } else if (docType === 'pan' && scanned.pan) {
         const d = scanned.pan;
@@ -1022,7 +983,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   };
 
   const handleIdDocumentUpload = async (
-    docType: 'aadhaar_front' | 'aadhaar_back' | 'pan',
+    docType: QuickIdDocType,
     fileList: FileList | null
   ) => {
     const files = fileList ? Array.from(fileList) : [];
@@ -1032,8 +993,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   const loanOptions = loanType && !LOAN_TYPES.includes(loanType) ? [loanType, ...LOAN_TYPES] : LOAN_TYPES;
   const activeSlotRole = getPersonRoleInfo(selectedTab, primaryApplicantIndex);
-  const aadhaarFrontUploadedCount = getUploadedCountForSlot(selectedTab, 'aadhaar_front');
-  const aadhaarBackUploadedCount = getUploadedCountForSlot(selectedTab, 'aadhaar_back');
+  const aadhaarUploadedCount = getUploadedCountForSlot(selectedTab, 'aadhaar');
   const panUploadedCount = getUploadedCountForSlot(selectedTab, 'pan');
 
   return (
@@ -1099,249 +1059,20 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {/* Quick Aadhaar & PAN Upload with Auto-Fill */}
-          <div
-            data-testid="form-id-upload-bar"
-            className="p-3 rounded-xl bg-white border border-[#E4E7EC] shadow-xs space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Upload className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
-                <p className="text-xs font-bold text-[#0F172A] truncate">
-                  Quick ID Upload & Auto-Fill
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-[#667085] shrink-0">
-                {activeSlotRole.isPrimary ? 'Applicant' : `Co-applicant ${activeSlotRole.coNumber}`}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <input
-                ref={aadhaarFrontInputRef}
-                type="file"
-                accept="image/*,application/pdf"
-                data-testid="form-upload-aadhaar-front-input"
-                className="hidden"
-                onChange={(e) => {
-                  const files = e.target.files;
-                  void handleIdDocumentUpload('aadhaar_front', files).finally(() => {
-                    e.target.value = '';
-                  });
-                }}
-              />
-              <input
-                ref={aadhaarBackInputRef}
-                type="file"
-                accept="image/*,application/pdf"
-                data-testid="form-upload-aadhaar-back-input"
-                className="hidden"
-                onChange={(e) => {
-                  const files = e.target.files;
-                  void handleIdDocumentUpload('aadhaar_back', files).finally(() => {
-                    e.target.value = '';
-                  });
-                }}
-              />
-              <input
-                ref={panInputRef}
-                type="file"
-                accept="image/*,application/pdf"
-                data-testid="form-upload-pan-input"
-                className="hidden"
-                onChange={(e) => {
-                  const files = e.target.files;
-                  void handleIdDocumentUpload('pan', files).finally(() => {
-                    e.target.value = '';
-                  });
-                }}
-              />
-
-              {/* Row 1: Aadhaar Front (Name & Aadhaar No.) */}
-              <div
-                data-testid="form-id-row-aadhaar-front"
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#E6F4F1] text-[#0F766E] flex items-center justify-center shrink-0">
-                    {idUploadBusy === 'aadhaar_front' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : aadhaarFrontUploadedCount > 0 ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <CreditCard className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
-                      Aadhaar Front
-                    </p>
-                    <p className="text-[11px] text-[#667085] leading-tight mt-0.5">
-                      {idUploadBusy === 'aadhaar_front'
-                        ? 'Fetching Name & Aadhaar No.…'
-                        : aadhaarFrontUploadedCount > 0
-                          ? `Uploaded (${aadhaarFrontUploadedCount}) · Name & Aadhaar No.`
-                          : 'Auto-fills Name & Aadhaar No.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="form-scan-aadhaar-front-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => setScannerTarget('aadhaar_front')}
-                    aria-label="Scan Aadhaar Front"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] hover:bg-[#CCFBF1] text-xs font-semibold text-[#0F766E] transition-colors disabled:opacity-60"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Scanner</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="form-upload-aadhaar-front-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => aadhaarFrontInputRef.current?.click()}
-                    aria-label="Upload Aadhaar Front file"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] transition-colors disabled:opacity-60"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#475467]" />
-                    <span>Upload File</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Row 2: Aadhaar Back (PIN Code) */}
-              <div
-                data-testid="form-id-row-aadhaar-back"
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#E6F4F1] text-[#0F766E] flex items-center justify-center shrink-0">
-                    {idUploadBusy === 'aadhaar_back' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : aadhaarBackUploadedCount > 0 ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <CreditCard className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
-                      Aadhaar Back
-                    </p>
-                    <p className="text-[11px] text-[#667085] leading-tight mt-0.5">
-                      {idUploadBusy === 'aadhaar_back'
-                        ? 'Fetching PIN Code…'
-                        : aadhaarBackUploadedCount > 0
-                          ? `Uploaded (${aadhaarBackUploadedCount}) · PIN Code`
-                          : 'Auto-fills PIN Code'}
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="form-scan-aadhaar-back-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => setScannerTarget('aadhaar_back')}
-                    aria-label="Scan Aadhaar Back"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] hover:bg-[#CCFBF1] text-xs font-semibold text-[#0F766E] transition-colors disabled:opacity-60"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Scanner</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="form-upload-aadhaar-back-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => aadhaarBackInputRef.current?.click()}
-                    aria-label="Upload Aadhaar Back file"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] transition-colors disabled:opacity-60"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#475467]" />
-                    <span>Upload File</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Row 3: PAN Card (PAN No. & Name) */}
-              <div
-                data-testid="form-id-row-pan"
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
-                    {idUploadBusy === 'pan' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : panUploadedCount > 0 ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <FileText className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
-                      PAN Card
-                    </p>
-                    <p className="text-[11px] text-[#667085] leading-tight mt-0.5">
-                      {idUploadBusy === 'pan'
-                        ? "Fetching Father's Name…"
-                        : panUploadedCount > 0
-                          ? `Uploaded (${panUploadedCount}) · Father's Name`
-                          : "Auto-fills Father's Name"}
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="form-scan-pan-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => setScannerTarget('pan')}
-                    aria-label="Scan PAN Card"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#6D28D9]/25 bg-[#F5F3FF] hover:bg-[#EDE9FE] text-xs font-semibold text-[#5B21B6] transition-colors disabled:opacity-60"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Scanner</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="form-upload-pan-btn"
-                    disabled={idUploadBusy !== null}
-                    onClick={() => panInputRef.current?.click()}
-                    aria-label="Upload PAN Card file"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] transition-colors disabled:opacity-60"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#475467]" />
-                    <span>Upload File</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {idUploadStatus && (
-              <div
-                data-testid="form-id-upload-status"
-                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium ${
-                  idUploadStatus.kind === 'success'
-                    ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
-                    : idUploadStatus.kind === 'error'
-                      ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C]'
-                      : 'bg-[#F8FAFC] border border-[#E2E8F0] text-[#475467]'
-                }`}
-              >
-                <span>{idUploadStatus.message}</span>
-                <button
-                  type="button"
-                  onClick={() => setIdUploadStatus(null)}
-                  className="p-0.5 opacity-75 hover:opacity-100 shrink-0"
-                  aria-label="Dismiss status"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
+          <QuickIdUploadPanel
+            roleLabel={
+              activeSlotRole.isPrimary
+                ? 'Applicant'
+                : `Co-applicant ${activeSlotRole.coNumber}`
+            }
+            aadhaarUploadedCount={aadhaarUploadedCount}
+            panUploadedCount={panUploadedCount}
+            busyDoc={idUploadBusy}
+            status={idUploadStatus}
+            onDismissStatus={() => setIdUploadStatus(null)}
+            onOpenScanner={(docType) => setScannerTarget(docType)}
+            onFilesSelected={handleIdDocumentUpload}
+          />
 
           {swapNotice && (
             <div

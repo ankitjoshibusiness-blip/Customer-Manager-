@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MoreVertical, X } from 'lucide-react';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 export interface FileMenuAction {
   id: string;
@@ -45,6 +46,15 @@ export const FileActionMenu: React.FC<FileActionMenuProps> = ({
       window.removeEventListener('keydown', handleEscape);
     };
   }, [open]);
+
+  useBackHandler(
+    BACK_PRIORITY.DROPDOWN,
+    () => {
+      setOpen(false);
+      return true;
+    },
+    open
+  );
 
   const toggleMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -136,6 +146,11 @@ export const RenameModal: React.FC<RenameModalProps> = ({
   useEffect(() => {
     setValue(currentName);
   }, [currentName]);
+
+  useBackHandler(BACK_PRIORITY.SHEET, () => {
+    if (!busy) onCancel();
+    return true;
+  });
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();

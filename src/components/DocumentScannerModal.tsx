@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { AlertCircle, Camera, Loader2, X } from 'lucide-react';
 
 declare global {
@@ -39,15 +40,10 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   onCloseRef.current = onClose;
   onSavePdfRef.current = onSavePdf;
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, []);
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    onCloseRef.current();
+    return true;
+  });
 
   useEffect(() => {
     let active = true;

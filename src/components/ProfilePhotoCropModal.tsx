@@ -27,6 +27,7 @@ import {
   rotateClockwise,
   stepPhotoZoom,
 } from '../utils/photoCropHelpers';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 interface ProfilePhotoCropModalProps {
   title?: string;
@@ -157,7 +158,13 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMode]);
 
-  // Escape & Android Back support
+  // Escape key & unified device Back support (closes live camera first, then modal)
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    if (cameraOpen) stopCamera();
+    else onClose();
+    return true;
+  });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -166,16 +173,9 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
         else onClose();
       }
     };
-    const onAndroidBack = (e: Event) => {
-      e.preventDefault();
-      if (cameraOpen) stopCamera();
-      else onClose();
-    };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('androidback', onAndroidBack);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('androidback', onAndroidBack);
     };
   }, [cameraOpen, stopCamera, onClose]);
 

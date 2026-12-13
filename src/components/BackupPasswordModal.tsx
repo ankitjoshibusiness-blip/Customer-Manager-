@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Eye, EyeOff, Lock, RotateCcw, X } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 export type BackupPasswordModalMode = 'restore' | 'backup' | 'daily';
 
@@ -31,6 +32,11 @@ export const BackupPasswordModal: React.FC<BackupPasswordModalProps> = ({
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  useBackHandler(BACK_PRIORITY.SHEET, () => {
+    if (!busy) onClose();
+    return true;
+  });
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

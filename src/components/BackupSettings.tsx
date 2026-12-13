@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { StoredBackupInfo } from '../types/customer';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   clearBackupDirHandle,
   getBackupDirHandle,
@@ -86,17 +87,18 @@ export const BackupSettings: React.FC<BackupSettingsProps> = ({ onBack, onRestor
     }
   }, []);
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (passwordModalMode) setPasswordModalMode(null);
-      else if (folderModalOpen) setFolderModalOpen(false);
-      else onBack();
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [passwordModalMode, folderModalOpen, onBack]);
+  useBackHandler(BACK_PRIORITY.SCREEN, () => {
+    if (passwordModalMode) {
+      setPasswordModalMode(null);
+      return true;
+    }
+    if (folderModalOpen) {
+      setFolderModalOpen(false);
+      return true;
+    }
+    onBack();
+    return true;
+  });
 
   const formatSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;

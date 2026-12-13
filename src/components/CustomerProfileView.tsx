@@ -109,6 +109,7 @@ import {
   setPersonPhotoUri,
 } from '../utils/swapApplicant';
 import { PersonSelectorDropdown, type PersonSelectorOption } from './PersonSelectorDropdown';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 
 async function convertImageBlobToJpeg(blob: Blob): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
@@ -333,94 +334,63 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     }, 3000);
   };
 
-  // Capture the device Back event before the app-level fallback handler.
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      // Nested forms consume Back before this profile.
-      if (document.querySelector('[data-customer-form-modal="true"]')) return;
-      // Fullscreen viewers & PDF editor rendered by CustomerProfileView always consume Back first
-      // (even when opened from profileTab === 3 / Documents tab).
-      if (editingPdf) {
-        // PdfEditorModal handles its own Android Back (inner dialogs first, then close).
-        return;
+  // Unified device Back handler for CustomerProfileView.
+  // Higher-priority layers (PDF Editor, Photo/Video/Doc Viewers, Photo Cropper, Customer Form,
+  // Person Dropdown, and CustomerChecklist sub-layers) automatically run before this screen layer.
+  useBackHandler(BACK_PRIORITY.SCREEN, () => {
+    if (photoCompressState) {
+      if (!photoCompressState.busy && !photoCompressState.saving) {
+        setPhotoCompressState(null);
       }
-      if (docViewerState) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setDocViewerState(null);
-        return;
-      }
-      if (videoViewerUrl) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setVideoViewerUrl(null);
-        return;
-      }
-      if (photoCompressState) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!photoCompressState.busy && !photoCompressState.saving) {
-          setPhotoCompressState(null);
-        }
-        return;
-      }
-      if (photoViewerState) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setPhotoViewerState(null);
-        return;
-      }
-      if (showGpsCamera) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowGpsCamera(false);
-        return;
-      }
-      if (photoCropSlot !== null) {
-        return; // ProfilePhotoCropModal handles its own Android Back event (camera first, then modal)
-      }
-      // Documents checklist handles its own Back navigation when no fullscreen viewer is open.
-      if (profileTab === 3) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (renameMediaTarget) setRenameMediaTarget(null);
-      else if (mediaTransferState) setMediaTransferState(null);
-      else if (showNavSettings) setShowNavSettings(false);
-      else if (showDeleteMediaConfirm) {
-        setShowDeleteMediaConfirm(false);
-        setPendingDeleteUris(null);
-      } else if (showDeleteCustomerConfirm) setShowDeleteCustomerConfirm(false);
-      else if (selectionMode || selectedPhotos.length > 0 || selectedVideos.length > 0) {
-        setSelectionMode(false);
-        setSelectedPhotos([]);
-        setSelectedVideos([]);
-      } else if (selectedPersonIdx !== primaryApplicantIndex) setSelectedPersonIdx(primaryApplicantIndex);
-      else if (profileTab !== 3) switchProfileTab(3);
-      else onBack();
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [
-    docViewerState,
-    editingPdf,
-    videoViewerUrl,
-    photoCompressState,
-    photoViewerState,
-    showGpsCamera,
-    photoCropSlot,
-    renameMediaTarget,
-    mediaTransferState,
-    showNavSettings,
-    showDeleteMediaConfirm,
-    showDeleteCustomerConfirm,
-    selectionMode,
-    selectedPhotos.length,
-    selectedVideos.length,
-    selectedPersonIdx,
-    primaryApplicantIndex,
-    profileTab,
-    onBack,
-  ]);
+      return true;
+    }
+    if (showGpsCamera) {
+      setShowGpsCamera(false);
+      return true;
+    }
+    if (showCustomerActions) {
+      setShowCustomerActions(false);
+      return true;
+    }
+    if (renameMediaTarget) {
+      setRenameMediaTarget(null);
+      return true;
+    }
+    if (mediaTransferState) {
+      setMediaTransferState(null);
+      return true;
+    }
+    if (showNavSettings) {
+      setShowNavSettings(false);
+      return true;
+    }
+    if (showDeleteMediaConfirm) {
+      setShowDeleteMediaConfirm(false);
+      setPendingDeleteUris(null);
+      return true;
+    }
+    if (showDeleteCustomerConfirm) {
+      setShowDeleteCustomerConfirm(false);
+      return true;
+    }
+    if (selectionMode || selectedPhotos.length > 0 || selectedVideos.length > 0) {
+      setSelectionMode(false);
+      setSelectedPhotos([]);
+      setSelectedVideos([]);
+      return true;
+    }
+    if (profileTab === 0 && selectedPersonIdx !== primaryApplicantIndex) {
+      setSelectedPersonIdx(primaryApplicantIndex);
+      return true;
+    }
+    const defaultTab = visibleTabs.includes(3) ? 3 : visibleTabs[0] ?? 3;
+    if (profileTab !== defaultTab) {
+      switchProfileTab(defaultTab);
+      return true;
+    }
+    onBack();
+    return true;
+  });
 
   useEffect(() => {
     setNoteDraft(customer.notes);

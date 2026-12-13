@@ -32,6 +32,11 @@ import {
   type CustomerStatusFilter,
 } from './utils/customerFilter';
 import { APP_LANGUAGES, type AppLanguage } from './utils/i18n';
+import {
+  BACK_PRIORITY,
+  installGlobalBackBridge,
+  useBackHandler,
+} from './utils/backNavigation';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { SecurityGate, SecuritySettingsScreen } from './components/SecurityGate';
 import { CubeLogo } from './components/CubeLogo';
@@ -154,46 +159,45 @@ function AppContent() {
     };
   }, [securityPassed]);
 
-  // Device Back navigation: nested screens close first; Home requires two presses and confirmation.
-  useEffect(() => {
-    const handleAppBack = (event: Event) => {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      if (pendingDeleteCustomer) {
-        setPendingDeleteCustomer(null);
-        return;
-      }
-      if (showExitConfirm) {
-        setShowExitConfirm(false);
-        lastHomeBackRef.current = 0;
-        return;
-      }
-      if (showForm) {
-        setShowForm(false);
-        setEditingCustomer(null);
-        return;
-      }
-      if (selectedId !== null) {
-        setProfileTransition('back');
-        setSelectedId(null);
-        return;
-      }
-      if (activeView !== 'dashboard') {
-        setProfileTransition(null);
-        setActiveView('dashboard');
-        return;
-      }
-      const now = Date.now();
-      if (now - lastHomeBackRef.current <= 2500) {
-        setShowExitConfirm(true);
-        lastHomeBackRef.current = 0;
-      } else {
-        lastHomeBackRef.current = now;
-      }
-    };
-    window.addEventListener('androidback', handleAppBack);
-    return () => window.removeEventListener('androidback', handleAppBack);
-  }, [pendingDeleteCustomer, showExitConfirm, showForm, selectedId, activeView]);
+  // Install universal device Back bridge once (native androidback, backbutton, and mobile browser popstate).
+  useEffect(() => installGlobalBackBridge(), []);
+
+  // Device Back navigation: nested screens/viewers close first via priority stack;
+  // Home requires two presses and confirmation.
+  useBackHandler(BACK_PRIORITY.APP, () => {
+    if (pendingDeleteCustomer) {
+      setPendingDeleteCustomer(null);
+      return true;
+    }
+    if (showExitConfirm) {
+      setShowExitConfirm(false);
+      lastHomeBackRef.current = 0;
+      return true;
+    }
+    if (showForm) {
+      setShowForm(false);
+      setEditingCustomer(null);
+      return true;
+    }
+    if (selectedId !== null) {
+      setProfileTransition('back');
+      setSelectedId(null);
+      return true;
+    }
+    if (activeView !== 'dashboard') {
+      setProfileTransition(null);
+      setActiveView('dashboard');
+      return true;
+    }
+    const now = Date.now();
+    if (now - lastHomeBackRef.current <= 2500) {
+      setShowExitConfirm(true);
+      lastHomeBackRef.current = 0;
+    } else {
+      lastHomeBackRef.current = now;
+    }
+    return true;
+  });
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedId) ?? null,

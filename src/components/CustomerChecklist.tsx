@@ -44,6 +44,7 @@ import { duplicateMedia, getExtraDocsData, makeExtraDocId, saveExtraDocsData } f
 import { isMaskedAadhaarFile, partitionAadhaarFiles } from '../utils/aadhaarMaskFiles';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { formatFileSize } from '../utils/mediaCompression';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   downloadDocumentBlob,
   shareDocumentBlob,
@@ -240,66 +241,42 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }, 3500);
   };
 
-  // Document scanner/dialog is a nested layer and must consume Back first.
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (scannerOpen) {
-        return; // The scanner modal handles Back at the higher visual layer.
-      } else if (renameTarget) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setRenameTarget(null);
-      } else if (editingPdf) {
-        return; // PdfEditorModal handles its own Android Back event.
-      } else if (aadhaarMaskFile) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setAadhaarMaskFile(null);
-      } else if (transferOpen) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setTransferOpen(false);
-      } else if (actionOpen) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (modalSelectionMode || selectedModalIndices.length > 0) {
-          setModalSelectionMode(false);
-          setSelectedModalIndices([]);
-        } else {
-          setActionOpen(false);
-        }
-      } else if (showAddDialog) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowAddDialog(false);
-      } else if (slotSelectionMode || selectedSlots.length > 0) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setSlotSelectionMode(false);
-        setSelectedSlots([]);
-      } else if (categoryIndex >= 0) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setCategorySlideDir('left');
-        setCategoryIndex(-1);
+  // Unified device Back handler for Documents checklist sub-layers.
+  // Higher-priority overlays (PDF Viewer, Scanner, Aadhaar Mask, Dropdowns) always consume Back first.
+  useBackHandler(BACK_PRIORITY.SUBSCREEN, () => {
+    if (renameTarget) {
+      setRenameTarget(null);
+      return true;
+    }
+    if (transferOpen) {
+      setTransferOpen(false);
+      return true;
+    }
+    if (actionOpen) {
+      if (modalSelectionMode || selectedModalIndices.length > 0) {
+        setModalSelectionMode(false);
+        setSelectedModalIndices([]);
+      } else {
+        setActionOpen(false);
       }
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [
-    scannerOpen,
-    renameTarget,
-    aadhaarMaskFile,
-    editingPdf,
-    actionOpen,
-    modalSelectionMode,
-    selectedModalIndices.length,
-    showAddDialog,
-    transferOpen,
-    slotSelectionMode,
-    selectedSlots.length,
-    categoryIndex,
-  ]);
+      return true;
+    }
+    if (showAddDialog) {
+      setShowAddDialog(false);
+      return true;
+    }
+    if (slotSelectionMode || selectedSlots.length > 0) {
+      setSlotSelectionMode(false);
+      setSelectedSlots([]);
+      return true;
+    }
+    if (categoryIndex >= 0) {
+      setCategorySlideDir('left');
+      setCategoryIndex(-1);
+      return true;
+    }
+    return false;
+  });
 
   const personCategories = useMemo(
     () => [

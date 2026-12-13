@@ -51,6 +51,7 @@ import { DocumentViewerModal } from './MediaViewers';
 import { PdfEditorModal } from './PdfEditorModal';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { formatFileSize } from '../utils/mediaCompression';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useLanguage } from '../contexts/LanguageContext';
 
 interface Props {
@@ -123,63 +124,38 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     window.setTimeout(() => setNotice((prev) => (prev === msg ? '' : prev)), 3000);
   };
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (editingPdf) {
-        return; // PdfEditorModal handles its own Android Back event.
-      } else if (showMerge) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowMerge(false);
-      } else if (viewer) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setViewer(null);
-      } else if (renameTarget) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setRenameTarget(null);
-      } else if (showFolderMove) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowFolderMove(null);
-      } else if (showTransfer) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowTransfer(false);
-      } else if (showFolder) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowFolder(false);
-      } else if (showScanner) {
-        return; // Scanner handles its own Android Back event.
-      } else if (selectionMode || selected.length > 0) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setSelectionMode(false);
-        setSelected([]);
-      } else if (folderId) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setFolderId(currentFolder?.parentId ?? null);
-      }
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [
-    editingPdf,
-    viewer,
-    showMerge,
-    renameTarget,
-    showFolderMove,
-    showTransfer,
-    showFolder,
-    showScanner,
-    selectionMode,
-    selected.length,
-    folderId,
-    currentFolder,
-  ]);
+  useBackHandler(BACK_PRIORITY.SCREEN, () => {
+    if (showMerge) {
+      setShowMerge(false);
+      return true;
+    }
+    if (renameTarget) {
+      setRenameTarget(null);
+      return true;
+    }
+    if (showFolderMove) {
+      setShowFolderMove(null);
+      return true;
+    }
+    if (showTransfer) {
+      setShowTransfer(false);
+      return true;
+    }
+    if (showFolder) {
+      setShowFolder(false);
+      return true;
+    }
+    if (selectionMode || selected.length > 0) {
+      setSelectionMode(false);
+      setSelected([]);
+      return true;
+    }
+    if (folderId) {
+      setFolderId(currentFolder?.parentId ?? null);
+      return true;
+    }
+    return false;
+  });
 
   const commit = (next: typeof data) => {
     saveExtraDocsData(next);

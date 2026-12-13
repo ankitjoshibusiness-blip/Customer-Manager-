@@ -20,6 +20,7 @@ import {
   type MaskRect,
 } from '../utils/maskTransform';
 import { getPdfPasswordPromptMessage, isPdfPasswordError } from '../utils/pdfEditorHelpers';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -76,6 +77,11 @@ export const AadhaarMaskModal: React.FC<AadhaarMaskModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    if (!saving) onClose();
+    return true;
+  });
 
   const viewportRefs = useRef<Array<HTMLDivElement | null>>([]);
   const contentRefs = useRef<Array<HTMLDivElement | null>>([]);

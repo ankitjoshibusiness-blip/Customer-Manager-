@@ -18,6 +18,7 @@ import {
   type SecurityPrefs,
 } from '../services/security';
 import { useLanguage } from '../contexts/LanguageContext';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 interface PatternDotsProps {
   value: string;
@@ -203,19 +204,22 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
     };
   }, []);
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (showRecovery) {
-        event.preventDefault(); event.stopImmediatePropagation();
-        setShowRecovery(false); setRecoveryInput(''); setError('');
-      } else if (setupMode && patternStep > 0) {
-        event.preventDefault(); event.stopImmediatePropagation();
-        setPatternStep(0); setConfirm(''); setError('');
-      }
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [showRecovery, setupMode, patternStep]);
+  useBackHandler(BACK_PRIORITY.SECURITY_GATE, () => {
+    if (showRecovery) {
+      setShowRecovery(false);
+      setRecoveryInput('');
+      setError('');
+      return true;
+    }
+    if (setupMode && patternStep > 0) {
+      setPatternStep(0);
+      setConfirm('');
+      setError('');
+      return true;
+    }
+    // Consume Back while locked so underlying screens cannot be navigated behind the lock screen
+    return true;
+  });
 
   useEffect(() => {
     if (prefs.lockUntil <= Date.now()) return;
@@ -775,31 +779,30 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({ 
     };
   }, []);
 
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (showChange && patternStep > 0) {
-        setPatternStep(0);
-        setNewCredential('');
-        setConfirmCredential('');
-        setPatternConfirm('');
-        setError('');
-      } else if (showChange) {
-        setShowChange(false);
-        setError('');
-      } else if (verified) {
-        setVerified(false);
-        setCurrent('');
-        setCurrentPattern('');
-        setError('');
-      } else {
-        onBack();
-      }
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [showChange, patternStep, verified, onBack]);
+  useBackHandler(BACK_PRIORITY.SCREEN, () => {
+    if (showChange && patternStep > 0) {
+      setPatternStep(0);
+      setNewCredential('');
+      setConfirmCredential('');
+      setPatternConfirm('');
+      setError('');
+      return true;
+    }
+    if (showChange) {
+      setShowChange(false);
+      setError('');
+      return true;
+    }
+    if (verified) {
+      setVerified(false);
+      setCurrent('');
+      setCurrentPattern('');
+      setError('');
+      return true;
+    }
+    onBack();
+    return true;
+  });
 
 
 

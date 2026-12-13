@@ -26,6 +26,7 @@ import {
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   BASE_PDF_EDIT_WIDTH,
   buildDownloadPdfFileName,
@@ -527,63 +528,44 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     passwordUpdateRef.current(passwordInput);
   };
 
-  // Android Back closes inner editor dialogs/menus first before closing the editor.
-  useEffect(() => {
-    const handleAndroidBack = (event: Event) => {
-      if (showCompressDialog) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!compressingPdf) setShowCompressDialog(false);
-      } else if (confirmSaveOriginal) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setConfirmSaveOriginal(false);
-      } else if (showTextDialog) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowTextDialog(false);
-      } else if (editingImageId) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setEditingImageId(null);
-      } else if (showSignatureDialog) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowSignatureDialog(false);
-      } else if (showExtractDialog) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowExtractDialog(false);
-      } else if (showEditMenu || showPageMenu) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowEditMenu(false);
-        setShowPageMenu(false);
-      } else if (showSearch) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowSearch(false);
-      } else {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('androidback', handleAndroidBack, true);
-    return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [
-    showCompressDialog,
-    compressingPdf,
-    confirmSaveOriginal,
-    showTextDialog,
-    editingImageId,
-    showSignatureDialog,
-    showExtractDialog,
-    showEditMenu,
-    showPageMenu,
-    showSearch,
-    onClose,
-  ]);
+  // Device Back closes inner editor dialogs/menus first before closing the PDF viewer/editor.
+  useBackHandler(BACK_PRIORITY.VIEWER, () => {
+    if (showCompressDialog) {
+      if (!compressingPdf) setShowCompressDialog(false);
+      return true;
+    }
+    if (confirmSaveOriginal) {
+      setConfirmSaveOriginal(false);
+      return true;
+    }
+    if (showTextDialog) {
+      setShowTextDialog(false);
+      return true;
+    }
+    if (editingImageId) {
+      setEditingImageId(null);
+      return true;
+    }
+    if (showSignatureDialog) {
+      setShowSignatureDialog(false);
+      return true;
+    }
+    if (showExtractDialog) {
+      setShowExtractDialog(false);
+      return true;
+    }
+    if (showEditMenu || showPageMenu) {
+      setShowEditMenu(false);
+      setShowPageMenu(false);
+      return true;
+    }
+    if (showSearch) {
+      setShowSearch(false);
+      return true;
+    }
+    onClose();
+    return true;
+  });
 
   const getViewportMetrics = useCallback(
     (overrideContent?: { width: number; height: number }): ViewportMetrics => {
