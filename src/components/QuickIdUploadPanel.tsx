@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import { Camera, CheckCircle2, CreditCard, FileText, Loader2, Upload, X } from 'lucide-react';
+import type { AadhaarSide, AadhaarSideCounts } from '../utils/aadhaarSideHelper';
 
-export type QuickIdDocType = 'aadhaar' | 'pan';
+export type QuickIdDocType = 'aadhaar_front' | 'aadhaar_back' | 'pan';
 
 export interface QuickIdUploadStatus {
   kind: 'success' | 'info' | 'error';
@@ -11,8 +12,11 @@ export interface QuickIdUploadStatus {
 export interface QuickIdUploadPanelProps {
   /** Role label shown in panel header, e.g. "Applicant" or "Co-applicant 1" */
   roleLabel: string;
-  /** Number of Aadhaar files already saved for this person slot */
-  aadhaarUploadedCount: number;
+  /** Currently toggled Aadhaar side inside the unified Aadhaar tile */
+  aadhaarSide: AadhaarSide;
+  onChangeAadhaarSide: (side: AadhaarSide) => void;
+  /** Counts of Front, Back, and legacy Aadhaar files saved for this person slot */
+  aadhaarCounts: AadhaarSideCounts;
   /** Number of PAN files already saved for this person slot */
   panUploadedCount: number;
   /** Active scanning/uploading document type, or null if idle */
@@ -26,7 +30,9 @@ export interface QuickIdUploadPanelProps {
 
 export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
   roleLabel,
-  aadhaarUploadedCount,
+  aadhaarSide,
+  onChangeAadhaarSide,
+  aadhaarCounts,
   panUploadedCount,
   busyDoc,
   status,
@@ -38,6 +44,12 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
   const panInputRef = useRef<HTMLInputElement>(null);
 
   const isBusy = busyDoc !== null;
+  const isAadhaarBusy = busyDoc === 'aadhaar_front' || busyDoc === 'aadhaar_back';
+  const activeAadhaarDocType: QuickIdDocType =
+    aadhaarSide === 'front' ? 'aadhaar_front' : 'aadhaar_back';
+  const activeSideSavedCount =
+    aadhaarSide === 'front' ? aadhaarCounts.front : aadhaarCounts.back;
+  const activeSideLabel = aadhaarSide === 'front' ? 'Front Side' : 'Back Side';
 
   return (
     <section
@@ -50,12 +62,12 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
         ref={aadhaarInputRef}
         type="file"
         accept="image/*,application/pdf"
-        multiple
         data-testid="form-upload-aadhaar-input"
+        data-aadhaar-side={aadhaarSide}
         className="hidden"
         onChange={(e) => {
           const files = e.target.files;
-          void onFilesSelected('aadhaar', files).finally(() => {
+          void onFilesSelected(activeAadhaarDocType, files).finally(() => {
             e.target.value = '';
           });
         }}
@@ -81,7 +93,7 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
             Quick ID Upload &amp; Auto-Fill
           </h3>
           <p className="text-xs text-[#667085] mt-0.5 leading-snug">
-            Scan or upload front &amp; back together (PDF or images)
+            Switch Front / Back to scan or upload Aadhaar, or add PAN
           </p>
         </div>
         <span className="text-xs font-semibold text-[#0F766E] shrink-0 pt-0.5">
@@ -89,66 +101,152 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
         </span>
       </div>
 
-      {/* Unified Aadhaar Card + PAN Card Grid */}
+      {/* Unified Aadhaar Card (with Front/Back Toggle) + PAN Card Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Merged Aadhaar Card (Front & Back) */}
+        {/* Single Merged Aadhaar Card Tile with Front / Back Toggle Switch */}
         <div
           data-testid="form-id-row-aadhaar"
           className="rounded-xl border border-[#E4E7EC] bg-[#F8FAFC] p-3.5 flex flex-col justify-between gap-3"
         >
-          <div className="flex items-start gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
-                aadhaarUploadedCount > 0 || busyDoc === 'aadhaar'
-                  ? 'bg-[#F0FDFA] border-[#0F766E]/20 text-[#0F766E]'
-                  : 'bg-white border-[#E4E7EC] text-[#0F766E]'
-              }`}
-            >
-              {busyDoc === 'aadhaar' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : aadhaarUploadedCount > 0 ? (
-                <CheckCircle2 className="w-4 h-4" />
-              ) : (
-                <CreditCard className="w-4 h-4" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-[#0F172A] leading-tight">Aadhaar Card</p>
-              <p className="text-xs text-[#667085] mt-1 leading-snug">
-                {busyDoc === 'aadhaar' ? (
-                  <span className="font-semibold text-[#0F766E]">
-                    Scanning Name, Aadhaar No. &amp; PIN…
-                  </span>
-                ) : aadhaarUploadedCount > 0 ? (
-                  <>
-                    <span className="font-semibold text-[#0F766E]">
-                      {aadhaarUploadedCount} {aadhaarUploadedCount === 1 ? 'file' : 'files'} saved
-                    </span>
-                    <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
-                      ·
-                    </span>
-                    <span>Front &amp; Back</span>
-                  </>
+          <div className="space-y-3">
+            {/* Tile Title + Active Side Auto-Fill Summary */}
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
+                  activeSideSavedCount > 0 || isAadhaarBusy
+                    ? 'bg-[#F0FDFA] border-[#0F766E]/20 text-[#0F766E]'
+                    : 'bg-white border-[#E4E7EC] text-[#0F766E]'
+                }`}
+              >
+                {isAadhaarBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : activeSideSavedCount > 0 ? (
+                  <CheckCircle2 className="w-4 h-4" />
                 ) : (
-                  <>
-                    <span>Front &amp; Back</span>
-                    <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
-                      ·
-                    </span>
-                    <span>Name, Aadhaar No. &amp; PIN</span>
-                  </>
+                  <CreditCard className="w-4 h-4" />
                 )}
-              </p>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-[#0F172A] leading-tight">Aadhaar Card</p>
+                <p
+                  data-testid="form-aadhaar-side-subtitle"
+                  className="text-xs text-[#667085] mt-1 leading-snug"
+                >
+                  {busyDoc === 'aadhaar_front' ? (
+                    <span className="font-semibold text-[#0F766E]">
+                      Reading Name &amp; Aadhaar No.…
+                    </span>
+                  ) : busyDoc === 'aadhaar_back' ? (
+                    <span className="font-semibold text-[#0F766E]">
+                      Reading PIN Code…
+                    </span>
+                  ) : aadhaarSide === 'front' ? (
+                    aadhaarCounts.front > 0 ? (
+                      <>
+                        <span className="font-semibold text-[#0F766E]">Front saved</span>
+                        <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
+                          ·
+                        </span>
+                        <span>Name &amp; Aadhaar No.</span>
+                      </>
+                    ) : aadhaarCounts.other > 0 ? (
+                      <>
+                        <span className="font-semibold text-[#0F766E]">
+                          {aadhaarCounts.total} {aadhaarCounts.total === 1 ? 'file' : 'files'} saved
+                        </span>
+                        <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
+                          ·
+                        </span>
+                        <span>Name &amp; Aadhaar No.</span>
+                      </>
+                    ) : (
+                      <span>Auto-fills Name &amp; Aadhaar No.</span>
+                    )
+                  ) : aadhaarCounts.back > 0 ? (
+                    <>
+                      <span className="font-semibold text-[#0F766E]">Back saved</span>
+                      <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <span>PIN Code</span>
+                    </>
+                  ) : aadhaarCounts.other > 0 ? (
+                    <>
+                      <span className="font-semibold text-[#0F766E]">
+                        {aadhaarCounts.total} {aadhaarCounts.total === 1 ? 'file' : 'files'} saved
+                      </span>
+                      <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <span>PIN Code</span>
+                    </>
+                  ) : (
+                    <span>Auto-fills PIN Code</span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Front / Back Segmented Toggle Switch */}
+            <div
+              role="tablist"
+              aria-label="Aadhaar card side"
+              data-testid="form-aadhaar-side-toggle"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EEF2F6] border border-[#E2E8F0]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={aadhaarSide === 'front'}
+                data-testid="form-aadhaar-toggle-front"
+                disabled={isBusy}
+                onClick={() => onChangeAadhaarSide('front')}
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs whitespace-nowrap transition-all duration-150 disabled:opacity-60 ${
+                  aadhaarSide === 'front'
+                    ? 'bg-white text-[#0F766E] font-bold shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-[#0F766E]/15'
+                    : 'text-[#475467] hover:text-[#0F172A] font-medium'
+                }`}
+              >
+                <span>Front Side</span>
+                {aadhaarCounts.front > 0 && (
+                  <CheckCircle2
+                    className="w-3.5 h-3.5 text-[#0F766E] shrink-0"
+                    aria-label="Front side uploaded"
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={aadhaarSide === 'back'}
+                data-testid="form-aadhaar-toggle-back"
+                disabled={isBusy}
+                onClick={() => onChangeAadhaarSide('back')}
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs whitespace-nowrap transition-all duration-150 disabled:opacity-60 ${
+                  aadhaarSide === 'back'
+                    ? 'bg-white text-[#0F766E] font-bold shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-[#0F766E]/15'
+                    : 'text-[#475467] hover:text-[#0F172A] font-medium'
+                }`}
+              >
+                <span>Back Side</span>
+                {aadhaarCounts.back > 0 && (
+                  <CheckCircle2
+                    className="w-3.5 h-3.5 text-[#0F766E] shrink-0"
+                    aria-label="Back side uploaded"
+                  />
+                )}
+              </button>
             </div>
           </div>
 
+          {/* Scanner & Upload Actions for Selected Aadhaar Side */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               data-testid="form-scan-aadhaar-btn"
               disabled={isBusy}
-              onClick={() => onOpenScanner('aadhaar')}
-              aria-label="Scan Aadhaar Card"
+              onClick={() => onOpenScanner(activeAadhaarDocType)}
+              aria-label={`Scan Aadhaar ${activeSideLabel}`}
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#0F766E]/25 bg-[#F0FDFA] hover:bg-[#CCFBF1]/70 text-xs font-semibold text-[#0F766E] whitespace-nowrap transition-colors duration-150 disabled:opacity-55"
             >
               <Camera className="w-4 h-4 shrink-0" />
@@ -159,7 +257,7 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
               data-testid="form-upload-aadhaar-btn"
               disabled={isBusy}
               onClick={() => aadhaarInputRef.current?.click()}
-              aria-label="Upload Aadhaar Card file"
+              aria-label={`Upload Aadhaar ${activeSideLabel}`}
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white hover:bg-[#F8FAFC] hover:border-[#0F766E]/40 text-xs font-semibold text-[#0F172A] whitespace-nowrap transition-colors duration-150 disabled:opacity-55"
             >
               <Upload className="w-4 h-4 shrink-0 text-[#475467]" />
@@ -168,49 +266,55 @@ export const QuickIdUploadPanel: React.FC<QuickIdUploadPanelProps> = ({
           </div>
         </div>
 
-        {/* PAN Card */}
+        {/* PAN Card Tile */}
         <div
           data-testid="form-id-row-pan"
           className="rounded-xl border border-[#E4E7EC] bg-[#F8FAFC] p-3.5 flex flex-col justify-between gap-3"
         >
-          <div className="flex items-start gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
-                panUploadedCount > 0 || busyDoc === 'pan'
-                  ? 'bg-[#F0FDFA] border-[#0F766E]/20 text-[#0F766E]'
-                  : 'bg-white border-[#E4E7EC] text-[#334155]'
-              }`}
-            >
-              {busyDoc === 'pan' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : panUploadedCount > 0 ? (
-                <CheckCircle2 className="w-4 h-4" />
-              ) : (
-                <FileText className="w-4 h-4" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-[#0F172A] leading-tight">PAN Card</p>
-              <p className="text-xs text-[#667085] mt-1 leading-snug">
+          <div className="space-y-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
+                  panUploadedCount > 0 || busyDoc === 'pan'
+                    ? 'bg-[#F0FDFA] border-[#0F766E]/20 text-[#0F766E]'
+                    : 'bg-white border-[#E4E7EC] text-[#334155]'
+                }`}
+              >
                 {busyDoc === 'pan' ? (
-                  <span className="font-semibold text-[#0F766E]">
-                    Fetching Father&apos;s Name…
-                  </span>
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : panUploadedCount > 0 ? (
-                  <>
-                    <span className="font-semibold text-[#0F766E]">
-                      {panUploadedCount} {panUploadedCount === 1 ? 'file' : 'files'} saved
-                    </span>
-                    <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
-                      ·
-                    </span>
-                    <span>Father&apos;s Name</span>
-                  </>
+                  <CheckCircle2 className="w-4 h-4" />
                 ) : (
-                  <span>Auto-fills Father&apos;s Name</span>
+                  <FileText className="w-4 h-4" />
                 )}
-              </p>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-[#0F172A] leading-tight">PAN Card</p>
+                <p className="text-xs text-[#667085] mt-1 leading-snug">
+                  {busyDoc === 'pan' ? (
+                    <span className="font-semibold text-[#0F766E]">
+                      Fetching Father&apos;s Name…
+                    </span>
+                  ) : panUploadedCount > 0 ? (
+                    <>
+                      <span className="font-semibold text-[#0F766E]">
+                        {panUploadedCount} {panUploadedCount === 1 ? 'file' : 'files'} saved
+                      </span>
+                      <span aria-hidden="true" className="mx-1.5 text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <span>Father&apos;s Name</span>
+                    </>
+                  ) : (
+                    <span>Auto-fills Father&apos;s Name</span>
+                  )}
+                </p>
+              </div>
             </div>
+
+            <p className="text-[11px] text-[#667085] leading-relaxed hidden sm:block">
+              Single-side scan or upload. Automatically extracts Father&apos;s Name into the form.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2">

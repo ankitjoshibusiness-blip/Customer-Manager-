@@ -39,6 +39,11 @@ import {
   type QuickIdDocType,
   type QuickIdUploadStatus,
 } from './QuickIdUploadPanel';
+import {
+  countAadhaarSideFiles,
+  tagAadhaarFileName,
+  type AadhaarSide,
+} from '../utils/aadhaarSideHelper';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
 interface CustomerFormModalProps {
@@ -572,6 +577,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [checklistDraft, setChecklistDraft] = useState<DocumentChecklistData>(
     () => saved.documentChecklist ?? {}
   );
+  const [aadhaarSide, setAadhaarSide] = useState<AadhaarSide>('front');
   const [idUploadBusy, setIdUploadBusy] = useState<QuickIdDocType | null>(null);
   const [idUploadStatus, setIdUploadStatus] = useState<QuickIdUploadStatus | null>(null);
   const [scannerTarget, setScannerTarget] = useState<QuickIdDocType | null>(null);
@@ -823,22 +829,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   };
 
-  const getUploadedCountForSlot = (
-    slotIdx: number,
-    docKey: QuickIdDocType
-  ): number => {
+  const getAadhaarCountsForSlot = (slotIdx: number) => {
     const bucket = checklistDraft[`person_${slotIdx}`];
-    const filesKey = docKey === 'pan' ? 'files_PAN Card' : 'files_Aadhaar Card';
-    const files = bucket?.[filesKey];
+    const files = bucket?.['files_Aadhaar Card'];
+    return countAadhaarSideFiles(Array.isArray(files) ? (files as UploadedDocFile[]) : []);
+  };
+
+  const getPanUploadedCountForSlot = (slotIdx: number): number => {
+    const bucket = checklistDraft[`person_${slotIdx}`];
+    const files = bucket?.['files_PAN Card'];
     return Array.isArray(files) ? files.length : 0;
   };
 
   const getIdDocMeta = (docType: QuickIdDocType) => {
-    if (docType === 'aadhaar') {
+    if (docType === 'aadhaar_front') {
       return {
         checklistTitle: 'Aadhaar Card' as const,
-        displayLabel: 'Aadhaar Card',
-        filePrefix: 'Aadhaar_Card',
+        displayLabel: 'Aadhaar Front',
+        filePrefix: 'Aadhaar_Front',
+      };
+    }
+    if (docType === 'aadhaar_back') {
+      return {
+        checklistTitle: 'Aadhaar Card' as const,
+        displayLabel: 'Aadhaar Back',
+        filePrefix: 'Aadhaar_Back',
       };
     }
     return {
@@ -868,7 +883,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       // 1. Save uploaded/scanned file(s) into IndexedDB and attach to this person's Documents checklist
       const savedEntries: UploadedDocFile[] = [];
       for (const file of files) {
-        const safeName = file.name || `${meta.filePrefix}_${Date.now()}.pdf`;
+        const safeName =
+          docType === 'aadhaar_front'
+            ? tagAadhaarFileName(file.name, 'front')
+            : docType === 'aadhaar_back'
+              ? tagAadhaarFileName(file.name, 'back')
+              : file.name || `${meta.filePrefix}_${Date.now()}.pdf`;
         const uri = await saveMediaBlob(
           file,
           safeName,
@@ -896,22 +916,27 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         };
       });
 
-      // 2. Scan and extract fields (Aadhaar: Name + Aadhaar No. + PIN Code; PAN: Father's Name)
+      // 2. Scan and extract fields:
+      //    - aadhaar_front: Name & Aadhaar No.
+      //    - aadhaar_back: PIN Code
+      //    - pan: Father's Name
       const scanned = await scanIdentityDetailsFromFiles(files, docType);
       const updatedFields: string[] = [];
 
-      if (docType === 'aadhaar' && scanned.aadhaar) {
+      if ((docType === 'aadhaar_front' || docType === 'aadhaar_back') && scanned.aadhaar) {
         const d = scanned.aadhaar;
         if (targetSlot === 0) {
-          if (d.name) {
-            setName(d.name);
-            updatedFields.push('Name');
+          if (docType === 'aadhaar_front') {
+            if (d.name) {
+              setName(d.name);
+              updatedFields.push('Name');
+            }
+            if (d.aadhaarNumber) {
+              setAadhaarNumber(formatAadhaarNumber(d.aadhaarNumber));
+              updatedFields.push('Aadhaar No.');
+            }
           }
-          if (d.aadhaarNumber) {
-            setAadhaarNumber(formatAadhaarNumber(d.aadhaarNumber));
-            updatedFields.push('Aadhaar No.');
-          }
-          if (d.pinCode) {
+          if (docType === 'aadhaar_back' && d.pinCode) {
             const nextAddress: AddressDraft = {
               ...applicantAddressRef.current,
               pinCode: d.pinCode,
@@ -932,9 +957,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             prevCo.map((currentCo, idx) => {
               if (idx !== coIdx) return currentCo;
               const next: CoApplicantDraft = { ...currentCo };
-              if (d.name) next.name = d.name;
-              if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
-              if (d.pinCode) {
+              if (docType === 'aadhaar_front') {
+                if (d.name) next.name = d.name;
+                if (d.aadhaarNumber) next.aadhaarNumber = formatAadhaarNumber(d.aadhaarNumber);
+              }
+              if (docType === 'aadhaar_back' && d.pinCode) {
                 next.sameAsApplicant = false;
                 next.address = {
                   ...currentCo.address,
@@ -944,9 +971,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               return next;
             })
           );
-          if (d.name) updatedFields.push('Name');
-          if (d.aadhaarNumber) updatedFields.push('Aadhaar No.');
-          if (d.pinCode) updatedFields.push('PIN Code');
+          if (docType === 'aadhaar_front' && d.name) updatedFields.push('Name');
+          if (docType === 'aadhaar_front' && d.aadhaarNumber) updatedFields.push('Aadhaar No.');
+          if (docType === 'aadhaar_back' && d.pinCode) updatedFields.push('PIN Code');
         }
       } else if (docType === 'pan' && scanned.pan) {
         const d = scanned.pan;
@@ -993,8 +1020,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   const loanOptions = loanType && !LOAN_TYPES.includes(loanType) ? [loanType, ...LOAN_TYPES] : LOAN_TYPES;
   const activeSlotRole = getPersonRoleInfo(selectedTab, primaryApplicantIndex);
-  const aadhaarUploadedCount = getUploadedCountForSlot(selectedTab, 'aadhaar');
-  const panUploadedCount = getUploadedCountForSlot(selectedTab, 'pan');
+  const aadhaarCounts = getAadhaarCountsForSlot(selectedTab);
+  const panUploadedCount = getPanUploadedCountForSlot(selectedTab);
 
   return (
     <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
@@ -1042,6 +1069,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 data-testid={role.isPrimary ? 'form-tab-applicant' : `form-tab-co-${role.coNumber}`}
                 onClick={() => {
                   setSelectedTab(slotIdx);
+                  setAadhaarSide('front');
                   setIdUploadStatus(null);
                 }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
@@ -1065,7 +1093,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 ? 'Applicant'
                 : `Co-applicant ${activeSlotRole.coNumber}`
             }
-            aadhaarUploadedCount={aadhaarUploadedCount}
+            aadhaarSide={aadhaarSide}
+            onChangeAadhaarSide={setAadhaarSide}
+            aadhaarCounts={aadhaarCounts}
             panUploadedCount={panUploadedCount}
             busyDoc={idUploadBusy}
             status={idUploadStatus}
