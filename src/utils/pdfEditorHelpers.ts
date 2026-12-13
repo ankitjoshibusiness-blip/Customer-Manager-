@@ -26,6 +26,28 @@ export function buildEditedPdfFileName(
   return `${base} (Edited).pdf`;
 }
 
+export function hasPdfEditorChanges(state: {
+  strokeCount: number;
+  textCount: number;
+  imageCount: number;
+  deletedPages: number[];
+  rotation: Record<number, number>;
+  pageOrder: number[];
+}): boolean {
+  if (state.strokeCount > 0 || state.textCount > 0 || state.imageCount > 0) return true;
+  if (state.deletedPages.length > 0) return true;
+  if (Object.values(state.rotation).some((deg) => normalizeAngleDegrees(deg) !== 0)) return true;
+  if (state.pageOrder.some((pageNo, idx) => pageNo !== idx + 1)) return true;
+  return false;
+}
+
+export function buildDownloadPdfFileName(originalName: string, hasEdits: boolean): string {
+  if (hasEdits) {
+    return buildEditedPdfFileName(originalName, 'edited');
+  }
+  return `${stripPdfExtension(originalName)}.pdf`;
+}
+
 export function normalizeAngleDegrees(angle: number): number {
   if (!Number.isFinite(angle)) return 0;
   return ((angle % 360) + 360) % 360;

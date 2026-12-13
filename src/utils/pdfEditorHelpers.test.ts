@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PDF_PASSWORD_REASON,
+  buildDownloadPdfFileName,
   buildEditedPdfFileName,
   computePdfPageRotation,
   computeRelativeRotationDegrees,
   cssToPdfRotationDegrees,
   getPdfPasswordPromptMessage,
+  hasPdfEditorChanges,
   isEncryptedPdfLibError,
   isPdfFile,
   isPdfPasswordError,
@@ -27,6 +29,32 @@ test('buildEditedPdfFileName avoids double .pdf and duplicate suffixes', () => {
   assert.equal(buildEditedPdfFileName('Statement.PDF', 'extracted'), 'Statement_extracted.pdf');
   assert.equal(buildEditedPdfFileName('Statement_extracted.pdf', 'extracted'), 'Statement_extracted.pdf');
   assert.equal(buildEditedPdfFileName('KYC.pdf', 'merged'), 'KYC_merged.pdf');
+});
+
+test('hasPdfEditorChanges detects edits across annotations, rotations, deletions, and reordering', () => {
+  const clean = {
+    strokeCount: 0,
+    textCount: 0,
+    imageCount: 0,
+    deletedPages: [] as number[],
+    rotation: {} as Record<number, number>,
+    pageOrder: [1, 2, 3],
+  };
+  assert.equal(hasPdfEditorChanges(clean), false);
+  assert.equal(hasPdfEditorChanges({ ...clean, rotation: { 1: 360 } }), false);
+  assert.equal(hasPdfEditorChanges({ ...clean, strokeCount: 1 }), true);
+  assert.equal(hasPdfEditorChanges({ ...clean, textCount: 1 }), true);
+  assert.equal(hasPdfEditorChanges({ ...clean, imageCount: 1 }), true);
+  assert.equal(hasPdfEditorChanges({ ...clean, deletedPages: [2] }), true);
+  assert.equal(hasPdfEditorChanges({ ...clean, rotation: { 1: 90 } }), true);
+  assert.equal(hasPdfEditorChanges({ ...clean, pageOrder: [2, 1, 3] }), true);
+});
+
+test('buildDownloadPdfFileName preserves clean .pdf name when unedited and marks edited files', () => {
+  assert.equal(buildDownloadPdfFileName('Aadhaar.pdf', false), 'Aadhaar.pdf');
+  assert.equal(buildDownloadPdfFileName('Aadhaar', false), 'Aadhaar.pdf');
+  assert.equal(buildDownloadPdfFileName('Aadhaar.pdf', true), 'Aadhaar (Edited).pdf');
+  assert.equal(buildDownloadPdfFileName('', false), 'Document.pdf');
 });
 
 test('isPdfFile detects PDFs by mime type or extension', () => {

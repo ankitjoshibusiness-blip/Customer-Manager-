@@ -934,13 +934,17 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       if (!response.ok) throw new Error('Could not read the document for download');
       const blob = await response.blob();
       const fileName = name || 'Document';
-      await downloadDocumentBlob(
+      const dest = await downloadDocumentBlob(
         blob,
         fileName,
         mimeType || blob.type || 'application/octet-stream'
       );
-      setShareStatus('Document downloaded');
-      window.setTimeout(() => setShareStatus(''), 2500);
+      setShareStatus(
+        dest === 'android'
+          ? 'Saved to File Manager (Downloads/Customer Manager)'
+          : 'Downloaded to File Manager / Downloads'
+      );
+      window.setTimeout(() => setShareStatus(''), 2800);
     } catch (reason) {
       setDownloadError(reason instanceof Error ? reason.message : 'Could not download this document');
     } finally {
@@ -1005,8 +1009,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             type="button"
             onClick={() => void downloadFile()}
             disabled={downloading}
-            title={downloading ? 'Saving…' : 'Download'}
-            aria-label="Download document"
+            title={downloading ? 'Saving…' : 'Download to File Manager'}
+            aria-label="Download document to File Manager"
             className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50"
           >
             <Download className="w-5 h-5" />

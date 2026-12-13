@@ -638,6 +638,37 @@ export function mergeAadhaarDetails(
   };
 }
 
+export type AadhaarScanSide = 'aadhaar_front' | 'aadhaar_back' | 'aadhaar';
+
+/**
+ * Filters extracted Aadhaar fields according to the uploaded card side:
+ * - 'aadhaar_front': strictly Name and Aadhaar Card Number
+ * - 'aadhaar_back': strictly 6-digit PIN Code
+ * - 'aadhaar': all 3 fields
+ */
+export function filterAadhaarDetailsForSide(
+  details: ParsedAadhaarDetails | null | undefined,
+  side: AadhaarScanSide
+): ParsedAadhaarDetails {
+  if (!details) return {};
+  if (side === 'aadhaar_front') {
+    const out: ParsedAadhaarDetails = {};
+    if (details.name) out.name = details.name;
+    if (details.aadhaarNumber) out.aadhaarNumber = details.aadhaarNumber;
+    return out;
+  }
+  if (side === 'aadhaar_back') {
+    const out: ParsedAadhaarDetails = {};
+    if (details.pinCode) out.pinCode = details.pinCode;
+    return out;
+  }
+  const out: ParsedAadhaarDetails = {};
+  if (details.name) out.name = details.name;
+  if (details.aadhaarNumber) out.aadhaarNumber = details.aadhaarNumber;
+  if (details.pinCode) out.pinCode = details.pinCode;
+  return out;
+}
+
 /**
  * Extracts PAN Number, Name, and Father's Name from PAN card OCR or PDF text.
  */
@@ -654,35 +685,56 @@ export function parsePanDetailsFromText(rawText: string): ParsedPanDetails {
   const panNumber = extractPanNumber(text);
   if (panNumber) result.panNumber = panNumber;
 
+  const fatherLabelInlineRe = /\bfather\s*['`’]?\s*s?\s*name\s*[:.\-]\s*(.+)$/i;
+  const fatherLabelLineRe = /\bfather\s*['`’]?\s*s?\s*name\b/i;
+  const nameLabelInlineRe = /(?:^|\/)\s*name\s*[:.\-]\s*(.+)$/i;
+  const nameLabelLineRe = /(?:^|\/)\s*name\s*[:.\-]?$/i;
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^(?:father'?s?\s*name)\s*[:.\-]?$/i.test(line) && lines[i + 1] && isLikelyEnglishPersonName(lines[i + 1])) {
-      result.fatherName = cleanNameLine(lines[i + 1]);
-      continue;
-    }
-    const inlineFather = line.match(/^father'?s?\s*name\s*[:.\-]\s*(.+)$/i);
+
+    const inlineFather = line.match(fatherLabelInlineRe);
     if (inlineFather && isLikelyEnglishPersonName(inlineFather[1])) {
       result.fatherName = cleanNameLine(inlineFather[1]);
       continue;
     }
-    if (/^(?:name)\s*[:.\-]?$/i.test(line) && lines[i + 1] && isLikelyEnglishPersonName(lines[i + 1])) {
-      if (!result.name) result.name = cleanNameLine(lines[i + 1]);
+    if (fatherLabelLineRe.test(line)) {
+      for (let j = i + 1; j <= Math.min(lines.length - 1, i + 2); j++) {
+        if (fatherLabelLineRe.test(lines[j]) || nameLabelLineRe.test(lines[j])) continue;
+        if (isLikelyEnglishPersonName(lines[j])) {
+          result.fatherName = cleanNameLine(lines[j]);
+          break;
+        }
+      }
       continue;
     }
-    const inlineName = line.match(/^name\s*[:.\-]\s*(.+)$/i);
-    if (inlineName && isLikelyEnglishPersonName(inlineName[1]) && !result.name) {
+
+    const inlineName = line.match(nameLabelInlineRe);
+    if (inlineName && !fatherLabelLineRe.test(line) && isLikelyEnglishPersonName(inlineName[1]) && !result.name) {
       result.name = cleanNameLine(inlineName[1]);
+      continue;
+    }
+    if (nameLabelLineRe.test(line) && !fatherLabelLineRe.test(line)) {
+      for (let j = i + 1; j <= Math.min(lines.length - 1, i + 2); j++) {
+        if (fatherLabelLineRe.test(lines[j])) break;
+        if (isLikelyEnglishPersonName(lines[j]) && !result.name) {
+          result.name = cleanNameLine(lines[j]);
+          break;
+        }
+      }
     }
   }
 
   if (!result.name || !result.fatherName) {
-    const dobIdx = lines.findIndex((l) => /\b\d{2}[\/\-]\d{2}[\/\-]\d{4}\b/.test(l));
+    const dobIdx = lines.findIndex((l) => /\b\d{2}[\/.\-]\d{2}[\/.\-]\d{4}\b/.test(l));
     const searchEnd = dobIdx > 0 ? dobIdx : lines.length;
     const candidateNames: string[] = [];
     for (let i = 0; i < searchEnd; i++) {
       const line = lines[i];
       if (panNumber && line.toUpperCase().includes(panNumber)) continue;
-      if (/^name\b|^father'?s?\s*name\b|^permanent\s+account/i.test(line)) continue;
+      if (/\b(?:father\s*['`’]?\s*s?\s*name|name|permanent\s+account|date\s+of\s+birth|signature|govt\.?\s+of\s+india|income\s+tax)\b/i.test(line)) {
+        continue;
+      }
       if (isLikelyEnglishPersonName(line)) {
         candidateNames.push(cleanNameLine(line));
       }

@@ -6,6 +6,7 @@ import {
   extractAadhaarNumber,
   extractIndianPinCode,
   extractPanNumber,
+  filterAadhaarDetailsForSide,
   formatAadhaarNumber,
   formatPanNumber,
   isGarbledOcrToken,
@@ -250,6 +251,24 @@ describe('idCardExtractor (redesigned 3-field Aadhaar OCR)', () => {
     });
   });
 
+  it('filterAadhaarDetailsForSide strictly returns Name & Aadhaar No. for front, and only PIN Code for back', () => {
+    const validAadhaar = makeValidAadhaar('23456789123');
+    const full = {
+      name: 'RAMESHBHAI PATEL',
+      aadhaarNumber: validAadhaar,
+      pinCode: '364710',
+    };
+
+    expect(filterAadhaarDetailsForSide(full, 'aadhaar_front')).toEqual({
+      name: 'RAMESHBHAI PATEL',
+      aadhaarNumber: validAadhaar,
+    });
+    expect(filterAadhaarDetailsForSide(full, 'aadhaar_back')).toEqual({
+      pinCode: '364710',
+    });
+    expect(filterAadhaarDetailsForSide(full, 'aadhaar')).toEqual(full);
+  });
+
   it('parsePanDetailsFromText extracts PAN number, name, and father name', () => {
     const labeledPan = `
       INCOME TAX DEPARTMENT
@@ -282,5 +301,19 @@ describe('idCardExtractor (redesigned 3-field Aadhaar OCR)', () => {
     expect(parsedClassic.panNumber).toBe('FGHPS5678K');
     expect(parsedClassic.name).toBe('SEETABEN PATEL');
     expect(parsedClassic.fatherName).toBe('NARANBHAI DESAI');
+
+    const bilingualPan = `
+      INCOME TAX DEPARTMENT
+      GOVT. OF INDIA
+      ABCPP1234F
+      नाम / Name
+      ANKITBHAI JOSHI
+      पिता का नाम / Father's Name
+      RAMESHBHAI JOSHI
+      12/04/1992
+    `;
+
+    const parsedBilingual = parsePanDetailsFromText(bilingualPan);
+    expect(parsedBilingual.fatherName).toBe('RAMESHBHAI JOSHI');
   });
 });

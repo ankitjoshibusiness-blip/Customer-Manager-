@@ -28,11 +28,13 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 import {
   BASE_PDF_EDIT_WIDTH,
+  buildDownloadPdfFileName,
   buildEditedPdfFileName,
   computePdfPageRotation,
   computeRelativeRotationDegrees,
   cssToPdfRotationDegrees,
   getPdfPasswordPromptMessage,
+  hasPdfEditorChanges,
   isEncryptedPdfLibError,
   isPdfFile,
   isPdfPasswordError,
@@ -1260,11 +1262,48 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
   const handleDownloadPdf = async () => {
     if (downloadingPdf) return;
     setDownloadingPdf(true);
+    setError('');
     try {
-      await downloadDocumentBlob(blob, fileName || 'Document.pdf', 'application/pdf');
-      flashNotice('PDF downloaded.');
+      const edited =
+        !passwordPromptOpen &&
+        Boolean(bytes) &&
+        hasPdfEditorChanges({
+          strokeCount: strokes.length,
+          textCount: texts.length,
+          imageCount: images.length,
+          deletedPages,
+          rotation,
+          pageOrder,
+        });
+      const exportBlob = edited ? await buildEditedPdfBlob() : blob;
+      const downloadName = buildDownloadPdfFileName(fileName || 'Document.pdf', edited);
+      const dest = await downloadDocumentBlob(exportBlob, downloadName, 'application/pdf');
+      flashNotice(
+        dest === 'android'
+          ? 'Saved to File Manager (Downloads/Customer Manager).'
+          : `Downloaded "${downloadName}" to File Manager / Downloads.`
+      );
     } catch (e) {
       flashNotice(e instanceof Error ? e.message : 'Could not download this PDF.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadCompressedPdf = async () => {
+    if (!compressedResult || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setCompressError('');
+    try {
+      const downloadName = buildCompressedFileName(fileName || 'Document.pdf', 'pdf');
+      const dest = await downloadDocumentBlob(compressedResult, downloadName, 'application/pdf');
+      flashNotice(
+        dest === 'android'
+          ? 'Saved compressed PDF to File Manager (Downloads/Customer Manager).'
+          : `Downloaded "${downloadName}" to File Manager / Downloads.`
+      );
+    } catch (e) {
+      setCompressError(e instanceof Error ? e.message : 'Could not download compressed PDF.');
     } finally {
       setDownloadingPdf(false);
     }
@@ -1660,137 +1699,141 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     }
   };
 
+  const buildEditedPdfBlob = async (): Promise<Blob> => {
+    const pdf = await PDFDocument.create();
+    const originalPageNumbers = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
+    if (!originalPageNumbers.length) {
+      throw new Error('At least one page must remain in the PDF.');
+    }
+    await appendSourcePagesToPdf(pdf, originalPageNumbers);
+
+    const fontCache = new Map<FontKey, Awaited<ReturnType<PDFDocument['embedFont']>>>();
+    const getFont = async (name: FontKey) => {
+      const cached = fontCache.get(name);
+      if (cached) return cached;
+      const embedded = await pdf.embedFont(StandardFonts[name]);
+      fontCache.set(name, embedded);
+      return embedded;
+    };
+
+    const remaining = pdf.getPages();
+    for (let index = 0; index < remaining.length; index += 1) {
+      const pageNo = originalPageNumbers[index];
+      const target = remaining[index];
+      const { width, height } = target.getSize();
+      const scaleFromEdit = width / BASE_PDF_EDIT_WIDTH;
+
+      // Embedded images & signatures
+      for (const mark of images.filter((im) => im.page === pageNo)) {
+        const image =
+          mark.type === 'png' ? await pdf.embedPng(mark.bytes) : await pdf.embedJpg(mark.bytes);
+        target.drawImage(image, {
+          x: mark.x * width,
+          y: height - (mark.y + mark.height) * height,
+          width: mark.width * width,
+          height: mark.height * height,
+          rotate: degrees(cssToPdfRotationDegrees(mark.rotation || 0)),
+          opacity: clampOpacity(mark.opacity ?? 1),
+        });
+      }
+
+      // Pen & highlight strokes (zoom-independent, supports gradients & transparency)
+      strokes
+        .filter((s) => s.page === pageNo)
+        .forEach((stroke) => {
+          const strokeAlpha = effectiveStrokeOpacity(stroke.kind, stroke.opacity);
+          const thickness =
+            stroke.kind === 'highlight'
+              ? Math.max(10, stroke.width * 5) * scaleFromEdit
+              : Math.max(0.8, stroke.width) * scaleFromEdit;
+          if (stroke.points.length === 1) {
+            const p = stroke.points[0];
+            const baseHex = stroke.gradient ? stroke.gradient.from : stroke.color;
+            const [r, g, b] = hexToRgbTuple(baseHex);
+            target.drawCircle({
+              x: p.x * width,
+              y: height - p.y * height,
+              size: thickness / 2,
+              color: rgb(r, g, b),
+              opacity: strokeAlpha,
+            });
+            return;
+          }
+          const segCount = Math.max(1, stroke.points.length - 1);
+          for (let i = 1; i < stroke.points.length; i += 1) {
+            const a = stroke.points[i - 1];
+            const bPt = stroke.points[i];
+            const segHex = stroke.gradient
+              ? interpolateHexColor(stroke.gradient.from, stroke.gradient.to, (i - 1) / segCount)
+              : stroke.color;
+            const [r, g, b] = hexToRgbTuple(segHex);
+            target.drawLine({
+              start: { x: a.x * width, y: height - a.y * height },
+              end: { x: bPt.x * width, y: height - bPt.y * height },
+              thickness,
+              color: rgb(r, g, b),
+              opacity: strokeAlpha,
+            });
+          }
+        });
+
+      // Text annotations (ASCII solid via vector font; Unicode or Gradient via crisp 3x PNG)
+      for (const mark of texts.filter((t) => t.page === pageNo)) {
+        const pdfFontSize = Math.max(6, mark.size * scaleFromEdit);
+        const pdfRot = cssToPdfRotationDegrees(mark.rotation || 0);
+        if (needsUnicodeRasterization(mark.text) || Boolean(mark.gradient)) {
+          const raster = renderTextMarkToPng(mark, pdfFontSize);
+          const pngImg = await pdf.embedPng(raster.bytes);
+          target.drawImage(pngImg, {
+            x: mark.x * width,
+            y: height - mark.y * height - raster.heightPt,
+            width: raster.widthPt,
+            height: raster.heightPt,
+            rotate: degrees(pdfRot),
+          });
+        } else {
+          const [r, g, b] = hexToRgbTuple(mark.color);
+          const font = await getFont(mark.font || 'Helvetica');
+          const lines = mark.text.split(/\r?\n/);
+          const lineHeight = pdfFontSize * 1.25;
+          const textAlpha = clampOpacity(mark.opacity ?? 1);
+          lines.forEach((line, lineIdx) => {
+            target.drawText(line, {
+              x: mark.x * width,
+              y: height - mark.y * height - pdfFontSize * 0.85 - lineIdx * lineHeight,
+              size: pdfFontSize,
+              font,
+              rotate: degrees(pdfRot),
+              color: rgb(r, g, b),
+              opacity: textAlpha,
+            });
+          });
+        }
+      }
+    }
+
+    // Preserve each page's intrinsic rotation when applying user turns
+    for (let index = 0; index < remaining.length; index += 1) {
+      const originalPageNo = originalPageNumbers[index];
+      const turn = rotation[originalPageNo] || 0;
+      if (turn) {
+        const intrinsic = remaining[index].getRotation().angle;
+        remaining[index].setRotation(degrees(computePdfPageRotation(intrinsic, turn)));
+      }
+    }
+
+    const output = await pdf.save();
+    const outputBytes = new Uint8Array(output.length);
+    outputBytes.set(output);
+    return new Blob([outputBytes.buffer], { type: 'application/pdf' });
+  };
+
   const savePdf = async (mode: 'original' | 'new') => {
     if (!bytes || saving || passwordPromptOpen) return;
     setSaving(true);
     setError('');
     try {
-      const pdf = await PDFDocument.create();
-      const originalPageNumbers = pageOrder.filter((pageNo) => !deletedPages.includes(pageNo));
-      if (!originalPageNumbers.length) {
-        throw new Error('At least one page must remain in the PDF.');
-      }
-      await appendSourcePagesToPdf(pdf, originalPageNumbers);
-
-      const fontCache = new Map<FontKey, Awaited<ReturnType<PDFDocument['embedFont']>>>();
-      const getFont = async (name: FontKey) => {
-        const cached = fontCache.get(name);
-        if (cached) return cached;
-        const embedded = await pdf.embedFont(StandardFonts[name]);
-        fontCache.set(name, embedded);
-        return embedded;
-      };
-
-      const remaining = pdf.getPages();
-      for (let index = 0; index < remaining.length; index += 1) {
-        const pageNo = originalPageNumbers[index];
-        const target = remaining[index];
-        const { width, height } = target.getSize();
-        const scaleFromEdit = width / BASE_PDF_EDIT_WIDTH;
-
-        // Embedded images & signatures
-        for (const mark of images.filter((im) => im.page === pageNo)) {
-          const image =
-            mark.type === 'png' ? await pdf.embedPng(mark.bytes) : await pdf.embedJpg(mark.bytes);
-          target.drawImage(image, {
-            x: mark.x * width,
-            y: height - (mark.y + mark.height) * height,
-            width: mark.width * width,
-            height: mark.height * height,
-            rotate: degrees(cssToPdfRotationDegrees(mark.rotation || 0)),
-            opacity: clampOpacity(mark.opacity ?? 1),
-          });
-        }
-
-        // Pen & highlight strokes (zoom-independent, supports gradients & transparency)
-        strokes
-          .filter((s) => s.page === pageNo)
-          .forEach((stroke) => {
-            const strokeAlpha = effectiveStrokeOpacity(stroke.kind, stroke.opacity);
-            const thickness =
-              stroke.kind === 'highlight'
-                ? Math.max(10, stroke.width * 5) * scaleFromEdit
-                : Math.max(0.8, stroke.width) * scaleFromEdit;
-            if (stroke.points.length === 1) {
-              const p = stroke.points[0];
-              const baseHex = stroke.gradient ? stroke.gradient.from : stroke.color;
-              const [r, g, b] = hexToRgbTuple(baseHex);
-              target.drawCircle({
-                x: p.x * width,
-                y: height - p.y * height,
-                size: thickness / 2,
-                color: rgb(r, g, b),
-                opacity: strokeAlpha,
-              });
-              return;
-            }
-            const segCount = Math.max(1, stroke.points.length - 1);
-            for (let i = 1; i < stroke.points.length; i += 1) {
-              const a = stroke.points[i - 1];
-              const bPt = stroke.points[i];
-              const segHex = stroke.gradient
-                ? interpolateHexColor(stroke.gradient.from, stroke.gradient.to, (i - 1) / segCount)
-                : stroke.color;
-              const [r, g, b] = hexToRgbTuple(segHex);
-              target.drawLine({
-                start: { x: a.x * width, y: height - a.y * height },
-                end: { x: bPt.x * width, y: height - bPt.y * height },
-                thickness,
-                color: rgb(r, g, b),
-                opacity: strokeAlpha,
-              });
-            }
-          });
-
-        // Text annotations (ASCII solid via vector font; Unicode or Gradient via crisp 3x PNG)
-        for (const mark of texts.filter((t) => t.page === pageNo)) {
-          const pdfFontSize = Math.max(6, mark.size * scaleFromEdit);
-          const pdfRot = cssToPdfRotationDegrees(mark.rotation || 0);
-          if (needsUnicodeRasterization(mark.text) || Boolean(mark.gradient)) {
-            const raster = renderTextMarkToPng(mark, pdfFontSize);
-            const pngImg = await pdf.embedPng(raster.bytes);
-            target.drawImage(pngImg, {
-              x: mark.x * width,
-              y: height - mark.y * height - raster.heightPt,
-              width: raster.widthPt,
-              height: raster.heightPt,
-              rotate: degrees(pdfRot),
-            });
-          } else {
-            const [r, g, b] = hexToRgbTuple(mark.color);
-            const font = await getFont(mark.font || 'Helvetica');
-            const lines = mark.text.split(/\r?\n/);
-            const lineHeight = pdfFontSize * 1.25;
-            const textAlpha = clampOpacity(mark.opacity ?? 1);
-            lines.forEach((line, lineIdx) => {
-              target.drawText(line, {
-                x: mark.x * width,
-                y: height - mark.y * height - pdfFontSize * 0.85 - lineIdx * lineHeight,
-                size: pdfFontSize,
-                font,
-                rotate: degrees(pdfRot),
-                color: rgb(r, g, b),
-                opacity: textAlpha,
-              });
-            });
-          }
-        }
-      }
-
-      // Preserve each page's intrinsic rotation when applying user turns
-      for (let index = 0; index < remaining.length; index += 1) {
-        const originalPageNo = originalPageNumbers[index];
-        const turn = rotation[originalPageNo] || 0;
-        if (turn) {
-          const intrinsic = remaining[index].getRotation().angle;
-          remaining[index].setRotation(degrees(computePdfPageRotation(intrinsic, turn)));
-        }
-      }
-
-      const output = await pdf.save();
-      const outputBytes = new Uint8Array(output.length);
-      outputBytes.set(output);
-      const result = new Blob([outputBytes.buffer], { type: 'application/pdf' });
+      const result = await buildEditedPdfBlob();
       const cleanName =
         mode === 'original'
           ? `${stripPdfExtension(fileName)}.pdf`
@@ -2237,6 +2280,17 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         </div>
         <button
           type="button"
+          data-testid="pdf-header-download-btn"
+          onClick={() => void handleDownloadPdf()}
+          disabled={downloadingPdf || initialLoading}
+          className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white disabled:opacity-40 shrink-0"
+          aria-label="Download PDF to File Manager"
+          title="Download to File Manager"
+        >
+          {downloadingPdf ? <Loader2 size={17} className="animate-spin" /> : <Download size={17} />}
+        </button>
+        <button
+          type="button"
           onClick={() => void handleSharePdf()}
           disabled={sharingPdf || initialLoading}
           className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white disabled:opacity-40 shrink-0"
@@ -2423,6 +2477,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
             </button>
             <button
               type="button"
+              data-testid="pdf-menu-download-btn"
               disabled={downloadingPdf}
               onClick={() => {
                 setShowPageMenu(false);
@@ -2431,7 +2486,7 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
               className="px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               <Download size={14} />
-              <span>Download</span>
+              <span>Save to Files</span>
             </button>
           </div>
         </div>
@@ -3875,6 +3930,16 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
                 </button>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    data-testid="pdf-compress-download-btn"
+                    disabled={downloadingPdf || saving}
+                    onClick={() => void handleDownloadCompressedPdf()}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Download size={14} />
+                    <span>Download</span>
+                  </button>
                   <button
                     type="button"
                     disabled={saving}

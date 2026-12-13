@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 
 export type ShareOrDownloadResult = 'shared' | 'downloaded' | 'cancelled';
+export type DownloadDestination = 'android' | 'browser';
 
 export interface ShareableMediaItem {
   blob: Blob;
@@ -14,6 +15,9 @@ declare global {
       saveBase64File: (base64: string, fileName: string, mimeType: string) => boolean;
       shareBase64File?: (base64: string, fileName: string, mimeType: string) => boolean;
       shareMultipleBase64Files?: (filesJson: string) => boolean;
+    };
+    AndroidDownloader?: {
+      saveBase64File?: (fileName: string, mimeType: string, base64Data: string) => void;
     };
   }
 }
@@ -52,7 +56,7 @@ export async function downloadDocumentBlob(
   blob: Blob,
   fileName: string,
   mimeType?: string
-): Promise<void> {
+): Promise<DownloadDestination> {
   const safeName = sanitizeDocumentFileName(fileName);
   const resolvedMime = inferMimeType(blob, safeName, mimeType);
 
@@ -62,7 +66,13 @@ export async function downloadDocumentBlob(
     if (!saved) {
       throw new Error('Android could not save this file. Please try again.');
     }
-    return;
+    return 'android';
+  }
+
+  if (window.AndroidDownloader?.saveBase64File) {
+    const base64 = await blobToBase64(blob);
+    window.AndroidDownloader.saveBase64File(safeName, resolvedMime, base64);
+    return 'android';
   }
 
   const objectUrl = URL.createObjectURL(blob);
@@ -74,6 +84,7 @@ export async function downloadDocumentBlob(
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+  return 'browser';
 }
 
 export async function shareDocumentBlob(

@@ -7,14 +7,18 @@ import {
   extractAadhaarNumber,
   extractIndianPinCode,
   extractPanNumber,
+  filterAadhaarDetailsForSide,
   mergeAadhaarDetails,
   parseAadhaarDetailsFromText,
   parsePanDetailsFromText,
+  type AadhaarScanSide,
   type ParsedAadhaarDetails,
   type ParsedPanDetails,
 } from '../utils/idCardExtractor';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+export type IdScanDocType = AadhaarScanSide | 'pan';
 
 export interface IdentityScanResult {
   aadhaarNumber: string | null;
@@ -39,12 +43,25 @@ function isImageMimeOrName(mimeType: string, name: string): boolean {
   );
 }
 
+function isAadhaarDocType(docType: IdScanDocType): docType is AadhaarScanSide {
+  return docType === 'aadhaar_front' || docType === 'aadhaar_back' || docType === 'aadhaar';
+}
+
 function hasFullUnmaskedAadhaar(num?: string): boolean {
   return Boolean(num && /^\d{4}\s\d{4}\s\d{4}$/.test(num.trim()));
 }
 
-function hasAllThreeAadhaarFields(details?: ParsedAadhaarDetails | null): boolean {
+function hasSatisfiedAadhaarGoal(
+  details: ParsedAadhaarDetails | null | undefined,
+  side: AadhaarScanSide
+): boolean {
   if (!details) return false;
+  if (side === 'aadhaar_front') {
+    return Boolean(details.name?.trim() && hasFullUnmaskedAadhaar(details.aadhaarNumber));
+  }
+  if (side === 'aadhaar_back') {
+    return Boolean(details.pinCode?.trim());
+  }
   return Boolean(
     details.name?.trim() &&
       hasFullUnmaskedAadhaar(details.aadhaarNumber) &&
@@ -60,7 +77,6 @@ interface PositionedPdfText {
 
 function groupItemsIntoLines(items: PositionedPdfText[]): string {
   if (items.length === 0) return '';
-  // Sort top-to-bottom (higher Y first in PDF coordinates), then left-to-right
   const sorted = [...items].sort((a, b) => {
     if (Math.abs(b.y - a.y) > 3.5) return b.y - a.y;
     return a.x - b.x;
@@ -241,7 +257,6 @@ export async function scanIdentityNumbersFromDocs(params: {
   let panNumber: string | null = null;
   let scannedDocsCount = 0;
 
-  // Pass 1: Fast PDF text extraction first across Aadhaar & PAN documents
   for (const uri of params.aadhaarUris) {
     const { text, scanned } = await extractTextFromUri(uri, false);
     if (scanned) scannedDocsCount += 1;
@@ -262,7 +277,6 @@ export async function scanIdentityNumbersFromDocs(params: {
     if (panNumber) break;
   }
 
-  // Pass 2: OCR fallback for image files or scanned image-only PDFs (max 2 files per doc type)
   if (!aadhaarNumber && params.aadhaarUris.length > 0) {
     for (const uri of params.aadhaarUris.slice(0, 2)) {
       const { text, scanned } = await extractTextFromUri(uri, true);
@@ -290,10 +304,6 @@ export async function scanIdentityNumbersFromDocs(params: {
   return { aadhaarNumber, panNumber, scannedDocsCount };
 }
 
-/**
- * Decodes an uploaded image onto a clean canvas at optimal resolution (up to 2200px)
- * so both QR decoding and English OCR have sharp pixel detail.
- */
 async function loadImageToCanvas(blob: Blob): Promise<HTMLCanvasElement | null> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
   const objectUrl = URL.createObjectURL(blob);
@@ -350,9 +360,6 @@ function createOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
-/**
- * Produces a crisp Otsu-thresholded black-and-white canvas for dense QRs and shadowed phone photos.
- */
 function createBinarizedCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   const out = document.createElement('canvas');
   out.width = source.width;
@@ -490,11 +497,9 @@ async function tryNativeAndroidQr(canvas: HTMLCanvasElement): Promise<ParsedAadh
 }
 
 async function tryDecodeSingleCanvasQr(canvas: HTMLCanvasElement): Promise<ParsedAadhaarDetails | null> {
-  // 0. Native Android Google ML Kit Barcode Scanner (best accuracy on dense UIDAI V1-V4 Secure QRs)
   const nativeParsed = await tryNativeAndroidQr(canvas);
   if (nativeParsed) return nativeParsed;
 
-  // 1. Native Chromium/WebView BarcodeDetector
   const DetectorCtor = (
     globalThis as unknown as {
       BarcodeDetector?: new (opts: { formats: string[] }) => BrowserBarcodeDetector;
@@ -515,7 +520,6 @@ async function tryDecodeSingleCanvasQr(canvas: HTMLCanvasElement): Promise<Parse
     }
   }
 
-  // 2. Pure-JS jsQR on original canvas
   try {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
@@ -531,7 +535,6 @@ async function tryDecodeSingleCanvasQr(canvas: HTMLCanvasElement): Promise<Parse
     // Continue to binarized pass
   }
 
-  // 3. Otsu-binarized jsQR pass
   try {
     const binarized = createBinarizedCanvas(canvas);
     const bCtx = binarized.getContext('2d', { willReadFrequently: true });
@@ -552,20 +555,17 @@ async function tryDecodeSingleCanvasQr(canvas: HTMLCanvasElement): Promise<Parse
   return null;
 }
 
-/**
- * Scans full canvas and common Aadhaar QR code quadrants to extract Name, Aadhaar Number, and PIN Code.
- */
 async function detectAadhaarQrFromCanvas(canvas: HTMLCanvasElement): Promise<ParsedAadhaarDetails | null> {
   const full = await tryDecodeSingleCanvasQr(canvas);
   if (full) return full;
 
   const qrRegions: CropRegion[] = [
-    { x: 0.42, y: 0.42, w: 0.58, h: 0.58 }, // Bottom-right (single-page Front+Back or cutout)
-    { x: 0.45, y: 0, w: 0.55, h: 1 }, // Right half
-    { x: 0, y: 0.42, w: 1, h: 0.58 }, // Bottom half
-    { x: 0, y: 0.42, w: 0.58, h: 0.58 }, // Bottom-left
-    { x: 0.45, y: 0, w: 0.55, h: 0.55 }, // Top-right (e-Aadhaar letter QR)
-    { x: 0, y: 0, w: 0.58, h: 0.58 }, // Top-left
+    { x: 0.42, y: 0.42, w: 0.58, h: 0.58 },
+    { x: 0.45, y: 0, w: 0.55, h: 1 },
+    { x: 0, y: 0.42, w: 1, h: 0.58 },
+    { x: 0, y: 0.42, w: 0.58, h: 0.58 },
+    { x: 0.45, y: 0, w: 0.55, h: 0.55 },
+    { x: 0, y: 0, w: 0.58, h: 0.58 },
   ];
 
   for (const region of qrRegions) {
@@ -652,10 +652,10 @@ interface FileScanOutcome {
 }
 
 /**
- * Targeted, early-exit OCR recovery for strictly the 3 Aadhaar fields:
- * 1. Name (crop right of passport photo)
- * 2. 12-digit Aadhaar Number (Otsu-binarized digits-only whitelist pass on number bands)
- * 3. 6-digit PIN Code (targeted back-side crops away from QR speckles)
+ * Targeted, early-exit OCR recovery scoped to the requested Aadhaar side:
+ * - 'aadhaar_front': Name crop + digits-only Aadhaar Number crop
+ * - 'aadhaar_back': Back-side PIN Code crops (away from QR block) + Otsu-binarized retry
+ * - 'aadhaar': all 3 fields
  */
 async function runTargetedAadhaarFieldCrops(
   worker: TesseractWorkerLike,
@@ -663,6 +663,7 @@ async function runTargetedAadhaarFieldCrops(
   ocrPages: HTMLCanvasElement[],
   chunks: string[],
   existingText: string,
+  side: AadhaarScanSide,
   qrAadhaar?: ParsedAadhaarDetails
 ): Promise<void> {
   if (ocrPages.length === 0 || rawPages.length === 0) return;
@@ -671,23 +672,26 @@ async function runTargetedAadhaarFieldCrops(
     mergeAadhaarDetails(qrAadhaar, parseAadhaarDetailsFromText([existingText, ...chunks].join('\n\n')));
 
   let current = getCurrentMerged();
-  if (hasAllThreeAadhaarFields(current)) return;
+  if (hasSatisfiedAadhaarGoal(current, side)) return;
 
   const frontOcr = ocrPages[0];
   const frontRaw = rawPages[0];
   const isPortraitOrTall = frontOcr.height >= frontOcr.width * 0.95;
 
-  // 1. Targeted Name crop (only if Name is missing)
-  if (!current.name) {
+  const wantFrontFields = side === 'aadhaar_front' || side === 'aadhaar';
+  const wantBackFields = side === 'aadhaar_back' || side === 'aadhaar';
+
+  // 1. Targeted Name crop (Front side)
+  if (wantFrontFields && !current.name) {
     const nameRegions: CropRegion[] = isPortraitOrTall
       ? [
-          { x: 0.24, y: 0.06, w: 0.74, h: 0.44 }, // Right of photo on stacked Front+Back
-          { x: 0, y: 0, w: 1, h: 0.54 }, // Top half
-          { x: 0, y: 0, w: 0.56, h: 1 }, // Left half (side-by-side)
+          { x: 0.24, y: 0.06, w: 0.74, h: 0.48 },
+          { x: 0, y: 0, w: 1, h: 0.56 },
+          { x: 0, y: 0, w: 0.58, h: 1 },
         ]
       : [
-          { x: 0.24, y: 0.12, w: 0.74, h: 0.72 }, // Right of photo on single front card
-          { x: 0, y: 0, w: 0.56, h: 1 }, // Left half (side-by-side)
+          { x: 0.24, y: 0.10, w: 0.74, h: 0.74 },
+          { x: 0, y: 0, w: 0.58, h: 1 },
         ];
 
     for (const region of nameRegions) {
@@ -704,7 +708,6 @@ async function runTargetedAadhaarFieldCrops(
       }
     }
 
-    // Otsu-binarized retry on primary Name crop if still missing
     if (!current.name) {
       try {
         const binNameCrop = createBinarizedCanvas(cropCanvas(frontRaw, nameRegions[0], 1300));
@@ -719,19 +722,19 @@ async function runTargetedAadhaarFieldCrops(
     }
   }
 
-  if (hasAllThreeAadhaarFields(current)) return;
+  if (hasSatisfiedAadhaarGoal(current, side)) return;
 
-  // 2. Targeted Digits-Only Aadhaar Number crop (only if full 12-digit unmasked number is missing)
-  if (!hasFullUnmaskedAadhaar(current.aadhaarNumber)) {
+  // 2. Targeted Digits-Only Aadhaar Number crop (Front side)
+  if (wantFrontFields && !hasFullUnmaskedAadhaar(current.aadhaarNumber)) {
     const numberTasks: Array<{ canvas: HTMLCanvasElement; region: CropRegion }> = isPortraitOrTall
       ? [
-          { canvas: frontRaw, region: { x: 0.08, y: 0.30, w: 0.84, h: 0.26 } }, // Front card bottom band
-          { canvas: frontRaw, region: { x: 0.08, y: 0.72, w: 0.84, h: 0.28 } }, // Back card bottom band
+          { canvas: frontRaw, region: { x: 0.06, y: 0.30, w: 0.88, h: 0.28 } },
+          { canvas: frontRaw, region: { x: 0.06, y: 0.68, w: 0.88, h: 0.32 } },
         ]
-      : [{ canvas: frontRaw, region: { x: 0.08, y: 0.62, w: 0.84, h: 0.36 } }];
+      : [{ canvas: frontRaw, region: { x: 0.06, y: 0.60, w: 0.88, h: 0.38 } }];
 
     if (rawPages.length > 1) {
-      numberTasks.push({ canvas: rawPages[1], region: { x: 0.08, y: 0.65, w: 0.84, h: 0.35 } });
+      numberTasks.push({ canvas: rawPages[1], region: { x: 0.06, y: 0.62, w: 0.88, h: 0.38 } });
     }
 
     for (const task of numberTasks) {
@@ -752,24 +755,31 @@ async function runTargetedAadhaarFieldCrops(
     current = getCurrentMerged();
   }
 
-  if (hasAllThreeAadhaarFields(current)) return;
+  if (hasSatisfiedAadhaarGoal(current, side)) return;
 
-  // 3. Targeted PIN Code crop (only if 6-digit PIN Code is missing)
-  if (!current.pinCode) {
+  // 3. Targeted PIN Code crop (Back side)
+  if (wantBackFields && !current.pinCode) {
     const pinTasks: Array<{ ocrCanvas: HTMLCanvasElement; rawCanvas: HTMLCanvasElement; region: CropRegion }> =
-      ocrPages.length === 1
+      side === 'aadhaar_back'
         ? [
-            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 0.65, h: 0.56 } }, // Bottom-left (away from QR)
-            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 1, h: 0.56 } }, // Bottom half
-            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0.44, y: 0, w: 0.56, h: 1 } }, // Right half
-            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0.35, y: 0.44, w: 0.65, h: 0.56 } }, // Bottom-right cutout
+            // Dedicated Back-side card crops: isolate address text cleanly away from QR block
+            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.12, w: 0.68, h: 0.84 } },
+            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.42, w: 1, h: 0.56 } },
+            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0.34, y: 0.12, w: 0.66, h: 0.84 } },
           ]
-        : [
-            { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0, y: 0, w: 0.65, h: 1 } }, // Page 2 left (away from QR)
-            { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0, y: 0.38, w: 1, h: 0.62 } }, // Page 2 bottom
-            { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0.38, y: 0, w: 0.62, h: 1 } }, // Page 2 right
-            { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 0.65, h: 0.56 } }, // Page 1 bottom-left
-          ];
+        : ocrPages.length === 1
+          ? [
+              { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 0.65, h: 0.56 } },
+              { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 1, h: 0.56 } },
+              { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0.44, y: 0, w: 0.56, h: 1 } },
+              { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0.35, y: 0.44, w: 0.65, h: 0.56 } },
+            ]
+          : [
+              { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0, y: 0, w: 0.65, h: 1 } },
+              { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0, y: 0.38, w: 1, h: 0.62 } },
+              { ocrCanvas: ocrPages[1], rawCanvas: rawPages[1], region: { x: 0.38, y: 0, w: 0.62, h: 1 } },
+              { ocrCanvas: frontOcr, rawCanvas: frontRaw, region: { x: 0, y: 0.44, w: 0.65, h: 0.56 } },
+            ];
 
     for (const task of pinTasks) {
       try {
@@ -787,7 +797,6 @@ async function runTargetedAadhaarFieldCrops(
       }
     }
 
-    // Otsu-binarized retry on top 2 back-side crops if PIN Code is still missing
     if (!current.pinCode) {
       for (const task of pinTasks.slice(0, 2)) {
         try {
@@ -805,24 +814,54 @@ async function runTargetedAadhaarFieldCrops(
   }
 }
 
-async function scanUploadedImage(file: File, docType: 'aadhaar' | 'pan'): Promise<FileScanOutcome> {
+async function runTargetedPanFatherNameCrop(
+  worker: TesseractWorkerLike,
+  rawCanvas: HTMLCanvasElement,
+  ocrCanvas: HTMLCanvasElement,
+  chunks: string[],
+  existingText: string
+): Promise<void> {
+  if (parsePanDetailsFromText([existingText, ...chunks].join('\n\n')).fatherName) return;
+
+  // Isolate left/lower text area of PAN card away from QR code on the right side
+  const panRegion: CropRegion = { x: 0, y: 0.24, w: 0.72, h: 0.72 };
+  try {
+    const cropped = cropCanvas(ocrCanvas, panRegion, 1300);
+    const cropText = await recognizeWithWorkerTimeout(worker, cropped, 20000, '6');
+    if (cropText.trim()) {
+      chunks.push(cropText.trim());
+      if (parsePanDetailsFromText([existingText, ...chunks].join('\n\n')).fatherName) return;
+    }
+  } catch {
+    // Continue to binarized fallback
+  }
+
+  try {
+    const binCrop = createBinarizedCanvas(cropCanvas(rawCanvas, panRegion, 1300));
+    const binText = await recognizeWithWorkerTimeout(worker, binCrop, 20000, '6');
+    if (binText.trim()) chunks.push(binText.trim());
+  } catch {
+    // Ignore
+  }
+}
+
+async function scanUploadedImage(file: File, docType: IdScanDocType): Promise<FileScanOutcome> {
   const rawCanvas = await loadImageToCanvas(file);
   if (!rawCanvas) return { text: '' };
 
   let qrAadhaar: ParsedAadhaarDetails | undefined;
-  if (docType === 'aadhaar') {
+  if (isAadhaarDocType(docType)) {
     const decoded = await detectAadhaarQrFromCanvas(rawCanvas);
     if (decoded) qrAadhaar = decoded;
-  }
 
-  // Fast exit: if QR already provided all 3 fields (Name + full 12-digit Aadhaar + PIN), skip OCR entirely!
-  if (docType === 'aadhaar' && hasAllThreeAadhaarFields(qrAadhaar)) {
-    return { text: '', qrAadhaar };
+    // Fast exit if QR already satisfied this side's goal (e.g. Back QR -> instant PIN Code!)
+    if (hasSatisfiedAadhaarGoal(qrAadhaar, docType)) {
+      return { text: '', qrAadhaar };
+    }
   }
 
   const ocrCanvas = createOcrCanvas(rawCanvas);
   const { createWorker } = await import('tesseract.js');
-  // English is scanned as the primary OCR language
   const worker = (await createWorker('eng')) as unknown as TesseractWorkerLike & {
     terminate: () => Promise<unknown>;
   };
@@ -831,8 +870,10 @@ async function scanUploadedImage(file: File, docType: 'aadhaar' | 'pan'): Promis
     const fullText = await recognizeWithWorkerTimeout(worker, ocrCanvas, 35000, '3');
     if (fullText.trim()) chunks.push(fullText.trim());
 
-    if (docType === 'aadhaar') {
-      await runTargetedAadhaarFieldCrops(worker, [rawCanvas], [ocrCanvas], chunks, '', qrAadhaar);
+    if (isAadhaarDocType(docType)) {
+      await runTargetedAadhaarFieldCrops(worker, [rawCanvas], [ocrCanvas], chunks, '', docType, qrAadhaar);
+    } else if (docType === 'pan') {
+      await runTargetedPanFatherNameCrop(worker, rawCanvas, ocrCanvas, chunks, '');
     }
   } finally {
     await worker.terminate().catch(() => undefined);
@@ -842,7 +883,7 @@ async function scanUploadedImage(file: File, docType: 'aadhaar' | 'pan'): Promis
 
 async function scanUploadedPdf(
   file: File,
-  docType: 'aadhaar' | 'pan',
+  docType: IdScanDocType,
   maxPagesToScan = 3
 ): Promise<FileScanOutcome> {
   let embeddedText = '';
@@ -852,13 +893,12 @@ async function scanUploadedPdf(
     embeddedText = '';
   }
 
-  // Fast exit if embedded PDF text already has all 3 Aadhaar fields (or PAN number)
-  if (docType === 'aadhaar') {
+  if (isAadhaarDocType(docType)) {
     const parsedEmbedded = parseAadhaarDetailsFromText(embeddedText);
-    if (embeddedText.trim().length >= 25 && hasAllThreeAadhaarFields(parsedEmbedded)) {
+    if (embeddedText.trim().length >= 15 && hasSatisfiedAadhaarGoal(parsedEmbedded, docType)) {
       return { text: embeddedText };
     }
-  } else if (embeddedText.trim().length >= 25 && extractPanNumber(embeddedText)) {
+  } else if (embeddedText.trim().length >= 20 && parsePanDetailsFromText(embeddedText).fatherName) {
     return { text: embeddedText };
   }
 
@@ -889,18 +929,16 @@ async function scanUploadedPdf(
       await page.render({ canvasContext: ctx, viewport }).promise;
       rawPages.push(rawCanvas);
 
-      // Phase A1: Scan for UIDAI Aadhaar QR code on crisp PDF render
-      if (docType === 'aadhaar' && !qrAadhaar) {
+      if (isAadhaarDocType(docType) && !qrAadhaar) {
         const decoded = await detectAadhaarQrFromCanvas(rawCanvas);
         if (decoded) qrAadhaar = decoded;
       }
 
-      // Phase A2: High-DPI quadrant render (~4.2x) for dense UIDAI Secure QRs
-      if (docType === 'aadhaar' && !qrAadhaar) {
+      if (isAadhaarDocType(docType) && !qrAadhaar) {
         const highDpiQrRegions: CropRegion[] = [
-          { x: 0.45, y: 0.45, w: 0.55, h: 0.55 }, // Bottom-right
-          { x: 0.45, y: 0, w: 0.55, h: 0.55 }, // Top-right
-          { x: 0, y: 0.45, w: 0.55, h: 0.55 }, // Bottom-left
+          { x: 0.45, y: 0.45, w: 0.55, h: 0.55 },
+          { x: 0.45, y: 0, w: 0.55, h: 0.55 },
+          { x: 0, y: 0.45, w: 0.55, h: 0.55 },
         ];
         for (const qrRegion of highDpiQrRegions) {
           try {
@@ -919,25 +957,24 @@ async function scanUploadedPdf(
           }
         }
       }
-    }
 
-    // Early exit if QR + embedded PDF text already satisfy all 3 fields
-    if (docType === 'aadhaar') {
-      const mergedPreOcr = mergeAadhaarDetails(qrAadhaar, parseAadhaarDetailsFromText(embeddedText));
-      if (hasAllThreeAadhaarFields(mergedPreOcr)) {
-        return { text: embeddedText, qrAadhaar };
+      if (isAadhaarDocType(docType)) {
+        const mergedPreOcr = mergeAadhaarDetails(qrAadhaar, parseAadhaarDetailsFromText(embeddedText));
+        if (hasSatisfiedAadhaarGoal(mergedPreOcr, docType)) {
+          return { text: embeddedText, qrAadhaar };
+        }
       }
     }
 
-    // Phase B: English OCR on rendered PDF pages
     const { createWorker } = await import('tesseract.js');
     const worker = (await createWorker('eng')) as unknown as TesseractWorkerLike & {
       terminate: () => Promise<unknown>;
     };
     try {
-      // If QR already gave Name & PIN, we only need page 1 OCR to read the full 12-digit Aadhaar number
-      const needOnlyFrontNumber = Boolean(docType === 'aadhaar' && qrAadhaar?.name && qrAadhaar?.pinCode);
-      const pagesToOcr = needOnlyFrontNumber ? rawPages.slice(0, 1) : rawPages;
+      const needOnlyFirstPage = Boolean(
+        docType === 'aadhaar' && qrAadhaar?.name && qrAadhaar?.pinCode
+      );
+      const pagesToOcr = needOnlyFirstPage ? rawPages.slice(0, 1) : rawPages;
 
       for (const rawCanvas of pagesToOcr) {
         const enhanced = createOcrCanvas(rawCanvas);
@@ -948,17 +985,27 @@ async function scanUploadedPdf(
         } catch {
           // Continue to next page or targeted crop
         }
-        if (docType === 'aadhaar') {
+        if (isAadhaarDocType(docType)) {
           const mergedNow = mergeAadhaarDetails(
             qrAadhaar,
             parseAadhaarDetailsFromText([embeddedText, ...chunks].join('\n\n'))
           );
-          if (hasAllThreeAadhaarFields(mergedNow)) break;
+          if (hasSatisfiedAadhaarGoal(mergedNow, docType)) break;
         }
       }
 
-      if (docType === 'aadhaar' && ocrPages.length > 0) {
-        await runTargetedAadhaarFieldCrops(worker, rawPages, ocrPages, chunks, embeddedText, qrAadhaar);
+      if (isAadhaarDocType(docType) && ocrPages.length > 0) {
+        await runTargetedAadhaarFieldCrops(
+          worker,
+          rawPages,
+          ocrPages,
+          chunks,
+          embeddedText,
+          docType,
+          qrAadhaar
+        );
+      } else if (docType === 'pan' && ocrPages.length > 0) {
+        await runTargetedPanFatherNameCrop(worker, rawPages[0], ocrPages[0], chunks, embeddedText);
       }
     } finally {
       await worker.terminate().catch(() => undefined);
@@ -971,7 +1018,7 @@ async function scanUploadedPdf(
   return { text: combinedText, qrAadhaar };
 }
 
-async function scanUploadedFile(file: File, docType: 'aadhaar' | 'pan'): Promise<FileScanOutcome> {
+async function scanUploadedFile(file: File, docType: IdScanDocType): Promise<FileScanOutcome> {
   const mime = file.type || '';
   const name = file.name || '';
 
@@ -995,13 +1042,15 @@ async function scanUploadedFile(file: File, docType: 'aadhaar' | 'pan'): Promise
 }
 
 /**
- * Extracts identity fields directly from one or more uploaded Aadhaar or PAN files.
- * For Aadhaar: strictly extracts Name, 12-digit Aadhaar Number, and 6-digit PIN Code
- * using QR-first decoding + English-first targeted OCR with immediate early-exit.
+ * Extracts identity fields directly from uploaded or scanned Aadhaar Front, Aadhaar Back, or PAN files:
+ * - 'aadhaar_front': strictly Name and 12-digit Aadhaar Number
+ * - 'aadhaar_back': strictly 6-digit PIN Code
+ * - 'aadhaar': Name, Aadhaar Number, and PIN Code
+ * - 'pan': PAN Number, Name, and Father's Name
  */
 export async function scanIdentityDetailsFromFiles(
   files: File[],
-  docType: 'aadhaar' | 'pan'
+  docType: IdScanDocType
 ): Promise<DirectIdUploadScanResult> {
   const texts: string[] = [];
   let qrAadhaar: ParsedAadhaarDetails | undefined;
@@ -1012,23 +1061,25 @@ export async function scanIdentityDetailsFromFiles(
     if (outcome.qrAadhaar) {
       qrAadhaar = qrAadhaar ? mergeAadhaarDetails(qrAadhaar, outcome.qrAadhaar) : outcome.qrAadhaar;
     }
-    if (docType === 'aadhaar') {
+    if (isAadhaarDocType(docType)) {
       const mergedSoFar = mergeAadhaarDetails(qrAadhaar, parseAadhaarDetailsFromText(texts.join('\n\n')));
-      if (hasAllThreeAadhaarFields(mergedSoFar)) break;
+      if (hasSatisfiedAadhaarGoal(mergedSoFar, docType)) break;
     }
   }
   const combinedText = texts.join('\n\n');
 
-  if (docType === 'aadhaar') {
+  if (isAadhaarDocType(docType)) {
     const textParsed = parseAadhaarDetailsFromText(combinedText);
+    const merged = mergeAadhaarDetails(qrAadhaar, textParsed);
     return {
-      aadhaar: mergeAadhaarDetails(qrAadhaar, textParsed),
+      aadhaar: filterAadhaarDetailsForSide(merged, docType),
       rawText: combinedText,
     };
   }
 
+  const parsedPan = parsePanDetailsFromText(combinedText);
   return {
-    pan: parsePanDetailsFromText(combinedText),
+    pan: parsedPan.fatherName ? { fatherName: parsedPan.fatherName } : {},
     rawText: combinedText,
   };
 }
