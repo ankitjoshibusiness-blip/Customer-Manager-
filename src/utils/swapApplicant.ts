@@ -9,6 +9,39 @@ export interface PersonRoleInfo {
   coNumber: number | null;
 }
 
+export interface PersonTabDisplay {
+  roleLabel: string;
+  nameLabel: string | null;
+}
+
+/**
+ * Formats the display lines for an Applicant / Co-applicant tab button so each tab
+ * clearly shows its role and the actual person's name without duplicating placeholders.
+ */
+export function getPersonTabDisplay(
+  rawName: string | undefined,
+  role: PersonRoleInfo,
+  applicantRoleLabel = 'Applicant',
+  coApplicantRoleLabel = 'Co-applicant'
+): PersonTabDisplay {
+  const roleLabel = role.isPrimary
+    ? applicantRoleLabel
+    : `${coApplicantRoleLabel} ${role.coNumber ?? 1}`;
+  const trimmed = (rawName || '').trim();
+  if (!trimmed) {
+    return { roleLabel, nameLabel: null };
+  }
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === roleLabel.toLowerCase() ||
+    lower === 'applicant' ||
+    /^co-?applicant\s*\d*$/i.test(lower)
+  ) {
+    return { roleLabel, nameLabel: null };
+  }
+  return { roleLabel, nameLabel: trimmed };
+}
+
 export interface TaggedApplicantSummary {
   primaryApplicantIndex: number;
   name: string;

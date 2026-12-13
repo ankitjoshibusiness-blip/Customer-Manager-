@@ -63,6 +63,7 @@ import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import {
   getOrderedPersonIndices,
   getPersonRoleInfo,
+  getPersonTabDisplay,
   normalizePrimaryApplicantIndex,
 } from '../utils/swapApplicant';
 
@@ -1142,27 +1143,53 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       {/* Person Switcher */}
       <div className="flex flex-wrap gap-2">
         {orderedPersonIndices.map((slotIdx) => {
-          const personName = people[slotIdx] || `Person ${slotIdx + 1}`;
+          const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
           const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+          const tabDisplay = getPersonTabDisplay(rawName, role, 'Applicant', 'Co-Applicant');
+          const isActive = selectedPerson === slotIdx;
           return (
             <button
-              key={`${personName}-${slotIdx}`}
+              key={`docs-person-${slotIdx}`}
               type="button"
               data-testid={role.isPrimary ? 'docs-person-tab-applicant' : `docs-person-tab-co-${role.coNumber}`}
+              title={
+                tabDisplay.nameLabel
+                  ? `${tabDisplay.roleLabel}: ${tabDisplay.nameLabel}`
+                  : tabDisplay.roleLabel
+              }
               onClick={() => {
                 setSelectedPerson(slotIdx);
                 setCategorySlideDir(null);
                 setCategoryIndex(-1);
                 setSelectedSlots([]);
               }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all active:scale-95 ${
-                selectedPerson === slotIdx
+              className={`px-3.5 py-2 rounded-xl text-left flex items-center gap-2 border transition-all active:scale-95 max-w-[220px] ${
+                isActive
                   ? 'bg-[#0F172A] text-white border-[#0F172A]'
                   : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
               }`}
             >
-              {role.isPrimary ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
-              <span>{role.isPrimary ? 'Applicant' : `Co-Applicant ${role.coNumber}`}</span>
+              {role.isPrimary ? (
+                <User className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Users className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="min-w-0 flex flex-col leading-tight">
+                {tabDisplay.nameLabel ? (
+                  <>
+                    <span
+                      className={`text-[10px] font-medium truncate ${
+                        isActive ? 'text-white/70' : 'text-[#667085]'
+                      }`}
+                    >
+                      {tabDisplay.roleLabel}
+                    </span>
+                    <span className="text-xs font-semibold truncate">{tabDisplay.nameLabel}</span>
+                  </>
+                ) : (
+                  <span className="text-xs font-semibold truncate">{tabDisplay.roleLabel}</span>
+                )}
+              </span>
             </button>
           );
         })}

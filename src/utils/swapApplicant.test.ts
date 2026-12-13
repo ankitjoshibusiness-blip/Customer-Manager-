@@ -4,6 +4,7 @@ import type { ApplicationDetails, CoApplicantData, Customer } from '../types/cus
 import {
   getOrderedPersonIndices,
   getPersonRoleInfo,
+  getPersonTabDisplay,
   getTaggedApplicantSummary,
   setApplicantRoleTag,
   setPersonPhotoUri,
@@ -187,4 +188,23 @@ test('setPersonPhotoUri updates only the targeted person slot', () => {
   const updatedBase = setPersonPhotoUri(updatedCo, 0, 'idb://photo-ramesh-v2');
   assert.equal(updatedBase.photoUri, 'idb://photo-ramesh-v2');
   assert.equal(updatedBase.coApplicantsJson, updatedCo.coApplicantsJson);
+});
+
+test('getPersonTabDisplay returns role + person name and avoids repeating blank or generic placeholders', () => {
+  assert.deepEqual(
+    getPersonTabDisplay('Rameshbhai Patel', { isPrimary: true, coNumber: null }),
+    { roleLabel: 'Applicant', nameLabel: 'Rameshbhai Patel' }
+  );
+  assert.deepEqual(
+    getPersonTabDisplay('Seetaben Patel', { isPrimary: false, coNumber: 1 }, 'Applicant', 'Co-Applicant'),
+    { roleLabel: 'Co-Applicant 1', nameLabel: 'Seetaben Patel' }
+  );
+  assert.deepEqual(
+    getPersonTabDisplay('   ', { isPrimary: false, coNumber: 2 }),
+    { roleLabel: 'Co-applicant 2', nameLabel: null }
+  );
+  assert.deepEqual(
+    getPersonTabDisplay('Co-Applicant 1', { isPrimary: false, coNumber: 1 }),
+    { roleLabel: 'Co-applicant 1', nameLabel: null }
+  );
 });
