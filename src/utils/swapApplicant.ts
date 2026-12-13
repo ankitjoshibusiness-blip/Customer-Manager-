@@ -42,6 +42,24 @@ export function getPersonTabDisplay(
   return { roleLabel, nameLabel: trimmed };
 }
 
+/**
+ * Formats a single-line label for Applicant / Co-applicant dropdown `<option>` elements.
+ */
+export function formatPersonDropdownOption(
+  rawName: string | undefined,
+  role: PersonRoleInfo,
+  applicantRoleLabel = 'Applicant',
+  coApplicantRoleLabel = 'Co-applicant'
+): string {
+  const { roleLabel, nameLabel } = getPersonTabDisplay(
+    rawName,
+    role,
+    applicantRoleLabel,
+    coApplicantRoleLabel
+  );
+  return nameLabel ? `${roleLabel} — ${nameLabel}` : roleLabel;
+}
+
 export interface TaggedApplicantSummary {
   primaryApplicantIndex: number;
   name: string;

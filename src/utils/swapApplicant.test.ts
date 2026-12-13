@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ApplicationDetails, CoApplicantData, Customer } from '../types/customer';
 import {
+  formatPersonDropdownOption,
   getOrderedPersonIndices,
   getPersonRoleInfo,
   getPersonTabDisplay,
@@ -206,5 +207,20 @@ test('getPersonTabDisplay returns role + person name and avoids repeating blank 
   assert.deepEqual(
     getPersonTabDisplay('Co-Applicant 1', { isPrimary: false, coNumber: 1 }),
     { roleLabel: 'Co-applicant 1', nameLabel: null }
+  );
+});
+
+test('formatPersonDropdownOption formats clean single-line labels for Applicant and Co-applicant dropdowns', () => {
+  assert.equal(
+    formatPersonDropdownOption('Rameshbhai Patel', { isPrimary: true, coNumber: null }),
+    'Applicant — Rameshbhai Patel'
+  );
+  assert.equal(
+    formatPersonDropdownOption('Seetaben Patel', { isPrimary: false, coNumber: 1 }, 'Applicant', 'Co-Applicant'),
+    'Co-Applicant 1 — Seetaben Patel'
+  );
+  assert.equal(
+    formatPersonDropdownOption('', { isPrimary: false, coNumber: 2 }),
+    'Co-applicant 2'
   );
 });

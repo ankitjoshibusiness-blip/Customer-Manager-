@@ -7,6 +7,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
   Copy,
   Download,
@@ -26,6 +27,7 @@ import {
   StickyNote,
   Trash2,
   User,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -102,9 +104,9 @@ import {
 import { useLanguage } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../utils/i18n';
 import {
+  formatPersonDropdownOption,
   getOrderedPersonIndices,
   getPersonRoleInfo,
-  getPersonTabDisplay,
   getTaggedApplicantSummary,
   normalizePrimaryApplicantIndex,
   setApplicantRoleTag,
@@ -1274,53 +1276,38 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   {coApplicants.length + 1} member(s) on this loan application
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {orderedPersonIndices.map((slotIdx) => {
-                  const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
-                  const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
-                  const tabDisplay = getPersonTabDisplay(
-                    rawName,
-                    role,
-                    t('profile.applicant'),
-                    t('profile.coApplicant')
-                  );
-                  const isActive = selectedPersonIdx === slotIdx;
-                  return (
-                    <button
-                      key={slotIdx}
-                      type="button"
-                      data-testid={role.isPrimary ? 'person-tab-applicant' : `person-tab-co-${role.coNumber}`}
-                      title={
-                        tabDisplay.nameLabel
-                          ? `${tabDisplay.roleLabel}: ${tabDisplay.nameLabel}`
-                          : tabDisplay.roleLabel
-                      }
-                      onClick={() => setSelectedPersonIdx(slotIdx)}
-                      className={`px-3.5 py-2 rounded-xl text-left transition-colors max-w-[220px] ${
-                        isActive
-                          ? 'bg-[#0F172A] text-white'
-                          : 'bg-white border border-[#E4E7EC] text-[#475467] hover:text-[#0F172A]'
-                      }`}
-                    >
-                      <span className="min-w-0 flex flex-col leading-tight">
-                        {tabDisplay.nameLabel ? (
-                          <>
-                            <span
-                              className={`text-[10px] font-medium truncate ${
-                                isActive ? 'text-white/70' : 'text-[#667085]'
-                              }`}
-                            >
-                              {tabDisplay.roleLabel}
-                            </span>
-                            <span className="text-xs font-semibold truncate">{tabDisplay.nameLabel}</span>
-                          </>
-                        ) : (
-                          <span className="text-xs font-semibold truncate">{tabDisplay.roleLabel}</span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="relative w-full sm:w-auto sm:min-w-[260px] sm:max-w-sm">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0F766E]">
+                  {getPersonRoleInfo(selectedPersonIdx, primaryApplicantIndex).isPrimary ? (
+                    <User className="w-4 h-4" />
+                  ) : (
+                    <Users className="w-4 h-4" />
+                  )}
+                </span>
+                <select
+                  data-testid="details-person-select"
+                  aria-label="Select Applicant or Co-applicant"
+                  value={selectedPersonIdx}
+                  onChange={(e) => setSelectedPersonIdx(Number(e.target.value))}
+                  className="w-full appearance-none rounded-xl border border-[#D0D5DD] bg-white pl-10 pr-10 py-2.5 text-sm font-semibold text-[#0F172A] shadow-xs focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 transition-colors cursor-pointer"
+                >
+                  {orderedPersonIndices.map((slotIdx) => {
+                    const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
+                    const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+                    const optionLabel = formatPersonDropdownOption(
+                      rawName,
+                      role,
+                      t('profile.applicant'),
+                      t('profile.coApplicant')
+                    );
+                    return (
+                      <option key={`details-person-${slotIdx}`} value={slotIdx}>
+                        {optionLabel}
+                      </option>
+                    );
+                  })}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#667085]" />
               </div>
             </div>
 

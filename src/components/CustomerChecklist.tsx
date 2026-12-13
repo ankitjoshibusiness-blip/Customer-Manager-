@@ -61,9 +61,9 @@ import {
 } from '../utils/fileActions';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import {
+  formatPersonDropdownOption,
   getOrderedPersonIndices,
   getPersonRoleInfo,
-  getPersonTabDisplay,
   normalizePrimaryApplicantIndex,
 } from '../utils/swapApplicant';
 
@@ -1140,59 +1140,44 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       </div>
 
-      {/* Person Switcher */}
-      <div className="flex flex-wrap gap-2">
-        {orderedPersonIndices.map((slotIdx) => {
-          const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
-          const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
-          const tabDisplay = getPersonTabDisplay(rawName, role, 'Applicant', 'Co-Applicant');
-          const isActive = selectedPerson === slotIdx;
-          return (
-            <button
-              key={`docs-person-${slotIdx}`}
-              type="button"
-              data-testid={role.isPrimary ? 'docs-person-tab-applicant' : `docs-person-tab-co-${role.coNumber}`}
-              title={
-                tabDisplay.nameLabel
-                  ? `${tabDisplay.roleLabel}: ${tabDisplay.nameLabel}`
-                  : tabDisplay.roleLabel
-              }
-              onClick={() => {
-                setSelectedPerson(slotIdx);
-                setCategorySlideDir(null);
-                setCategoryIndex(-1);
-                setSelectedSlots([]);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-left flex items-center gap-2 border transition-all active:scale-95 max-w-[220px] ${
-                isActive
-                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                  : 'bg-white text-[#475467] border-[#E4E7EC] hover:bg-[#F8FAFC]'
-              }`}
-            >
-              {role.isPrimary ? (
-                <User className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Users className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="min-w-0 flex flex-col leading-tight">
-                {tabDisplay.nameLabel ? (
-                  <>
-                    <span
-                      className={`text-[10px] font-medium truncate ${
-                        isActive ? 'text-white/70' : 'text-[#667085]'
-                      }`}
-                    >
-                      {tabDisplay.roleLabel}
-                    </span>
-                    <span className="text-xs font-semibold truncate">{tabDisplay.nameLabel}</span>
-                  </>
-                ) : (
-                  <span className="text-xs font-semibold truncate">{tabDisplay.roleLabel}</span>
-                )}
-              </span>
-            </button>
-          );
-        })}
+      {/* Person Switcher Dropdown */}
+      <div className="relative w-full sm:w-auto sm:min-w-[260px] sm:max-w-sm">
+        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0F766E]">
+          {getPersonRoleInfo(selectedPerson, primaryApplicantIndex).isPrimary ? (
+            <User className="w-4 h-4" />
+          ) : (
+            <Users className="w-4 h-4" />
+          )}
+        </span>
+        <select
+          data-testid="docs-person-select"
+          aria-label="Select Applicant or Co-applicant"
+          value={selectedPerson}
+          onChange={(e) => {
+            setSelectedPerson(Number(e.target.value));
+            setCategorySlideDir(null);
+            setCategoryIndex(-1);
+            setSelectedSlots([]);
+          }}
+          className="w-full appearance-none rounded-xl border border-[#D0D5DD] bg-white pl-10 pr-10 py-2.5 text-sm font-semibold text-[#0F172A] shadow-xs focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 transition-colors cursor-pointer"
+        >
+          {orderedPersonIndices.map((slotIdx) => {
+            const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
+            const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+            const optionLabel = formatPersonDropdownOption(
+              rawName,
+              role,
+              'Applicant',
+              'Co-Applicant'
+            );
+            return (
+              <option key={`docs-person-${slotIdx}`} value={slotIdx}>
+                {optionLabel}
+              </option>
+            );
+          })}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#667085]" />
       </div>
 
       {statusNotice && (
