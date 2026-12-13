@@ -291,7 +291,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   const [swappingRoles, setSwappingRoles] = useState(false);
 
   // Camera & photo crop modals
-  const [showPhotoCrop, setShowPhotoCrop] = useState(false);
+  const [photoCropSlot, setPhotoCropSlot] = useState<number | null>(null);
   const [showGpsCamera, setShowGpsCamera] = useState(false);
   const [gpsCameraVideoMode, setGpsCameraVideoMode] = useState(false);
 
@@ -385,11 +385,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         setShowGpsCamera(false);
         return;
       }
-      if (showPhotoCrop) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShowPhotoCrop(false);
-        return;
+      if (photoCropSlot !== null) {
+        return; // ProfilePhotoCropModal handles its own Android Back event (camera first, then modal)
       }
       if (swapModalTargetSlot !== null) {
         event.preventDefault();
@@ -425,7 +422,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     photoCompressState,
     photoViewerState,
     showGpsCamera,
-    showPhotoCrop,
+    photoCropSlot,
     swapModalTargetSlot,
     swappingRoles,
     renameMediaTarget,
@@ -1154,17 +1151,25 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             type="button"
             data-testid="profile-header-avatar"
             data-photo-uri={taggedApplicant.photoUri}
-            onClick={() => setShowPhotoCrop(true)}
-            className="w-14 h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#0F766E] transition-all text-base font-bold relative group"
+            onClick={() => setPhotoCropSlot(primaryApplicantIndex)}
+            className="relative shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2 rounded-full"
             title="Update profile photo"
           >
-            {avatarUrl ? (
-              <img src={avatarUrl} alt={taggedApplicant.name || customer.name} className="w-full h-full object-cover" />
-            ) : (
-              <span>{getCustomerInitials(taggedApplicant.name || customer.name)}</span>
-            )}
-            <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <Camera className="w-4 h-4 text-white" />
+            <span className="w-14 h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center ring-2 ring-[#E4E7EC] group-hover:ring-[#0F766E]/40 transition-all text-base font-bold relative">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt={taggedApplicant.name || customer.name} className="w-full h-full object-cover" />
+              ) : (
+                <span>{getCustomerInitials(taggedApplicant.name || customer.name)}</span>
+              )}
+              <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Camera className="w-4 h-4 text-white" />
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#0F766E] text-white border-2 border-white shadow-sm flex items-center justify-center group-hover:bg-[#115E59] transition-colors"
+            >
+              <Camera className="w-2.5 h-2.5" />
             </span>
           </button>
 
@@ -1328,21 +1333,36 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     <>
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div
+                          <button
+                            type="button"
                             data-testid="details-person-avatar"
                             data-photo-uri={customer.photoUri || ''}
-                            className="w-11 h-11 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold"
+                            onClick={() => setPhotoCropSlot(0)}
+                            title="Update photo"
+                            aria-label={`Update photo for ${customer.name || 'Applicant'}`}
+                            className="relative shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2 rounded-full"
                           >
-                            {customer.photoUri && resolvedUrls[customer.photoUri]?.url ? (
-                              <img
-                                src={resolvedUrls[customer.photoUri].url}
-                                alt={customer.name}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span>{getCustomerInitials(customer.name)}</span>
-                            )}
-                          </div>
+                            <span className="w-12 h-12 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center ring-2 ring-[#E4E7EC] group-hover:ring-[#0F766E]/40 transition-all text-xs font-bold relative">
+                              {customer.photoUri && resolvedUrls[customer.photoUri]?.url ? (
+                                <img
+                                  src={resolvedUrls[customer.photoUri].url}
+                                  alt={customer.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span>{getCustomerInitials(customer.name)}</span>
+                              )}
+                              <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Camera className="w-3.5 h-3.5 text-white" />
+                              </span>
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#0F766E] text-white border-2 border-white shadow-sm flex items-center justify-center group-hover:bg-[#115E59] transition-colors"
+                            >
+                              <Camera className="w-2.5 h-2.5" />
+                            </span>
+                          </button>
                           <div className="min-w-0">
                             <h4 className="text-lg font-bold text-[#0F172A] truncate">{customer.name}</h4>
                             <p
@@ -1512,21 +1532,36 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     <>
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div
+                          <button
+                            type="button"
                             data-testid="details-person-avatar"
                             data-photo-uri={p.photoUri || ''}
-                            className="w-11 h-11 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold"
+                            onClick={() => setPhotoCropSlot(selectedPersonIdx)}
+                            title="Update photo"
+                            aria-label={`Update photo for ${p.name || `Co-applicant ${selectedPersonIdx}`}`}
+                            className="relative shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:ring-offset-2 rounded-full"
                           >
-                            {p.photoUri && resolvedUrls[p.photoUri]?.url ? (
-                              <img
-                                src={resolvedUrls[p.photoUri].url}
-                                alt={p.name || `Co-applicant ${selectedPersonIdx}`}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span>{getCustomerInitials(p.name || `Co-applicant ${selectedPersonIdx}`)}</span>
-                            )}
-                          </div>
+                            <span className="w-12 h-12 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center ring-2 ring-[#E4E7EC] group-hover:ring-[#0F766E]/40 transition-all text-xs font-bold relative">
+                              {p.photoUri && resolvedUrls[p.photoUri]?.url ? (
+                                <img
+                                  src={resolvedUrls[p.photoUri].url}
+                                  alt={p.name || `Co-applicant ${selectedPersonIdx}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span>{getCustomerInitials(p.name || `Co-applicant ${selectedPersonIdx}`)}</span>
+                              )}
+                              <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Camera className="w-3.5 h-3.5 text-white" />
+                              </span>
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#0F766E] text-white border-2 border-white shadow-sm flex items-center justify-center group-hover:bg-[#115E59] transition-colors"
+                            >
+                              <Camera className="w-2.5 h-2.5" />
+                            </span>
+                          </button>
                           <div className="min-w-0">
                             <h4 className="text-lg font-bold text-[#0F172A] truncate">
                               {p.name || `Co-applicant ${selectedPersonIdx}`}
@@ -2335,20 +2370,39 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       )}
 
       {/* Profile Photo Crop Modal */}
-      {showPhotoCrop && (
-        <ProfilePhotoCropModal
-          title={`${taggedApplicant.name || t('profile.applicant')} Photo`}
-          onClose={() => setShowPhotoCrop(false)}
-          onSaveCropped={async (blob) => {
-            const uri = await saveMediaBlob(
-              blob,
-              `profile_slot_${primaryApplicantIndex}_${Date.now()}.jpg`,
-              'image/jpeg'
-            );
-            await onCustomerUpdate(setPersonPhotoUri(customer, primaryApplicantIndex, uri));
-          }}
-        />
-      )}
+      {photoCropSlot !== null && (() => {
+        const slot = photoCropSlot;
+        const role = getPersonRoleInfo(slot, primaryApplicantIndex);
+        const personName =
+          slot === 0
+            ? customer.name
+            : coApplicants[slot - 1]?.name || `${t('profile.coApplicant')} ${role.coNumber}`;
+        const currentUri =
+          slot === 0 ? customer.photoUri || '' : coApplicants[slot - 1]?.photoUri || '';
+        const currentUrl = currentUri ? resolvedUrls[currentUri]?.url : undefined;
+        return (
+          <ProfilePhotoCropModal
+            title={`${personName || (role.isPrimary ? t('profile.applicant') : `${t('profile.coApplicant')} ${role.coNumber}`)} Photo`}
+            currentPhotoUrl={currentUrl}
+            onRemove={
+              currentUri
+                ? async () => {
+                    await onCustomerUpdate(setPersonPhotoUri(customer, slot, ''));
+                  }
+                : undefined
+            }
+            onClose={() => setPhotoCropSlot(null)}
+            onSaveCropped={async (blob) => {
+              const uri = await saveMediaBlob(
+                blob,
+                `profile_slot_${slot}_${Date.now()}.jpg`,
+                'image/jpeg'
+              );
+              await onCustomerUpdate(setPersonPhotoUri(customer, slot, uri));
+            }}
+          />
+        );
+      })()}
 
       {/* GPS Camera Modal */}
       {showGpsCamera && (

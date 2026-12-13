@@ -34,10 +34,10 @@ import {
   getPersonRoleInfo,
   normalizePrimaryApplicantIndex,
 } from '../utils/swapApplicant';
-import { getCustomerInitials } from '../utils/customerFilter';
 import { resolveMediaUrl, saveMediaBlob } from '../services/db';
 import { scanIdentityDetailsFromFiles } from '../services/idDocScanner';
 import { DocumentScannerModal } from './DocumentScannerModal';
+import { PersonPhotoUploadCard } from './PersonPhotoUploadCard';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
 
 interface CustomerFormModalProps {
@@ -583,7 +583,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [swapNotice, setSwapNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [photoCropSlot, setPhotoCropSlot] = useState<number | null>(null);
+  const [photoCropRequest, setPhotoCropRequest] = useState<{
+    slot: number;
+    initialMode: 'choose' | 'camera';
+  } | null>(null);
   const [resolvedPhotoUrls, setResolvedPhotoUrls] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -613,16 +616,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
-      if (scannerTarget !== null) return; // DocumentScannerModal handles its own Android Back event
+      if (scannerTarget !== null || photoCropRequest !== null) return; // Nested modal handles its own Android Back event
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (photoCropSlot !== null) setPhotoCropSlot(null);
-      else if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
+      if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
       else onDismiss();
     };
     window.addEventListener('androidback', handleAndroidBack, true);
     return () => window.removeEventListener('androidback', handleAndroidBack, true);
-  }, [scannerTarget, photoCropSlot, selectedTab, onDismiss]);
+  }, [scannerTarget, photoCropRequest, selectedTab, onDismiss]);
 
   const isEmailValid = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
@@ -1422,67 +1424,20 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
 
               {/* Profile Photo Card for Slot 0 */}
-              <div
-                data-testid="form-person-photo-card"
-                data-photo-uri={photoUri}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#E4E7EC]"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setPhotoCropSlot(0)}
-                    aria-label={photoUri ? 'Change photo' : 'Add photo'}
-                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#0F766E] transition-all text-sm font-bold relative group"
-                  >
-                    {photoUri && resolvedPhotoUrls[photoUri] ? (
-                      <img
-                        src={resolvedPhotoUrls[photoUri]}
-                        alt={name || 'Profile photo'}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span>{getCustomerInitials(name || (activeSlotRole.isPrimary ? 'Applicant' : 'Co-applicant'))}</span>
-                    )}
-                    <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                      <Camera className="w-4 h-4 text-white" />
-                    </span>
-                  </button>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#0F172A]">
-                      {activeSlotRole.isPrimary
-                        ? 'Applicant Photo'
-                        : `Co-applicant ${activeSlotRole.coNumber} Photo`}
-                    </p>
-                    <p className="text-[11px] text-[#667085] mt-0.5 leading-snug">
-                      {activeSlotRole.isPrimary
-                        ? 'Shown on profile and dashboard'
-                        : 'Shown automatically when set as Applicant'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0 sm:pl-2">
-                  <button
-                    type="button"
-                    data-testid="form-edit-photo-btn"
-                    onClick={() => setPhotoCropSlot(0)}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-[#F8FAFC] hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 text-xs font-semibold text-[#0F172A] transition-colors"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#0F766E]" />
-                    <span>{photoUri ? 'Change Photo' : 'Add Photo'}</span>
-                  </button>
-                  {photoUri && (
-                    <button
-                      type="button"
-                      data-testid="form-remove-photo-btn"
-                      onClick={() => setPhotoUri('')}
-                      aria-label="Remove photo"
-                      className="p-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
+              <PersonPhotoUploadCard
+                title={
+                  activeSlotRole.isPrimary
+                    ? 'Applicant Photo'
+                    : `Co-applicant ${activeSlotRole.coNumber} Photo`
+                }
+                isPrimary={activeSlotRole.isPrimary}
+                personName={name}
+                photoUri={photoUri}
+                photoUrl={photoUri ? resolvedPhotoUrls[photoUri] : undefined}
+                onUploadClick={() => setPhotoCropRequest({ slot: 0, initialMode: 'choose' })}
+                onCameraClick={() => setPhotoCropRequest({ slot: 0, initialMode: 'camera' })}
+                onRemoveClick={() => setPhotoUri('')}
+              />
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
@@ -2030,71 +1985,24 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   </div>
 
                   {/* Profile Photo Card for Co-applicant Slot */}
-                  <div
-                    data-testid="form-person-photo-card"
-                    data-photo-uri={person.photoUri}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#E4E7EC]"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setPhotoCropSlot(selectedTab)}
-                        aria-label={person.photoUri ? 'Change photo' : 'Add photo'}
-                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#334155] text-white overflow-hidden flex items-center justify-center shrink-0 hover:ring-2 hover:ring-[#0F766E] transition-all text-sm font-bold relative group"
-                      >
-                        {person.photoUri && resolvedPhotoUrls[person.photoUri] ? (
-                          <img
-                            src={resolvedPhotoUrls[person.photoUri]}
-                            alt={person.name || 'Profile photo'}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span>
-                            {getCustomerInitials(
-                              person.name || (activeSlotRole.isPrimary ? 'Applicant' : 'Co-applicant')
-                            )}
-                          </span>
-                        )}
-                        <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Camera className="w-4 h-4 text-white" />
-                        </span>
-                      </button>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#0F172A]">
-                          {activeSlotRole.isPrimary
-                            ? 'Applicant Photo'
-                            : `Co-applicant ${activeSlotRole.coNumber} Photo`}
-                        </p>
-                        <p className="text-[11px] text-[#667085] mt-0.5 leading-snug">
-                          {activeSlotRole.isPrimary
-                            ? 'Shown on profile and dashboard'
-                            : 'Shown automatically when set as Applicant'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0 sm:pl-2">
-                      <button
-                        type="button"
-                        data-testid="form-edit-photo-btn"
-                        onClick={() => setPhotoCropSlot(selectedTab)}
-                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D5DD] bg-[#F8FAFC] hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 text-xs font-semibold text-[#0F172A] transition-colors"
-                      >
-                        <Camera className="w-3.5 h-3.5 text-[#0F766E]" />
-                        <span>{person.photoUri ? 'Change Photo' : 'Add Photo'}</span>
-                      </button>
-                      {person.photoUri && (
-                        <button
-                          type="button"
-                          data-testid="form-remove-photo-btn"
-                          onClick={() => updateCo(idx, { photoUri: '' })}
-                          aria-label="Remove photo"
-                          className="p-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  <PersonPhotoUploadCard
+                    title={
+                      activeSlotRole.isPrimary
+                        ? 'Applicant Photo'
+                        : `Co-applicant ${activeSlotRole.coNumber} Photo`
+                    }
+                    isPrimary={activeSlotRole.isPrimary}
+                    personName={person.name}
+                    photoUri={person.photoUri}
+                    photoUrl={person.photoUri ? resolvedPhotoUrls[person.photoUri] : undefined}
+                    onUploadClick={() =>
+                      setPhotoCropRequest({ slot: selectedTab, initialMode: 'choose' })
+                    }
+                    onCameraClick={() =>
+                      setPhotoCropRequest({ slot: selectedTab, initialMode: 'camera' })
+                    }
+                    onRemoveClick={() => updateCo(idx, { photoUri: '' })}
+                  />
 
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
@@ -2481,23 +2389,40 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         />
       )}
 
-      {photoCropSlot !== null && (
-        <ProfilePhotoCropModal
-          title={(() => {
-            const role = getPersonRoleInfo(photoCropSlot, primaryApplicantIndex);
-            return role.isPrimary ? 'Applicant Photo' : `Co-applicant ${role.coNumber} Photo`;
-          })()}
-          onClose={() => setPhotoCropSlot(null)}
-          onSaveCropped={async (blob) => {
-            const uri = await saveMediaBlob(blob, `profile_slot_${photoCropSlot}_${Date.now()}.jpg`, 'image/jpeg');
-            if (photoCropSlot === 0) {
-              setPhotoUri(uri);
-            } else {
-              updateCo(photoCropSlot - 1, { photoUri: uri });
+      {photoCropRequest !== null && (() => {
+        const slot = photoCropRequest.slot;
+        const role = getPersonRoleInfo(slot, primaryApplicantIndex);
+        const currentUri = slot === 0 ? photoUri : coApplicants[slot - 1]?.photoUri || '';
+        const currentUrl = currentUri ? resolvedPhotoUrls[currentUri] : undefined;
+        return (
+          <ProfilePhotoCropModal
+            title={role.isPrimary ? 'Applicant Photo' : `Co-applicant ${role.coNumber} Photo`}
+            initialMode={photoCropRequest.initialMode}
+            currentPhotoUrl={currentUrl}
+            onRemove={
+              currentUri
+                ? () => {
+                    if (slot === 0) setPhotoUri('');
+                    else updateCo(slot - 1, { photoUri: '' });
+                  }
+                : undefined
             }
-          }}
-        />
-      )}
+            onClose={() => setPhotoCropRequest(null)}
+            onSaveCropped={async (blob) => {
+              const uri = await saveMediaBlob(
+                blob,
+                `profile_slot_${slot}_${Date.now()}.jpg`,
+                'image/jpeg'
+              );
+              if (slot === 0) {
+                setPhotoUri(uri);
+              } else {
+                updateCo(slot - 1, { photoUri: uri });
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };
