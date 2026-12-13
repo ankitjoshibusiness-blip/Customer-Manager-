@@ -561,8 +561,8 @@ jobs:
                       val segments = raw.split('/', '\\\\')
                           .map { seg ->
                               seg.replace(Regex("[^A-Za-z0-9 ._()-]"), " ")
-                                  .replace(Regex("\\.{2,}"), " ")
-                                  .replace(Regex("\\s+"), " ")
+                                  .replace(Regex("[.]{2,}"), " ")
+                                  .replace(Regex("\\\\s+"), " ")
                                   .trim()
                                   .trim('.')
                                   .take(60)
@@ -586,7 +586,7 @@ jobs:
                   ): Boolean {
                       return try {
                           val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
-                              .replace(Regex("[^A-Za-z0-9 ._()\\-]"), "_")
+                              .replace(Regex("[^A-Za-z0-9 ._()-]"), "_")
                               .trim()
                               .ifBlank { "Document.pdf" }
                           val safeFolder = sanitizeSubfolderPath(relativeSubfolder)
