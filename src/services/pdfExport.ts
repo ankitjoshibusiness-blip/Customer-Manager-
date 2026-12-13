@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { Customer } from '../types/customer';
-import { triggerBlobDownload } from './backup';
+import { downloadDocumentBlob } from '../utils/documentShare';
 
 function labelFor(key: string): string {
   const spaced = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
@@ -140,5 +140,8 @@ export function exportCustomerProfilePdf(customer: Customer): void {
 
   const safeName = (customer.name || 'Customer').replace(/[^A-Za-z0-9_-]/g, '_');
   const pdfBlob = doc.output('blob');
-  triggerBlobDownload(pdfBlob, `${safeName}-details.pdf`);
+  void downloadDocumentBlob(pdfBlob, `${safeName}-details.pdf`, 'application/pdf', {
+    customerName: customer.name.trim() || 'Customer',
+    category: 'Documents',
+  });
 }

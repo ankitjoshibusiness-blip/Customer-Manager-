@@ -47,10 +47,16 @@ import { formatFileSize } from '../utils/mediaCompression';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   downloadDocumentBlob,
+  downloadMultipleOrganizedBlobs,
   shareDocumentBlob,
   shareMultipleMediaBlobs,
+  type OrganizedMediaItem,
   type ShareableMediaItem,
 } from '../utils/documentShare';
+import {
+  formatSavedFolderMessage,
+  type DownloadFolderContext,
+} from '../utils/customerFolderPath';
 import { FileActionMenu, RenameModal, type FileMenuAction } from './FileActionMenu';
 import {
   normalizeRenamedFilename,
@@ -70,7 +76,13 @@ import { PersonSelectorDropdown, type PersonSelectorOption } from './PersonSelec
 interface CustomerChecklistProps {
   customer: Customer;
   onCustomerUpdate: (updated: Customer) => Promise<void>;
-  onOpenDocumentPreview: (url: string, mimeType: string, name: string, mediaUri: string) => void;
+  onOpenDocumentPreview: (
+    url: string,
+    mimeType: string,
+    name: string,
+    mediaUri: string,
+    folderContext?: DownloadFolderContext
+  ) => void;
   resolvedPhotoUrls?: Record<string, string>;
 }
 
@@ -226,7 +238,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [renameTarget, setRenameTarget] = useState<RenameDocTarget | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [aadhaarMaskFile, setAadhaarMaskFile] = useState<{ url: string; name: string } | null>(null);
-  const [editingPdf, setEditingPdf] = useState<{ file: UploadedDocFile; bucketType: BucketType; docKey: string; fileIndex: number; blob: Blob } | null>(null);
+  const [editingPdf, setEditingPdf] = useState<{
+    file: UploadedDocFile;
+    bucketType: BucketType;
+    docKey: string;
+    docTitle: string;
+    fileIndex: number;
+    blob: Blob;
+  } | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [sharingUri, setSharingUri] = useState<string | null>(null);
 
@@ -404,16 +423,62 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     return targets;
   }, [people, workTypes, checklistRoot, additionalOtherDocs]);
 
-  const openStoredDocument = async (file: UploadedDocFile) => {
+  const buildDocFolderContext = (
+    bucketType: BucketType,
+    docTitle?: string
+  ): DownloadFolderContext => {
+    const customerName = customer.name.trim() || 'Customer';
+    let personOrSection: string;
+    if (bucketType === 'property') {
+      personOrSection = 'Property Documents';
+    } else if (bucketType === 'other') {
+      personOrSection = 'Other Documents';
+    } else {
+      const role = getPersonRoleInfo(selectedPerson, primaryApplicantIndex);
+      const personName = people[selectedPerson]?.trim() || '';
+      if (role.isPrimary) {
+        personOrSection =
+          personName && personName.toLowerCase() !== customerName.toLowerCase()
+            ? `Applicant - ${personName}`
+            : 'Applicant';
+      } else {
+        personOrSection = personName
+          ? `Co-applicant ${role.coNumber} - ${personName}`
+          : `Co-applicant ${role.coNumber}`;
+      }
+    }
+    return {
+      customerName,
+      category: 'Documents',
+      personOrSection,
+      documentTitle: docTitle?.trim() || undefined,
+    };
+  };
+
+  const openStoredDocument = async (
+    file: UploadedDocFile,
+    bucketType: BucketType = activeBucketType,
+    docTitle: string = activeDocTitle
+  ) => {
     const resolved = await resolveMediaUrl(file.uri);
     if (resolved) {
-      onOpenDocumentPreview(resolved.url, resolved.mimeType, file.name, file.uri);
+      onOpenDocumentPreview(
+        resolved.url,
+        resolved.mimeType,
+        file.name,
+        file.uri,
+        buildDocFolderContext(bucketType, docTitle)
+      );
     } else {
       flashNotice('Could not open this document file.');
     }
   };
 
-  const shareStoredDocument = async (file: UploadedDocFile) => {
+  const shareStoredDocument = async (
+    file: UploadedDocFile,
+    bucketType: BucketType = activeBucketType,
+    docTitle: string = activeDocTitle
+  ) => {
     if (sharingUri) return;
     setSharingUri(file.uri);
     try {
@@ -422,7 +487,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         flashNotice('Document file could not be loaded for sharing.');
         return;
       }
-      const outcome = await shareDocumentBlob(record.blob, file.name || record.name, record.mimeType);
+      const outcome = await shareDocumentBlob(
+        record.blob,
+        file.name || record.name,
+        record.mimeType,
+        buildDocFolderContext(bucketType, docTitle)
+      );
       if (outcome === 'downloaded') {
         flashNotice('Saved to device — ready to share.');
       }
@@ -452,7 +522,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         flashNotice('Could not load selected document files.');
         return;
       }
-      const outcome = await shareMultipleMediaBlobs(items, title);
+      const outcome = await shareMultipleMediaBlobs(
+        items,
+        title,
+        buildDocFolderContext(activeBucketType, activeDocTitle)
+      );
       if (outcome === 'downloaded') {
         flashNotice('Saved to device — ready to share.');
       }
@@ -463,7 +537,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const downloadStoredDocument = async (file: UploadedDocFile, label = 'Document downloaded.') => {
+  const downloadStoredDocument = async (
+    file: UploadedDocFile,
+    bucketType: BucketType = activeBucketType,
+    docTitle: string = activeDocTitle
+  ) => {
     if (sharingUri) return;
     setSharingUri(file.uri);
     try {
@@ -472,8 +550,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         flashNotice('Document file could not be loaded for download.');
         return;
       }
-      await downloadDocumentBlob(record.blob, file.name || record.name, record.mimeType);
-      flashNotice(label);
+      const folderContext = buildDocFolderContext(bucketType, docTitle);
+      const result = await downloadDocumentBlob(
+        record.blob,
+        file.name || record.name,
+        record.mimeType,
+        folderContext
+      );
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
     } catch (error) {
       flashNotice(error instanceof Error ? error.message : 'Could not download this document.');
     } finally {
@@ -481,11 +565,52 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const openDocumentFromTile = async (key: string, bucketType: BucketType) => {
+  const downloadMultipleStoredDocuments = async (
+    entries: Array<{ file: UploadedDocFile; bucketType: BucketType; docTitle: string }>
+  ) => {
+    if (sharingUri || entries.length === 0) return;
+    setSharingUri(entries[0].file.uri);
+    try {
+      const items: OrganizedMediaItem[] = [];
+      for (const entry of entries) {
+        const record = await getMediaRecord(entry.file.uri);
+        if (record) {
+          items.push({
+            blob: record.blob,
+            fileName: entry.file.name || record.name,
+            mimeType: record.mimeType,
+            folderContext: buildDocFolderContext(entry.bucketType, entry.docTitle),
+          });
+        }
+      }
+      if (items.length === 0) {
+        flashNotice('Selected documents could not be loaded for download.');
+        return;
+      }
+      const defaultCtx =
+        entries.every(
+          (e) => e.docTitle === entries[0].docTitle && e.bucketType === entries[0].bucketType
+        )
+          ? buildDocFolderContext(entries[0].bucketType, entries[0].docTitle)
+          : { customerName: customer.name.trim() || 'Customer', category: 'Documents' as const };
+      const result = await downloadMultipleOrganizedBlobs(items, defaultCtx);
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath, result.count));
+    } catch (error) {
+      flashNotice(error instanceof Error ? error.message : 'Could not download selected documents.');
+    } finally {
+      setSharingUri(null);
+    }
+  };
+
+  const openDocumentFromTile = async (key: string, bucketType: BucketType, docTitle?: string) => {
     const files = getBucketFiles(getBucket(bucketType), key);
     const first = files[0];
     if (!first) return;
-    await openStoredDocument(first);
+    await openStoredDocument(
+      first,
+      bucketType,
+      docTitle || key.replace(/^(property_|custom_|cat_\d+_)/, '')
+    );
   };
 
   const saveBucketUpdate = async (
@@ -597,7 +722,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     file: UploadedDocFile,
     bucketType: BucketType,
     docKey: string,
-    fileIndex: number
+    fileIndex: number,
+    docTitle?: string
   ) => {
     try {
       const record = await getMediaRecord(file.uri);
@@ -605,7 +731,14 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         flashNotice('Only PDF files can be opened in the PDF Editor.');
         return;
       }
-      setEditingPdf({ file, bucketType, docKey, fileIndex, blob: record.blob });
+      setEditingPdf({
+        file,
+        bucketType,
+        docKey,
+        docTitle: docTitle || activeDocTitle || docKey,
+        fileIndex,
+        blob: record.blob,
+      });
     } catch (error) {
       flashNotice(error instanceof Error ? error.message : 'Could not open PDF Editor.');
     }
@@ -1030,7 +1163,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                             singleSelectedSlot.files[0],
                             singleSelectedSlot.bucketType,
                             singleSelectedSlot.key,
-                            0
+                            0,
+                            singleSelectedSlot.title
                           ),
                       },
                     ]
@@ -1077,14 +1211,26 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       'move'
                     ),
                 },
-                {
-                  id: 'main-download',
-                  label: 'Download',
-                  icon: <Download className="w-4 h-4" />,
-                  onClick: () => void downloadStoredDocument(singleSelectedSlot.files[0]),
-                },
               ]
             : []),
+          {
+            id: 'main-download',
+            label: selectedSlots.length > 1 ? 'Download selected' : 'Download',
+            icon: <Download className="w-4 h-4" />,
+            disabled: Boolean(sharingUri) || getSelectedSlotFiles().length === 0,
+            onClick: () => {
+              const allEntries = selectedSlots.flatMap((slotId) => {
+                const { bucketType, key } = parseSlotId(slotId);
+                const docTitle = resolveSlotTitle(bucketType, key);
+                return getBucketFiles(getBucket(bucketType), key).map((file) => ({
+                  file,
+                  bucketType,
+                  docTitle,
+                }));
+              });
+              void downloadMultipleStoredDocuments(allEntries);
+            },
+          },
           {
             id: 'main-delete',
             label: 'Delete selected',
@@ -1307,7 +1453,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       longPress={lp}
                       onAdd={() => openActions(doc, key, 'property', files.length > 0)}
                       onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                      onView={() => void openDocumentFromTile(key, 'property')}
+                      onView={() => void openDocumentFromTile(key, 'property', doc)}
                     />
                   );
                 })}
@@ -1334,7 +1480,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       longPress={lp}
                       onAdd={() => openActions(doc, key, 'other', files.length > 0)}
                       onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                      onView={() => void openDocumentFromTile(key, 'other')}
+                      onView={() => void openDocumentFromTile(key, 'other', doc)}
                     />
                   );
                 })}
@@ -1421,7 +1567,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 onToggleSelect={() =>
                                   setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
                                 }
-                                onView={() => void openDocumentFromTile(key, 'person')}
+                                onView={() => void openDocumentFromTile(key, 'person', doc)}
                               />
                             </div>
                             {isAadhaar && (
@@ -1683,7 +1829,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                                   f,
                                                   activeBucketType,
                                                   activeDocKey,
-                                                  idx
+                                                  idx,
+                                                  activeDocTitle
                                                 );
                                               }
                                             },
@@ -1713,7 +1860,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                       icon: <Download className="w-4 h-4" />,
                                       onClick: () => {
                                         const f = activeFiles[selectedModalIndices[0]];
-                                        if (f) void downloadStoredDocument(f);
+                                        if (f) {
+                                          void downloadStoredDocument(
+                                            f,
+                                            activeBucketType,
+                                            activeDocTitle
+                                          );
+                                        }
                                       },
                                     },
                                     ...(/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) &&
@@ -2074,6 +2227,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         <PdfEditorModal
           blob={editingPdf.blob}
           fileName={editingPdf.file.name}
+          folderContext={buildDocFolderContext(editingPdf.bucketType, editingPdf.docTitle)}
           onClose={() => setEditingPdf(null)}
           onSave={saveEditedPdf}
         />

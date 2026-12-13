@@ -61,6 +61,10 @@ import {
 } from '../utils/pinchZoom';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
 import {
+  formatSavedFolderMessage,
+  type DownloadFolderContext,
+} from '../utils/customerFolderPath';
+import {
   buildCompressedFileName,
   computeSizeReductionStats,
   formatFileSize,
@@ -167,6 +171,7 @@ type RealisticCurlSession = {
 type Props = {
   blob: Blob;
   fileName: string;
+  folderContext?: DownloadFolderContext;
   onClose: () => void;
   onSave: (blob: Blob, fileName: string, mode: 'original' | 'new') => Promise<void>;
 };
@@ -287,7 +292,7 @@ function renderTextMarkToPng(
   return { bytes, widthPt, heightPt };
 }
 
-export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSave }) => {
+export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, folderContext, onClose, onSave }) => {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pageCount, setPageCount] = useState(0);
@@ -1259,12 +1264,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
         });
       const exportBlob = edited ? await buildEditedPdfBlob() : blob;
       const downloadName = buildDownloadPdfFileName(fileName || 'Document.pdf', edited);
-      const dest = await downloadDocumentBlob(exportBlob, downloadName, 'application/pdf');
-      flashNotice(
-        dest === 'android'
-          ? 'Saved to File Manager (Downloads/Customer Manager).'
-          : `Downloaded "${downloadName}" to File Manager / Downloads.`
+      const result = await downloadDocumentBlob(
+        exportBlob,
+        downloadName,
+        'application/pdf',
+        folderContext
       );
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
     } catch (e) {
       flashNotice(e instanceof Error ? e.message : 'Could not download this PDF.');
     } finally {
@@ -1278,12 +1284,13 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, onClose, onSav
     setCompressError('');
     try {
       const downloadName = buildCompressedFileName(fileName || 'Document.pdf', 'pdf');
-      const dest = await downloadDocumentBlob(compressedResult, downloadName, 'application/pdf');
-      flashNotice(
-        dest === 'android'
-          ? 'Saved compressed PDF to File Manager (Downloads/Customer Manager).'
-          : `Downloaded "${downloadName}" to File Manager / Downloads.`
+      const result = await downloadDocumentBlob(
+        compressedResult,
+        downloadName,
+        'application/pdf',
+        folderContext
       );
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
     } catch (e) {
       setCompressError(e instanceof Error ? e.message : 'Could not download compressed PDF.');
     } finally {

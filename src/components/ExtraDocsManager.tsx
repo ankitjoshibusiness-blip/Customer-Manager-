@@ -40,6 +40,10 @@ import {
 } from '../services/extraDocs';
 import { downloadDocumentBlob, shareMultipleMediaBlobs } from '../utils/documentShare';
 import {
+  formatSavedFolderMessage,
+  type DownloadFolderContext,
+} from '../utils/customerFolderPath';
+import {
   normalizeRenamedFilename,
   toggleSelectAllItems,
   toggleSelectionItem,
@@ -305,8 +309,17 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     try {
       const rec = await getMediaRecord(file.uri);
       if (!rec) return;
-      await downloadDocumentBlob(rec.blob, file.name || rec.name, rec.mimeType);
-      flashNotice(`Downloaded ${file.name}`);
+      const folderContext: DownloadFolderContext = {
+        category: 'Extra Docs',
+        documentTitle: currentFolder?.name || undefined,
+      };
+      const result = await downloadDocumentBlob(
+        rec.blob,
+        file.name || rec.name,
+        rec.mimeType,
+        folderContext
+      );
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Download failed.');
     } finally {
@@ -1081,6 +1094,10 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
           url={viewer.url}
           mimeType={viewer.mimeType}
           name={viewer.name}
+          folderContext={{
+            category: 'Extra Docs',
+            documentTitle: currentFolder?.name || undefined,
+          }}
           onClose={() => setViewer(null)}
         />
       )}
@@ -1088,6 +1105,10 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         <PdfEditorModal
           blob={editingPdf.blob}
           fileName={editingPdf.file.name}
+          folderContext={{
+            category: 'Extra Docs',
+            documentTitle: currentFolder?.name || undefined,
+          }}
           onClose={() => setEditingPdf(null)}
           onSave={saveEditedPdf}
         />

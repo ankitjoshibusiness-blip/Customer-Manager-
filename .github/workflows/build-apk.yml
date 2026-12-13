@@ -556,20 +556,49 @@ jobs:
           marker = '    @SuppressLint("SetJavaScriptEnabled")'
           bridge = '''
               inner class AndroidFileDownloader {
+                  private fun sanitizeSubfolderPath(rawSubfolder: String?): String {
+                      val raw = rawSubfolder.orEmpty()
+                      val segments = raw.split('/', '\\\\')
+                          .map { seg ->
+                              seg.replace(Regex("[^A-Za-z0-9 ._()-]"), " ")
+                                  .replace(Regex("\\.{2,}"), " ")
+                                  .replace(Regex("\\s+"), " ")
+                                  .trim()
+                                  .trim('.')
+                                  .take(60)
+                                  .trim()
+                          }
+                          .filter { it.isNotBlank() && it != "." && it != ".." }
+                      return if (segments.isEmpty()) "CUBE" else segments.joinToString("/")
+                  }
+
                   @JavascriptInterface
                   fun saveBase64File(base64: String, requestedName: String, requestedMime: String): Boolean {
+                      return saveBase64FileInFolder(base64, requestedName, requestedMime, "CUBE")
+                  }
+
+                  @JavascriptInterface
+                  fun saveBase64FileInFolder(
+                      base64: String,
+                      requestedName: String,
+                      requestedMime: String,
+                      relativeSubfolder: String
+                  ): Boolean {
                       return try {
                           val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\\\')
-                              .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                              .ifBlank { "Scanned_Document.pdf" }
-                          val mime = requestedMime.ifBlank { "application/pdf" }
+                              .replace(Regex("[^A-Za-z0-9 ._()\\-]"), "_")
+                              .trim()
+                              .ifBlank { "Document.pdf" }
+                          val safeFolder = sanitizeSubfolderPath(relativeSubfolder)
+                          val mime = requestedMime.ifBlank { "application/octet-stream" }
                           val bytes = Base64.decode(base64, Base64.DEFAULT)
 
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              val relPath = Environment.DIRECTORY_DOWNLOADS + "/" + safeFolder + "/"
                               val values = ContentValues().apply {
                                   put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
                                   put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                                  put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Customer Manager")
+                                  put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
                                   put(MediaStore.MediaColumns.IS_PENDING, 1)
                               }
                               val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -584,20 +613,37 @@ jobs:
                                   throw error
                               }
                           } else {
-                              val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Customer Manager")
-                              if (!folder.exists() && !folder.mkdirs()) {
-                                  throw IllegalStateException("Could not create the Downloads folder")
+                              @Suppress("DEPRECATION")
+                              val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                              val folder = runCatching {
+                                  val target = File(publicDownloads, safeFolder)
+                                  if (!target.exists() && !target.mkdirs()) throw IllegalStateException("mkdirs failed")
+                                  target
+                              }.getOrElse {
+                                  val fallback = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), safeFolder)
+                                  if (!fallback.exists() && !fallback.mkdirs()) {
+                                      throw IllegalStateException("Could not create the Downloads folder")
+                                  }
+                                  fallback
                               }
                               File(folder, safeName).writeBytes(bytes)
                           }
 
                           runOnUiThread {
-                              Toast.makeText(this@MainActivity, "Saved to Downloads/Customer Manager", Toast.LENGTH_LONG).show()
+                              Toast.makeText(
+                                  this@MainActivity,
+                                  "Saved to Downloads/$safeFolder/$safeName",
+                                  Toast.LENGTH_LONG
+                              ).show()
                           }
                           true
                       } catch (error: Exception) {
                           runOnUiThread {
-                              Toast.makeText(this@MainActivity, "Download failed: " + (error.message ?: "Unknown error"), Toast.LENGTH_LONG).show()
+                              Toast.makeText(
+                                  this@MainActivity,
+                                  "Download failed: " + (error.message ?: "Unknown error"),
+                                  Toast.LENGTH_LONG
+                              ).show()
                           }
                           false
                       }

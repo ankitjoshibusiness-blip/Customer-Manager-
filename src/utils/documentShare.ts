@@ -1,7 +1,23 @@
 import JSZip from 'jszip';
+import { getBackupDirHandle } from '../services/db';
+import {
+  buildBrowserFallbackFileName,
+  buildCustomerFolderSegments,
+  buildOrganizedZipEntryPath,
+  buildOrganizedZipFileName,
+  buildRelativeFolderPath,
+  sanitizeDownloadFileName,
+  type DownloadFolderContext,
+} from './customerFolderPath';
 
 export type ShareOrDownloadResult = 'shared' | 'downloaded' | 'cancelled';
-export type DownloadDestination = 'android' | 'browser';
+export type DownloadDestination = 'android' | 'directory' | 'browser';
+
+export interface DownloadResult {
+  destination: DownloadDestination;
+  folderPath: string;
+  fileName: string;
+}
 
 export interface ShareableMediaItem {
   blob: Blob;
@@ -9,10 +25,25 @@ export interface ShareableMediaItem {
   mimeType?: string;
 }
 
+export interface OrganizedMediaItem extends ShareableMediaItem {
+  folderContext?: DownloadFolderContext;
+}
+
+interface PermissionCapableDirHandle extends FileSystemDirectoryHandle {
+  queryPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+}
+
 declare global {
   interface Window {
     AndroidFileDownloader?: {
       saveBase64File: (base64: string, fileName: string, mimeType: string) => boolean;
+      saveBase64FileInFolder?: (
+        base64: string,
+        fileName: string,
+        mimeType: string,
+        relativeSubfolder: string
+      ) => boolean;
       shareBase64File?: (base64: string, fileName: string, mimeType: string) => boolean;
       shareMultipleBase64Files?: (filesJson: string) => boolean;
     };
@@ -20,11 +51,6 @@ declare global {
       saveBase64File?: (fileName: string, mimeType: string, base64Data: string) => void;
     };
   }
-}
-
-function sanitizeDocumentFileName(name: string, fallback = 'Document.pdf'): string {
-  const cleaned = (name || fallback).replace(/[\\/:*?"<>|]/g, '_').trim();
-  return cleaned || fallback;
 }
 
 function inferMimeType(blob: Blob, fileName: string, mimeType?: string): string {
@@ -52,57 +78,231 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export async function downloadDocumentBlob(
-  blob: Blob,
-  fileName: string,
-  mimeType?: string
-): Promise<DownloadDestination> {
-  const safeName = sanitizeDocumentFileName(fileName);
-  const resolvedMime = inferMimeType(blob, safeName, mimeType);
-
-  if (window.AndroidFileDownloader?.saveBase64File) {
-    const base64 = await blobToBase64(blob);
-    const saved = window.AndroidFileDownloader.saveBase64File(base64, safeName, resolvedMime);
-    if (!saved) {
-      throw new Error('Android could not save this file. Please try again.');
+async function getWritableBrowserRootDir(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const dirHandle = (await getBackupDirHandle()) as PermissionCapableDirHandle | null;
+    if (!dirHandle || typeof dirHandle.getDirectoryHandle !== 'function') return null;
+    if (typeof dirHandle.queryPermission === 'function') {
+      const state = await dirHandle.queryPermission({ mode: 'readwrite' });
+      if (state !== 'granted') return null;
     }
-    return 'android';
+    return dirHandle;
+  } catch {
+    return null;
   }
+}
 
-  if (window.AndroidDownloader?.saveBase64File) {
-    const base64 = await blobToBase64(blob);
-    window.AndroidDownloader.saveBase64File(safeName, resolvedMime, base64);
-    return 'android';
+async function writeBlobToNestedDirectory(
+  rootDir: FileSystemDirectoryHandle,
+  segments: string[],
+  fileName: string,
+  blob: Blob
+): Promise<void> {
+  let currentDir = rootDir;
+  for (const segment of segments) {
+    currentDir = await currentDir.getDirectoryHandle(segment, { create: true });
   }
+  const fileHandle = await currentDir.getFileHandle(fileName, { create: true });
+  const writable = await fileHandle.createWritable({ keepExistingData: false });
+  await writable.write(blob);
+  await writable.close();
+}
 
+function triggerBrowserAnchorDownload(blob: Blob, downloadName: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = objectUrl;
-  anchor.download = safeName;
+  anchor.download = downloadName;
   anchor.rel = 'noopener';
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-  return 'browser';
+}
+
+/**
+ * Downloads a single document, photo, or video into the customer's organized folder:
+ * - On Android APK: creates `Downloads/CUBE/<Customer>/<Category>/...` via MediaStore RELATIVE_PATH.
+ * - On desktop browsers with a connected File System folder: creates the exact nested subfolders directly.
+ * - On standard browsers without a connected folder: downloads with customer-grouped filename.
+ */
+export async function downloadDocumentBlob(
+  blob: Blob,
+  fileName: string,
+  mimeType?: string,
+  folderContext?: DownloadFolderContext
+): Promise<DownloadResult> {
+  const safeName = sanitizeDownloadFileName(fileName);
+  const resolvedMime = inferMimeType(blob, safeName, mimeType);
+  const folderSegments = buildCustomerFolderSegments(folderContext);
+  const folderPath = buildRelativeFolderPath(folderContext);
+
+  // 1. Native Android APK organized folder bridge (Downloads/CUBE/<Customer>/...)
+  if (window.AndroidFileDownloader?.saveBase64FileInFolder) {
+    const base64 = await blobToBase64(blob);
+    const saved = window.AndroidFileDownloader.saveBase64FileInFolder(
+      base64,
+      safeName,
+      resolvedMime,
+      folderPath
+    );
+    if (!saved) {
+      throw new Error('Android could not save this file. Please try again.');
+    }
+    return { destination: 'android', folderPath, fileName: safeName };
+  }
+
+  // 2. Connected browser File System Access directory handle (writes real nested customer folders)
+  const rootDir = await getWritableBrowserRootDir();
+  if (rootDir) {
+    try {
+      await writeBlobToNestedDirectory(rootDir, folderSegments, safeName, blob);
+      return { destination: 'directory', folderPath, fileName: safeName };
+    } catch {
+      // Fall through cleanly if folder handle was revoked or moved
+    }
+  }
+
+  // 3. Legacy Android APK fallback (flat Downloads folder -> group via customer-prefixed filename)
+  const groupedFileName = buildBrowserFallbackFileName(safeName, folderContext);
+  if (window.AndroidFileDownloader?.saveBase64File) {
+    const base64 = await blobToBase64(blob);
+    const saved = window.AndroidFileDownloader.saveBase64File(base64, groupedFileName, resolvedMime);
+    if (!saved) {
+      throw new Error('Android could not save this file. Please try again.');
+    }
+    return { destination: 'android', folderPath, fileName: groupedFileName };
+  }
+
+  if (window.AndroidDownloader?.saveBase64File) {
+    const base64 = await blobToBase64(blob);
+    window.AndroidDownloader.saveBase64File(groupedFileName, resolvedMime, base64);
+    return { destination: 'android', folderPath, fileName: groupedFileName };
+  }
+
+  // 4. Standard web browser download
+  triggerBrowserAnchorDownload(blob, groupedFileName);
+  return { destination: 'browser', folderPath, fileName: groupedFileName };
+}
+
+/**
+ * Downloads multiple customer files (e.g. selected Photos, Videos, or Documents) into organized customer folders:
+ * - On Android APK with folder bridge or connected browser folder: writes each file directly into its nested customer folder.
+ * - On standard browsers: creates an organized ZIP containing the exact `CUBE/<Customer>/<Category>/...` folder tree.
+ */
+export async function downloadMultipleOrganizedBlobs(
+  items: OrganizedMediaItem[],
+  defaultContext?: DownloadFolderContext
+): Promise<DownloadResult & { count: number }> {
+  if (items.length === 0) {
+    return {
+      destination: 'browser',
+      folderPath: buildRelativeFolderPath(defaultContext),
+      fileName: '',
+      count: 0,
+    };
+  }
+
+  if (items.length === 1) {
+    const one = items[0];
+    const res = await downloadDocumentBlob(
+      one.blob,
+      one.fileName,
+      one.mimeType,
+      one.folderContext ?? defaultContext
+    );
+    return { ...res, count: 1 };
+  }
+
+  const folderPath = buildRelativeFolderPath(defaultContext);
+
+  // 1. Native Android APK with organized folder bridge: save each file directly into the customer folder
+  if (window.AndroidFileDownloader?.saveBase64FileInFolder) {
+    let savedCount = 0;
+    for (const item of items) {
+      const ctx = item.folderContext ?? defaultContext;
+      const safeName = sanitizeDownloadFileName(item.fileName, `File_${savedCount + 1}`);
+      const resolvedMime = inferMimeType(item.blob, safeName, item.mimeType);
+      const itemFolder = buildRelativeFolderPath(ctx);
+      const base64 = await blobToBase64(item.blob);
+      const ok = window.AndroidFileDownloader.saveBase64FileInFolder(
+        base64,
+        safeName,
+        resolvedMime,
+        itemFolder
+      );
+      if (ok) savedCount += 1;
+    }
+    if (savedCount === 0) {
+      throw new Error('Android could not save the selected files. Please try again.');
+    }
+    return {
+      destination: 'android',
+      folderPath,
+      fileName: `${savedCount} files`,
+      count: savedCount,
+    };
+  }
+
+  // 2. Connected browser directory handle: write each file directly into nested folders
+  const rootDir = await getWritableBrowserRootDir();
+  if (rootDir) {
+    try {
+      let savedCount = 0;
+      for (const item of items) {
+        const ctx = item.folderContext ?? defaultContext;
+        const segments = buildCustomerFolderSegments(ctx);
+        const safeName = sanitizeDownloadFileName(item.fileName, `File_${savedCount + 1}`);
+        await writeBlobToNestedDirectory(rootDir, segments, safeName, item.blob);
+        savedCount += 1;
+      }
+      return {
+        destination: 'directory',
+        folderPath,
+        fileName: `${savedCount} files`,
+        count: savedCount,
+      };
+    } catch {
+      // Fall through to organized ZIP download
+    }
+  }
+
+  // 3. Standard browser / legacy fallback: organized ZIP with CUBE/<Customer>/<Category>/... structure
+  const zip = new JSZip();
+  const usedPaths = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const entryPath = buildOrganizedZipEntryPath(
+      item.fileName || `File_${i + 1}`,
+      item.folderContext ?? defaultContext,
+      usedPaths
+    );
+    zip.file(entryPath, item.blob);
+  }
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  const zipName = buildOrganizedZipFileName(defaultContext);
+  const res = await downloadDocumentBlob(zipBlob, zipName, 'application/zip', defaultContext);
+  return { ...res, count: items.length };
 }
 
 export async function shareDocumentBlob(
   blob: Blob,
   fileName: string,
-  mimeType?: string
+  mimeType?: string,
+  folderContext?: DownloadFolderContext
 ): Promise<ShareOrDownloadResult> {
-  return shareMultipleMediaBlobs([{ blob, fileName, mimeType }]);
+  return shareMultipleMediaBlobs([{ blob, fileName, mimeType }], undefined, folderContext);
 }
 
 export async function shareMultipleMediaBlobs(
   items: ShareableMediaItem[],
-  shareTitle?: string
+  shareTitle?: string,
+  folderContext?: DownloadFolderContext
 ): Promise<ShareOrDownloadResult> {
   if (items.length === 0) return 'cancelled';
 
   const normalized = items.map((item, idx) => {
-    const safeName = sanitizeDocumentFileName(item.fileName, `File_${idx + 1}`);
+    const safeName = sanitizeDownloadFileName(item.fileName, `File_${idx + 1}`);
     const resolvedMime = inferMimeType(item.blob, safeName, item.mimeType);
     return { blob: item.blob, safeName, resolvedMime };
   });
@@ -156,18 +356,15 @@ export async function shareMultipleMediaBlobs(
     }
   }
 
-  // 3. Fallback download (single file directly, or ZIP archive for multiple files)
-  if (normalized.length === 1) {
-    const one = normalized[0];
-    await downloadDocumentBlob(one.blob, one.safeName, one.resolvedMime);
-    return 'downloaded';
-  }
-
-  const zip = new JSZip();
-  normalized.forEach((item, index) => {
-    zip.file(`${index + 1}_${item.safeName}`, item.blob);
-  });
-  const zipBlob = await zip.generateAsync({ type: 'blob' });
-  await downloadDocumentBlob(zipBlob, `SharedFiles_${Date.now()}.zip`, 'application/zip');
+  // 3. Fallback download into customer-organized folder
+  await downloadMultipleOrganizedBlobs(
+    normalized.map((item) => ({
+      blob: item.blob,
+      fileName: item.safeName,
+      mimeType: item.resolvedMime,
+      folderContext,
+    })),
+    folderContext
+  );
   return 'downloaded';
 }

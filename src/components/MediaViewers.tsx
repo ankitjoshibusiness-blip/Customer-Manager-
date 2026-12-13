@@ -20,6 +20,10 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { downloadDocumentBlob, shareDocumentBlob } from '../utils/documentShare';
+import {
+  formatSavedFolderMessage,
+  type DownloadFolderContext,
+} from '../utils/customerFolderPath';
 import { formatFileSize } from '../utils/mediaCompression';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
@@ -52,8 +56,10 @@ interface PanGestureState {
 
 interface PhotoViewerModalProps {
   urls: string[];
+  fileNames?: string[];
   sizes?: (number | undefined)[];
   currentIndex: number;
+  folderContext?: DownloadFolderContext;
   onChangeIndex: (idx: number) => void;
   onReducePhotoSize?: (idx: number) => void;
   onClose: () => void;
@@ -61,8 +67,10 @@ interface PhotoViewerModalProps {
 
 export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   urls,
+  fileNames,
   sizes,
   currentIndex,
+  folderContext,
   onChangeIndex,
   onReducePhotoSize,
   onClose,
@@ -73,6 +81,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [photoSlideDir, setPhotoSlideDir] = useState<'next' | 'prev' | null>(null);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [downloadNotice, setDownloadNotice] = useState('');
   const stageRef = useRef<HTMLElement | null>(null);
   const pointersRef = useRef<Map<number, Point2D>>(new Map());
   const pinchRef = useRef<PinchGestureState | null>(null);
@@ -159,24 +168,33 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   if (!currentUrl) return null;
 
   const downloadPhoto = async () => {
+    const fileName = fileNames?.[currentIndex] || `Photo-${currentIndex + 1}.jpg`;
     try {
       const response = await fetch(currentUrl);
       const blob = await response.blob();
-      await downloadDocumentBlob(blob, `Photo-${currentIndex + 1}.jpg`, blob.type || 'image/jpeg');
+      const result = await downloadDocumentBlob(
+        blob,
+        fileName,
+        blob.type || 'image/jpeg',
+        folderContext
+      );
+      setDownloadNotice(formatSavedFolderMessage(result.destination, result.folderPath));
+      window.setTimeout(() => setDownloadNotice(''), 2800);
     } catch {
       const a = document.createElement('a');
       a.href = currentUrl;
-      a.download = `Photo-${currentIndex + 1}.jpg`;
+      a.download = fileName;
       a.rel = 'noopener';
       a.click();
     }
   };
 
   const sharePhoto = async () => {
+    const fileName = fileNames?.[currentIndex] || `Photo-${currentIndex + 1}.jpg`;
     try {
       const response = await fetch(currentUrl);
       const blob = await response.blob();
-      await shareDocumentBlob(blob, `Photo-${currentIndex + 1}.jpg`, blob.type || 'image/jpeg');
+      await shareDocumentBlob(blob, fileName, blob.type || 'image/jpeg', folderContext);
     } catch {
       // ignore cancelled share
     }
@@ -366,6 +384,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         </button>
         <button
           type="button"
+          data-testid="photo-viewer-download-btn"
           onClick={() => void downloadPhoto()}
           title="Download photo"
           aria-label="Download photo"
@@ -374,6 +393,14 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
           <Download className="w-5 h-5" />
         </button>
       </header>
+      {downloadNotice && (
+        <div
+          data-testid="photo-viewer-download-status"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-3.5 py-2 rounded-xl bg-[#0F766E] text-white text-xs font-semibold shadow-lg text-center"
+        >
+          {downloadNotice}
+        </div>
+      )}
 
       <main
         ref={stageRef}
@@ -482,16 +509,25 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
 
 interface VideoViewerModalProps {
   url: string;
+  fileName?: string;
+  folderContext?: DownloadFolderContext;
   onClose: () => void;
 }
 
-export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose }) => {
+export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({
+  url,
+  fileName,
+  folderContext,
+  onClose,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [playbackError, setPlaybackError] = useState('');
+  const [downloadingVideo, setDownloadingVideo] = useState(false);
+  const [videoNotice, setVideoNotice] = useState('');
 
   useEffect(() => {
     const video = videoRef.current;
@@ -548,12 +584,37 @@ export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose
     }
   };
 
+  const downloadVideo = async () => {
+    if (downloadingVideo) return;
+    setDownloadingVideo(true);
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const ext = (blob.type || '').includes('mp4') ? 'mp4' : 'webm';
+      const targetName = fileName || `Video_${Date.now()}.${ext}`;
+      const result = await downloadDocumentBlob(
+        blob,
+        targetName,
+        blob.type || 'video/webm',
+        folderContext
+      );
+      setVideoNotice(formatSavedFolderMessage(result.destination, result.folderPath));
+      window.setTimeout(() => setVideoNotice(''), 2800);
+    } catch (error) {
+      setVideoNotice(error instanceof Error ? error.message : 'Could not download this video.');
+      window.setTimeout(() => setVideoNotice(''), 3000);
+    } finally {
+      setDownloadingVideo(false);
+    }
+  };
+
   const shareVideo = async () => {
     try {
       const response = await fetch(url);
       const blob = await response.blob();
       const ext = (blob.type || '').includes('mp4') ? 'mp4' : 'webm';
-      await shareDocumentBlob(blob, `Video_${Date.now()}.${ext}`, blob.type || 'video/webm');
+      const targetName = fileName || `Video_${Date.now()}.${ext}`;
+      await shareDocumentBlob(blob, targetName, blob.type || 'video/webm', folderContext);
     } catch {
       // ignore cancelled share
     }
@@ -571,9 +632,20 @@ export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose
           <X className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold">Videos</p>
+          <p className="text-sm font-semibold truncate">{fileName || 'Videos'}</p>
           <p className="text-[11px] text-white/60">Video player</p>
         </div>
+        <button
+          type="button"
+          data-testid="video-viewer-download-btn"
+          disabled={downloadingVideo}
+          onClick={() => void downloadVideo()}
+          title="Download video to File Manager"
+          aria-label="Download video"
+          className="p-2 rounded-full hover:bg-white/10 disabled:opacity-50"
+        >
+          <Download className="w-5 h-5" />
+        </button>
         <button
           type="button"
           onClick={() => void shareVideo()}
@@ -601,6 +673,14 @@ export const VideoViewerModal: React.FC<VideoViewerModalProps> = ({ url, onClose
           ))}
         </select>
       </header>
+      {videoNotice && (
+        <div
+          data-testid="video-viewer-download-status"
+          className="mx-auto mt-1 mb-1 max-w-[90vw] px-3.5 py-1.5 rounded-xl bg-[#0F766E] text-white text-xs font-semibold text-center"
+        >
+          {videoNotice}
+        </div>
+      )}
       <main className="flex-1 min-h-0 flex items-center justify-center bg-black p-2">
         <div className="relative w-full h-full flex items-center justify-center">
           <video
@@ -713,6 +793,7 @@ interface DocumentViewerModalProps {
   url: string;
   mimeType: string;
   name: string;
+  folderContext?: DownloadFolderContext;
   onClose: () => void;
 }
 
@@ -720,6 +801,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   url,
   mimeType,
   name,
+  folderContext,
   onClose,
 }) => {
   const isImage = mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
@@ -950,16 +1032,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       if (!response.ok) throw new Error('Could not read the document for download');
       const blob = await response.blob();
       const fileName = name || 'Document';
-      const dest = await downloadDocumentBlob(
+      const result = await downloadDocumentBlob(
         blob,
         fileName,
-        mimeType || blob.type || 'application/octet-stream'
+        mimeType || blob.type || 'application/octet-stream',
+        folderContext
       );
-      setShareStatus(
-        dest === 'android'
-          ? 'Saved to File Manager (Downloads/Customer Manager)'
-          : 'Downloaded to File Manager / Downloads'
-      );
+      setShareStatus(formatSavedFolderMessage(result.destination, result.folderPath));
       window.setTimeout(() => setShareStatus(''), 2800);
     } catch (reason) {
       setDownloadError(reason instanceof Error ? reason.message : 'Could not download this document');
@@ -981,7 +1060,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       const outcome = await shareDocumentBlob(
         blob,
         fileName,
-        mimeType || blob.type || 'application/octet-stream'
+        mimeType || blob.type || 'application/octet-stream',
+        folderContext
       );
       if (outcome === 'downloaded') {
         setShareStatus('Saved to device — ready to share');

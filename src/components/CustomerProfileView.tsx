@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import {
   ArrowLeft,
@@ -58,7 +57,6 @@ import {
   saveExtraDocsData,
 } from '../services/extraDocs';
 import { exportCustomerProfilePdf } from '../services/pdfExport';
-import { triggerBlobDownload } from '../services/backup';
 import {
   formatLoanAmountDisplay,
   getCustomerInitials,
@@ -66,8 +64,13 @@ import {
 } from '../utils/customerFilter';
 import {
   downloadDocumentBlob,
+  downloadMultipleOrganizedBlobs,
   shareMultipleMediaBlobs,
 } from '../utils/documentShare';
+import {
+  formatSavedFolderMessage,
+  type DownloadFolderContext,
+} from '../utils/customerFolderPath';
 import {
   normalizeRenamedFilename,
   toggleSelectAllItems,
@@ -292,11 +295,20 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     urls: string[];
     index: number;
   } | null>(null);
-  const [videoViewerUrl, setVideoViewerUrl] = useState<string | null>(null);
+  const [videoViewerState, setVideoViewerState] = useState<{ url: string; name: string } | null>(null);
   const [docViewerState, setDocViewerState] = useState<{
-    url: string; mimeType: string; name: string; mediaUri: string;
+    url: string;
+    mimeType: string;
+    name: string;
+    mediaUri: string;
+    folderContext?: DownloadFolderContext;
   } | null>(null);
-  const [editingPdf, setEditingPdf] = useState<{ uri: string; name: string; blob: Blob } | null>(null);
+  const [editingPdf, setEditingPdf] = useState<{
+    uri: string;
+    name: string;
+    blob: Blob;
+    folderContext?: DownloadFolderContext;
+  } | null>(null);
 
   // Notes state
   const [noteDraft, setNoteDraft] = useState(customer.notes);
@@ -653,28 +665,33 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     e.target.value = '';
   };
 
-  const handleDownloadMediaUris = async (uris: string[]) => {
+  const handleDownloadMediaUris = async (uris: string[], category: 'Photos' | 'Videos') => {
     if (uris.length === 0) return;
     setMediaActionBusy(true);
     try {
-      if (uris.length === 1) {
-        const rec = await getMediaRecord(uris[0]);
-        if (rec) {
-          await downloadDocumentBlob(rec.blob, rec.name, rec.mimeType);
-          flashMediaToast('Downloaded to device.');
-        }
-        return;
-      }
-      const zip = new JSZip();
+      const folderContext: DownloadFolderContext = {
+        customerName: customer.name.trim() || 'Customer',
+        category,
+      };
+      const items = [];
       for (let i = 0; i < uris.length; i++) {
         const rec = await getMediaRecord(uris[i]);
         if (rec) {
-          zip.file(`${i + 1}_${rec.name}`, rec.blob);
+          items.push({
+            blob: rec.blob,
+            fileName: rec.name || `${category === 'Photos' ? 'Photo' : 'Video'}_${i + 1}`,
+            mimeType: rec.mimeType,
+            folderContext,
+          });
         }
       }
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
-      await downloadDocumentBlob(zipBlob, `CustomerMedia_${Date.now()}.zip`, 'application/zip');
-      flashMediaToast(`Downloaded ${uris.length} files.`);
+      if (items.length === 0) return;
+      const result = await downloadMultipleOrganizedBlobs(items, folderContext);
+      flashMediaToast(
+        formatSavedFolderMessage(result.destination, result.folderPath, result.count)
+      );
+    } catch (error) {
+      flashMediaToast(error instanceof Error ? error.message : 'Could not download selected files.');
     } finally {
       setMediaActionBusy(false);
     }
@@ -684,6 +701,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     if (uris.length === 0) return;
     setMediaActionBusy(true);
     try {
+      const category = mediaSubTab === 0 ? 'Photos' : 'Videos';
       const items = [];
       for (const uri of uris) {
         const rec = await getMediaRecord(uri);
@@ -692,7 +710,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         }
       }
       if (items.length === 0) return;
-      const outcome = await shareMultipleMediaBlobs(items, `${customer.name} Media`);
+      const outcome = await shareMultipleMediaBlobs(items, `${customer.name} Media`, {
+        customerName: customer.name.trim() || 'Customer',
+        category,
+      });
       if (outcome === 'downloaded') {
         flashMediaToast('Saved to device — ready to share.');
       }
@@ -729,7 +750,8 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       const fileName = `${safeCustomerName}_Photos_${new Date().toISOString().slice(0, 10)}.pdf`;
       const outcome = await shareMultipleMediaBlobs(
         [{ blob: pdf.output('blob'), fileName, mimeType: 'application/pdf' }],
-        `${customer.name} Photos (PDF)`
+        `${customer.name} Photos (PDF)`,
+        { customerName: customer.name.trim() || 'Customer', category: 'Photos' }
       );
       if (outcome === 'downloaded') flashMediaToast('PDF saved to device — ready to share.');
     } catch (error) {
@@ -991,7 +1013,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         // fallback to download
       }
     }
-    triggerBlobDownload(blob, fileName);
+    await downloadDocumentBlob(blob, fileName, 'text/plain', {
+      customerName: customer.name.trim() || 'Customer',
+      category: 'Documents',
+    });
   };
 
   const avatarUrl = taggedApplicant.photoUri ? resolvedUrls[taggedApplicant.photoUri]?.url : undefined;
@@ -1650,7 +1675,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                           id: 'bulk-download',
                           label: 'Download selected',
                           icon: <Download className="w-4 h-4" />,
-                          onClick: () => void handleDownloadMediaUris(activeSelectedMedia),
+                          onClick: () =>
+                            void handleDownloadMediaUris(
+                              activeSelectedMedia,
+                              mediaSubTab === 0 ? 'Photos' : 'Videos'
+                            ),
                         },
                         {
                           id: 'bulk-delete',
@@ -1807,7 +1836,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                             .filter(Boolean) as string[];
                           setPhotoViewerState({ urls, index: idx });
                         } else if (resolved?.url) {
-                          setVideoViewerUrl(resolved.url);
+                          setVideoViewerState({
+                            url: resolved.url,
+                            name: resolved.name || `Video-${idx + 1}.mp4`,
+                          });
                         }
                       }}
                       className={`rounded-xl border p-2 cursor-pointer transition-colors relative select-none ${
@@ -1887,7 +1919,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                             .filter(Boolean) as string[];
                           setPhotoViewerState({ urls, index: idx });
                         } else if (resolved?.url) {
-                          setVideoViewerUrl(resolved.url);
+                          setVideoViewerState({
+                            url: resolved.url,
+                            name: resolved.name || `Video-${idx + 1}.mp4`,
+                          });
                         }
                       }}
                       className={`p-3 flex items-center gap-3 cursor-pointer select-none transition-colors ${
@@ -1937,7 +1972,11 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             resolvedPhotoUrls={Object.fromEntries(
               Object.entries(resolvedUrls).map(([uri, media]) => [uri, media.url])
             )}
-            onOpenDocumentPreview={(url, mimeType, name, mediaUri) => {
+            onOpenDocumentPreview={(url, mimeType, name, mediaUri, folderContext) => {
+              const resolvedFolder: DownloadFolderContext = folderContext ?? {
+                customerName: customer.name.trim() || 'Customer',
+                category: 'Documents',
+              };
               if (isPdfFile(name, mimeType)) {
                 void getMediaRecord(mediaUri)
                   .then((record) => {
@@ -1945,14 +1984,19 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       flashMediaToast('Could not open this PDF file.');
                       return;
                     }
-                    setEditingPdf({ uri: mediaUri, name, blob: record.blob });
+                    setEditingPdf({
+                      uri: mediaUri,
+                      name,
+                      blob: record.blob,
+                      folderContext: resolvedFolder,
+                    });
                   })
                   .catch((err) => {
                     flashMediaToast(err instanceof Error ? err.message : 'Could not open this PDF file.');
                   });
                 return;
               }
-              setDocViewerState({ url, mimeType, name, mediaUri });
+              setDocViewerState({ url, mimeType, name, mediaUri, folderContext: resolvedFolder });
             }}
           />
         )}
@@ -2264,8 +2308,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       {photoViewerState && (
         <PhotoViewerModal
           urls={photoViewerState.urls}
+          fileNames={photoList.map((u, idx) => resolvedUrls[u]?.name || `Photo-${idx + 1}.jpg`)}
           sizes={photoList.map((u) => resolvedUrls[u]?.size)}
           currentIndex={photoViewerState.index}
+          folderContext={{
+            customerName: customer.name.trim() || 'Customer',
+            category: 'Photos',
+          }}
           onChangeIndex={(index) => setPhotoViewerState({ ...photoViewerState, index })}
           onReducePhotoSize={(idx) => {
             const targetUri = photoList[idx];
@@ -2473,8 +2522,16 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         );
       })()}
 
-      {videoViewerUrl && (
-        <VideoViewerModal url={videoViewerUrl} onClose={() => setVideoViewerUrl(null)} />
+      {videoViewerState && (
+        <VideoViewerModal
+          url={videoViewerState.url}
+          fileName={videoViewerState.name}
+          folderContext={{
+            customerName: customer.name.trim() || 'Customer',
+            category: 'Videos',
+          }}
+          onClose={() => setVideoViewerState(null)}
+        />
       )}
 
       {docViewerState && (
@@ -2482,6 +2539,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           url={docViewerState.url}
           mimeType={docViewerState.mimeType}
           name={docViewerState.name}
+          folderContext={docViewerState.folderContext}
           onClose={() => setDocViewerState(null)}
         />
       )}
@@ -2490,6 +2548,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         <PdfEditorModal
           blob={editingPdf.blob}
           fileName={editingPdf.name}
+          folderContext={editingPdf.folderContext}
           onClose={() => setEditingPdf(null)}
           onSave={async (blob, name, mode) => {
             const current = editingPdf;
