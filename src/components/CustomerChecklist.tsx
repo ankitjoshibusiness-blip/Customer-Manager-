@@ -21,8 +21,6 @@ import {
   ShieldCheck,
   Square,
   Trash2,
-  User,
-  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -61,16 +59,18 @@ import {
 } from '../utils/fileActions';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import {
-  formatPersonDropdownOption,
   getOrderedPersonIndices,
   getPersonRoleInfo,
+  getPersonTabDisplay,
   normalizePrimaryApplicantIndex,
 } from '../utils/swapApplicant';
+import { PersonSelectorDropdown, type PersonSelectorOption } from './PersonSelectorDropdown';
 
 interface CustomerChecklistProps {
   customer: Customer;
   onCustomerUpdate: (updated: Customer) => Promise<void>;
   onOpenDocumentPreview: (url: string, mimeType: string, name: string, mediaUri: string) => void;
+  resolvedPhotoUrls?: Record<string, string>;
 }
 
 type BucketType = 'person' | 'property' | 'other';
@@ -102,6 +102,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   customer,
   onCustomerUpdate,
   onOpenDocumentPreview,
+  resolvedPhotoUrls,
 }) => {
   const details: ApplicationDetails = useMemo(() => {
     try {
@@ -149,7 +150,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     return formatFileSize(totalBytes);
   };
 
-  const coApplicants: Array<{ name?: string; workStatus?: string }> = useMemo(() => {
+  const coApplicants: Array<{
+    name?: string;
+    workStatus?: string;
+    relationship?: string;
+    photoUri?: string;
+  }> = useMemo(() => {
     try {
       const parsed = JSON.parse(customer.coApplicantsJson || '[]');
       return Array.isArray(parsed) ? parsed : [];
@@ -1141,44 +1147,36 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       </div>
 
       {/* Person Switcher Dropdown */}
-      <div className="relative w-full sm:w-auto sm:min-w-[260px] sm:max-w-sm">
-        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0F766E]">
-          {getPersonRoleInfo(selectedPerson, primaryApplicantIndex).isPrimary ? (
-            <User className="w-4 h-4" />
-          ) : (
-            <Users className="w-4 h-4" />
-          )}
-        </span>
-        <select
-          data-testid="docs-person-select"
-          aria-label="Select Applicant or Co-applicant"
-          value={selectedPerson}
-          onChange={(e) => {
-            setSelectedPerson(Number(e.target.value));
-            setCategorySlideDir(null);
-            setCategoryIndex(-1);
-            setSelectedSlots([]);
-          }}
-          className="w-full appearance-none rounded-xl border border-[#D0D5DD] bg-white pl-10 pr-10 py-2.5 text-sm font-semibold text-[#0F172A] shadow-xs focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 transition-colors cursor-pointer"
-        >
-          {orderedPersonIndices.map((slotIdx) => {
-            const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
-            const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
-            const optionLabel = formatPersonDropdownOption(
-              rawName,
-              role,
-              'Applicant',
-              'Co-Applicant'
-            );
-            return (
-              <option key={`docs-person-${slotIdx}`} value={slotIdx}>
-                {optionLabel}
-              </option>
-            );
-          })}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#667085]" />
-      </div>
+      <PersonSelectorDropdown
+        testId="docs-person-select"
+        ariaLabel="Select Applicant or Co-applicant"
+        value={selectedPerson}
+        onChange={(slotIdx) => {
+          setSelectedPerson(slotIdx);
+          setCategorySlideDir(null);
+          setCategoryIndex(-1);
+          setSelectedSlots([]);
+        }}
+        options={orderedPersonIndices.map((slotIdx): PersonSelectorOption => {
+          const isBase = slotIdx === 0;
+          const co = isBase ? null : coApplicants[slotIdx - 1];
+          const rawName = isBase ? customer.name : co?.name;
+          const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+          const display = getPersonTabDisplay(rawName, role, 'Applicant', 'Co-Applicant');
+          const photoUri = isBase ? customer.photoUri : co?.photoUri;
+          const subtitle = isBase
+            ? (details.relationship || '').trim() || undefined
+            : (co?.relationship || '').trim() || undefined;
+          return {
+            value: slotIdx,
+            roleLabel: display.roleLabel,
+            nameLabel: display.nameLabel,
+            isPrimary: role.isPrimary,
+            subtitle,
+            photoUrl: photoUri ? resolvedPhotoUrls?.[photoUri] : undefined,
+          };
+        })}
+      />
 
       {statusNotice && (
         <div

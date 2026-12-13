@@ -7,7 +7,6 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  ChevronDown,
   ClipboardList,
   Copy,
   Download,
@@ -27,7 +26,6 @@ import {
   StickyNote,
   Trash2,
   User,
-  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -104,14 +102,15 @@ import {
 import { useLanguage } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../utils/i18n';
 import {
-  formatPersonDropdownOption,
   getOrderedPersonIndices,
   getPersonRoleInfo,
+  getPersonTabDisplay,
   getTaggedApplicantSummary,
   normalizePrimaryApplicantIndex,
   setApplicantRoleTag,
   setPersonPhotoUri,
 } from '../utils/swapApplicant';
+import { PersonSelectorDropdown, type PersonSelectorOption } from './PersonSelectorDropdown';
 
 
 async function convertImageBlobToJpeg(blob: Blob): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
@@ -1276,39 +1275,36 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   {coApplicants.length + 1} member(s) on this loan application
                 </p>
               </div>
-              <div className="relative w-full sm:w-auto sm:min-w-[260px] sm:max-w-sm">
-                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0F766E]">
-                  {getPersonRoleInfo(selectedPersonIdx, primaryApplicantIndex).isPrimary ? (
-                    <User className="w-4 h-4" />
-                  ) : (
-                    <Users className="w-4 h-4" />
-                  )}
-                </span>
-                <select
-                  data-testid="details-person-select"
-                  aria-label="Select Applicant or Co-applicant"
-                  value={selectedPersonIdx}
-                  onChange={(e) => setSelectedPersonIdx(Number(e.target.value))}
-                  className="w-full appearance-none rounded-xl border border-[#D0D5DD] bg-white pl-10 pr-10 py-2.5 text-sm font-semibold text-[#0F172A] shadow-xs focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 transition-colors cursor-pointer"
-                >
-                  {orderedPersonIndices.map((slotIdx) => {
-                    const rawName = slotIdx === 0 ? customer.name : coApplicants[slotIdx - 1]?.name;
-                    const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
-                    const optionLabel = formatPersonDropdownOption(
-                      rawName,
-                      role,
-                      t('profile.applicant'),
-                      t('profile.coApplicant')
-                    );
-                    return (
-                      <option key={`details-person-${slotIdx}`} value={slotIdx}>
-                        {optionLabel}
-                      </option>
-                    );
-                  })}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#667085]" />
-              </div>
+              <PersonSelectorDropdown
+                testId="details-person-select"
+                ariaLabel="Select Applicant or Co-applicant"
+                value={selectedPersonIdx}
+                onChange={(slotIdx) => setSelectedPersonIdx(slotIdx)}
+                options={orderedPersonIndices.map((slotIdx): PersonSelectorOption => {
+                  const isBase = slotIdx === 0;
+                  const co = isBase ? null : coApplicants[slotIdx - 1];
+                  const rawName = isBase ? customer.name : co?.name;
+                  const role = getPersonRoleInfo(slotIdx, primaryApplicantIndex);
+                  const display = getPersonTabDisplay(
+                    rawName,
+                    role,
+                    t('profile.applicant'),
+                    t('profile.coApplicant')
+                  );
+                  const photoUri = isBase ? customer.photoUri : co?.photoUri;
+                  const subtitle = isBase
+                    ? (details.relationship || '').trim() || undefined
+                    : (co?.relationship || '').trim() || undefined;
+                  return {
+                    value: slotIdx,
+                    roleLabel: display.roleLabel,
+                    nameLabel: display.nameLabel,
+                    isPrimary: role.isPrimary,
+                    subtitle,
+                    photoUrl: photoUri ? resolvedUrls[photoUri]?.url : undefined,
+                  };
+                })}
+              />
             </div>
 
             {mediaToast && (
@@ -2065,6 +2061,9 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           <CustomerChecklist
             customer={customer}
             onCustomerUpdate={onCustomerUpdate}
+            resolvedPhotoUrls={Object.fromEntries(
+              Object.entries(resolvedUrls).map(([uri, media]) => [uri, media.url])
+            )}
             onOpenDocumentPreview={(url, mimeType, name, mediaUri) => {
               if (isPdfFile(name, mimeType)) {
                 void getMediaRecord(mediaUri)
