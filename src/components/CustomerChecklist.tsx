@@ -14,6 +14,7 @@ import {
   ChevronUp,
   CloudUpload,
   FileText,
+  Image as ImageIcon,
   Landmark,
   Pencil,
   Plus,
@@ -78,6 +79,14 @@ import type {
   TransferDestinationOption,
   TransferScopeTab,
 } from '../utils/transferDestinationHelper';
+import {
+  formatDocumentSlotSubtitle,
+  toggleExpandedSlotKey,
+  toggleInlineFileIndex,
+  toggleSelectAllInlineFiles,
+  type DocumentPreviewPlaylist,
+  type InlineFileSelection,
+} from '../utils/multiDocumentNav';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -87,7 +96,8 @@ interface CustomerChecklistProps {
     mimeType: string,
     name: string,
     mediaUri: string,
-    folderContext?: DownloadFolderContext
+    folderContext?: DownloadFolderContext,
+    playlist?: DocumentPreviewPlaylist
   ) => void;
   resolvedPhotoUrls?: Record<string, string>;
   customerActions?: FileMenuAction[];
@@ -236,7 +246,9 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [actionError, setActionError] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  // Selection, rename & transfer state
+  // Selection, rename, inline multi-file expand & transfer state
+  const [expandedSlotId, setExpandedSlotId] = useState<string | null>(null);
+  const [inlineSelection, setInlineSelection] = useState<InlineFileSelection | null>(null);
   const [slotSelectionMode, setSlotSelectionMode] = useState(false);
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
   const [modalSelectionMode, setModalSelectionMode] = useState(false);
@@ -262,6 +274,37 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const slotLongPress = useLongPressController(420);
   const modalLongPress = useLongPressController(420);
+
+  useEffect(() => {
+    setExpandedSlotId(null);
+    setInlineSelection(null);
+  }, [selectedPerson, categoryIndex]);
+
+  const handleToggleExpandSlot = (slotId: string) => {
+    setExpandedSlotId((prev) => {
+      const next = toggleExpandedSlotKey(prev, slotId);
+      if (next !== prev) {
+        setInlineSelection(null);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleInlineFile = (slotId: string, fileIndex: number) => {
+    setSlotSelectionMode(false);
+    setSelectedSlots([]);
+    setInlineSelection((prev) => toggleInlineFileIndex(prev, slotId, fileIndex));
+  };
+
+  const handleSelectAllInline = (slotId: string, totalFiles: number) => {
+    setSlotSelectionMode(false);
+    setSelectedSlots([]);
+    setInlineSelection((prev) => toggleSelectAllInlineFiles(prev, slotId, totalFiles));
+  };
+
+  const clearInlineSelection = () => {
+    setInlineSelection(null);
+  };
 
   const flashNotice = (message: string) => {
     setStatusNotice(message);
@@ -292,6 +335,10 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
     if (showAddDialog) {
       setShowAddDialog(false);
+      return true;
+    }
+    if (inlineSelection && inlineSelection.indices.length > 0) {
+      setInlineSelection(null);
       return true;
     }
     if (slotSelectionMode || selectedSlots.length > 0) {
@@ -550,7 +597,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const openStoredDocument = async (
     file: UploadedDocFile,
     bucketType: BucketType = activeBucketType,
-    docTitle: string = activeDocTitle
+    docTitle: string = activeDocTitle,
+    playlist?: DocumentPreviewPlaylist
   ) => {
     const resolved = await resolveMediaUrl(file.uri);
     if (resolved) {
@@ -559,7 +607,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         resolved.mimeType,
         file.name,
         file.uri,
-        buildDocFolderContext(bucketType, docTitle)
+        buildDocFolderContext(bucketType, docTitle),
+        playlist
       );
     } else {
       flashNotice('Could not open this document file.');
@@ -694,15 +743,31 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     }
   };
 
-  const openDocumentFromTile = async (key: string, bucketType: BucketType, docTitle?: string) => {
+  const openDocumentFromTile = async (
+    key: string,
+    bucketType: BucketType,
+    docTitle?: string,
+    fileIndex = 0
+  ) => {
     const files = getBucketFiles(getBucket(bucketType), key);
-    const first = files[0];
-    if (!first) return;
-    await openStoredDocument(
-      first,
-      bucketType,
-      docTitle || key.replace(/^(property_|custom_|cat_\d+_)/, '')
-    );
+    if (files.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(files.length - 1, fileIndex));
+    const target = files[safeIdx];
+    const resolvedTitle = docTitle || key.replace(/^(property_|custom_|cat_\d+_)/, '');
+    const playlist: DocumentPreviewPlaylist | undefined =
+      files.length > 1
+        ? {
+            docTitle: resolvedTitle,
+            files: files.map((item) => ({
+              uri: item.uri,
+              name: item.name,
+              source: item.source,
+              size: fileSizes[item.uri],
+            })),
+            activeIndex: safeIdx,
+          }
+        : undefined;
+    await openStoredDocument(target, bucketType, resolvedTitle, playlist);
   };
 
   const saveBucketUpdate = async (
@@ -913,6 +978,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         setTransferSource(null);
         setTransferTarget('');
         setSelectedModalIndices([]);
+        setInlineSelection(null);
+        if (transferMode === 'move') {
+          const remainingCount = sourceFiles.length - movingFiles.length;
+          if (remainingCount <= 1 && expandedSlotId === `${bucketType}::${docKey}`) {
+            setExpandedSlotId(null);
+          }
+        }
         flashNotice(
           transferMode === 'copy'
             ? `Copied ${movingFiles.length} file(s) to Extra Docs.`
@@ -968,6 +1040,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       setTransferSource(null);
       setTransferTarget('');
       setSelectedModalIndices([]);
+      setInlineSelection(null);
+      if (transferMode === 'move') {
+        const remainingCount = sourceFiles.length - movingFiles.length;
+        if (remainingCount <= 1 && expandedSlotId === `${bucketType}::${docKey}`) {
+          setExpandedSlotId(null);
+        }
+      }
       flashNotice(
         transferMode === 'copy'
           ? `Copied ${movingFiles.length} file(s).`
@@ -1099,9 +1178,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     const removeSet = new Set(indices);
     const bucket = getBucket(bucketType);
     const files = getBucketFiles(bucket, docKey);
+    let deletedCount = 0;
     for (let i = 0; i < files.length; i += 1) {
       if (removeSet.has(i)) {
         await deleteMediaRecord(files[i].uri);
+        deletedCount += 1;
       }
     }
     const nextFiles = files.filter((_, i) => !removeSet.has(i));
@@ -1111,6 +1192,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       [`files_${docKey}`]: nextFiles,
     }));
     setSelectedModalIndices([]);
+    setInlineSelection(null);
+    if (nextFiles.length <= 1 && expandedSlotId === `${bucketType}::${docKey}`) {
+      setExpandedSlotId(null);
+    }
+    if (deletedCount > 0) {
+      flashNotice(`Deleted ${deletedCount} file${deletedCount === 1 ? '' : 's'}.`);
+    }
   };
 
   const handleAddCustomDocument = async () => {
@@ -1212,6 +1300,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         if (slotSelectionMode || selectedSlots.length > 0) {
           clearSlotSelection();
         } else {
+          setInlineSelection(null);
           setSlotSelectionMode(true);
         }
       },
@@ -1505,6 +1594,147 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       ]
     : [];
 
+  const activeInlineSlot = useMemo(() => {
+    if (!inlineSelection || inlineSelection.indices.length === 0) return null;
+    const { bucketType, key } = parseSlotId(inlineSelection.slotId);
+    const files = getBucketFiles(getBucket(bucketType), key);
+    const validIndices = inlineSelection.indices.filter((idx) => idx >= 0 && idx < files.length);
+    if (validIndices.length === 0) return null;
+    return {
+      slotId: inlineSelection.slotId,
+      bucketType,
+      key,
+      title: resolveSlotTitle(bucketType, key),
+      files,
+      indices: validIndices,
+    };
+  }, [inlineSelection, details.documentChecklist, selectedPerson]);
+
+  const inlineSelectionDrawerActions: FileMenuAction[] = activeInlineSlot
+    ? (() => {
+        const { slotId, bucketType, key, title, files, indices } = activeInlineSlot;
+        const selectedFiles = indices.map((idx) => files[idx]).filter(Boolean);
+        const allSelected = indices.length === files.length && files.length > 0;
+        const singleIdx = indices.length === 1 ? indices[0] : -1;
+        const singleFile = singleIdx >= 0 ? files[singleIdx] : null;
+        const canEditPdf = Boolean(singleFile && isPdfFile(singleFile.name));
+        const canMaskAadhaar = Boolean(
+          singleFile &&
+            /aadhaar|aadhar/i.test(`${title} ${key}`) &&
+            !isMaskedAadhaarFile(singleFile)
+        );
+        return [
+          {
+            id: 'inline-exit-select',
+            label: 'Exit selection',
+            icon: <X className="w-4 h-4" />,
+            onClick: clearInlineSelection,
+          },
+          {
+            id: 'inline-select-all',
+            label: allSelected ? 'Clear all' : 'Select all',
+            icon: <CheckSquare className="w-4 h-4" />,
+            onClick: () => handleSelectAllInline(slotId, files.length),
+          },
+          {
+            id: 'inline-copy',
+            label: 'Copy',
+            icon: <Copy className="w-4 h-4" />,
+            dividerBefore: true,
+            onClick: () =>
+              openTransferDialog(
+                { bucketType, docKey: key, docTitle: title, indices },
+                'copy'
+              ),
+          },
+          {
+            id: 'inline-move',
+            label: 'Move',
+            icon: <Move className="w-4 h-4" />,
+            onClick: () =>
+              openTransferDialog(
+                { bucketType, docKey: key, docTitle: title, indices },
+                'move'
+              ),
+          },
+          {
+            id: 'inline-share',
+            label: `Share (${indices.length})`,
+            icon: <Share2 className="w-4 h-4" />,
+            disabled: Boolean(sharingUri) || selectedFiles.length === 0,
+            onClick: () => void shareMultipleDocuments(selectedFiles, title),
+          },
+          {
+            id: 'inline-download',
+            label: indices.length > 1 ? 'Download selected' : 'Download',
+            icon: <Download className="w-4 h-4" />,
+            disabled: Boolean(sharingUri) || selectedFiles.length === 0,
+            onClick: () => {
+              if (singleFile) {
+                void downloadStoredDocument(singleFile, bucketType, title);
+              } else {
+                void downloadMultipleStoredDocuments(
+                  selectedFiles.map((file) => ({ file, bucketType, docTitle: title }))
+                );
+              }
+            },
+          },
+          ...(canEditPdf && singleFile
+            ? [
+                {
+                  id: 'inline-edit-pdf',
+                  label: 'Edit PDF',
+                  icon: <FileText className="w-4 h-4" />,
+                  onClick: () =>
+                    void openPdfEditorForDoc(singleFile, bucketType, key, singleIdx, title),
+                },
+              ]
+            : []),
+          ...(singleFile
+            ? [
+                {
+                  id: 'inline-rename',
+                  label: 'Rename',
+                  icon: <Pencil className="w-4 h-4" />,
+                  onClick: () =>
+                    setRenameTarget({
+                      bucketType,
+                      docKey: key,
+                      fileIndex: singleIdx,
+                      currentName: singleFile.name,
+                    }),
+                },
+              ]
+            : []),
+          ...(canMaskAadhaar && singleFile
+            ? [
+                {
+                  id: 'inline-mask-aadhaar',
+                  label: 'Mask Aadhaar',
+                  icon: <ShieldCheck className="w-4 h-4" />,
+                  onClick: async () => {
+                    setActiveBucketType(bucketType);
+                    setActiveDocKey(key);
+                    setActiveDocTitle(title);
+                    const resolved = await resolveMediaUrl(singleFile.uri);
+                    if (resolved) setAadhaarMaskFile({ url: resolved.url, name: singleFile.name });
+                    else setActionError('Could not open this Aadhaar file for masking.');
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'inline-delete',
+            label: 'Delete selected',
+            icon: <Trash2 className="w-4 h-4" />,
+            danger: true,
+            dividerBefore: true,
+            onClick: () => void handleDeleteIndices(bucketType, key, indices),
+          },
+        ];
+      })()
+    : [];
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -1560,50 +1790,22 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       )}
 
-      {/* Sticky Multi-Select Action Bar for Checklist Documents */}
+      {/* Minimal Selection Indicator Bar — all actions live in the right-side drawer menu */}
       {slotSelectionActive && (
         <div
           data-testid="docs-selection-bar"
-          className="sticky top-[62px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA]/95 backdrop-blur-md px-3 py-2 shadow-sm animate-switch-pop"
+          className="sticky top-[62px] z-30 flex items-center justify-between gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA]/95 backdrop-blur-md px-3 py-2 shadow-sm animate-switch-pop"
         >
           <span className="text-xs font-bold text-[#0F172A] tabular-nums">
             {selectedSlots.length} selected
           </span>
-          <div className="flex items-center gap-1.5">
-            {selectedSlots.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  disabled={Boolean(sharingUri)}
-                  onClick={() =>
-                    void shareMultipleDocuments(
-                      getSelectedSlotFiles(),
-                      `${customer.name} Documents`
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 transition-colors"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>Share</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteSelectedSlots()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={clearSlotSelection}
-              className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={clearSlotSelection}
+            className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white transition-colors"
+          >
+            Cancel
+          </button>
         </div>
       )}
 
@@ -1695,18 +1897,26 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     },
                     files.length > 0
                   );
+                  const selectedFileIndices =
+                    inlineSelection?.slotId === slotId ? inlineSelection.indices : [];
                   return (
                       <ChecklistRow
                         key={key}
                         title={doc}
+                        files={files}
+                        fileSizes={fileSizes}
                         uploadedCount={files.length}
                         pdfSizeLabel={getPdfSizeLabelForFiles(files)}
+                        expanded={expandedSlotId === slotId}
+                        onToggleExpand={() => handleToggleExpandSlot(slotId)}
+                        selectedFileIndices={selectedFileIndices}
+                        onToggleFileSelect={(fileIdx) => handleToggleInlineFile(slotId, fileIdx)}
                         selectionActive={slotSelectionActive}
                         selected={isSelected}
                         longPress={lp}
                         onAdd={() => openActions(doc, key, 'property', files.length > 0)}
                         onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                        onView={() => void openDocumentFromTile(key, 'property', doc)}
+                        onView={(fileIdx = 0) => void openDocumentFromTile(key, 'property', doc, fileIdx)}
                       />
                     );
                   })}
@@ -1722,18 +1932,26 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       },
                       files.length > 0
                     );
+                    const selectedFileIndices =
+                      inlineSelection?.slotId === slotId ? inlineSelection.indices : [];
                     return (
                       <ChecklistRow
                         key={key}
                         title={doc}
+                        files={files}
+                        fileSizes={fileSizes}
                         uploadedCount={files.length}
                         pdfSizeLabel={getPdfSizeLabelForFiles(files)}
+                        expanded={expandedSlotId === slotId}
+                        onToggleExpand={() => handleToggleExpandSlot(slotId)}
+                        selectedFileIndices={selectedFileIndices}
+                        onToggleFileSelect={(fileIdx) => handleToggleInlineFile(slotId, fileIdx)}
                         selectionActive={slotSelectionActive}
                         selected={isSelected}
                         longPress={lp}
                         onAdd={() => openActions(doc, key, 'other', files.length > 0)}
                         onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                        onView={() => void openDocumentFromTile(key, 'other', doc)}
+                        onView={(fileIdx = 0) => void openDocumentFromTile(key, 'other', doc, fileIdx)}
                       />
                     );
                   })}
@@ -1805,14 +2023,25 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         uploadedCount > 0
                       );
 
+                      const selectedFileIndices =
+                        inlineSelection?.slotId === slotId ? inlineSelection.indices : [];
+
                       return (
                         <div key={key} className="space-y-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-start gap-2">
                             <div className="min-w-0 flex-1">
                               <ChecklistRow
                                 title={doc}
+                                files={docFiles}
+                                fileSizes={fileSizes}
                                 uploadedCount={uploadedCount}
                                 pdfSizeLabel={getPdfSizeLabelForFiles(docFiles)}
+                                expanded={expandedSlotId === slotId}
+                                onToggleExpand={() => handleToggleExpandSlot(slotId)}
+                                selectedFileIndices={selectedFileIndices}
+                                onToggleFileSelect={(fileIdx) =>
+                                  handleToggleInlineFile(slotId, fileIdx)
+                                }
                                 selectionActive={slotSelectionActive}
                                 selected={isSelected}
                                 longPress={lp}
@@ -1820,7 +2049,9 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 onToggleSelect={() =>
                                   setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
                                 }
-                                onView={() => void openDocumentFromTile(key, 'person', doc)}
+                                onView={(fileIdx = 0) =>
+                                  void openDocumentFromTile(key, 'person', doc, fileIdx)
+                                }
                               />
                             </div>
                             {isAadhaar && (
@@ -1840,7 +2071,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                   setActiveBucketType('person');
                                   setAadhaarMaskFile({ url: resolved.url, name: primaryOriginal.name });
                                 }}
-                                className="shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                className="mt-2 shrink-0 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 py-2 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                                 title={
                                   primaryOriginal
                                     ? 'Create or update masked Aadhaar copy'
@@ -1908,12 +2139,20 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         },
                         files.length > 0
                       );
+                      const selectedFileIndices =
+                        inlineSelection?.slotId === slotId ? inlineSelection.indices : [];
                       return (
                         <ChecklistRow
                           key={key}
                           title={doc}
+                          files={files}
+                          fileSizes={fileSizes}
                           uploadedCount={files.length}
                           pdfSizeLabel={getPdfSizeLabelForFiles(files)}
+                          expanded={expandedSlotId === slotId}
+                          onToggleExpand={() => handleToggleExpandSlot(slotId)}
+                          selectedFileIndices={selectedFileIndices}
+                          onToggleFileSelect={(fileIdx) => handleToggleInlineFile(slotId, fileIdx)}
                           selectionActive={slotSelectionActive}
                           selected={isSelected}
                           longPress={lp}
@@ -1921,7 +2160,9 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           onToggleSelect={() =>
                             setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
                           }
-                          onView={() => openActions(doc, key, 'person', true)}
+                          onView={(fileIdx = 0) =>
+                            void openDocumentFromTile(key, 'person', doc, fileIdx)
+                          }
                         />
                       );
                     })}
@@ -2058,34 +2299,16 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       {selectedModalIndices.length === activeFiles.length ? 'Clear all' : 'Select all'}
                     </button>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {selectedModalIndices.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={Boolean(sharingUri)}
-                        onClick={() =>
-                          void shareMultipleDocuments(
-                            selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
-                            activeDocTitle
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>Share</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModalSelectionMode(false);
-                        setSelectedModalIndices([]);
-                      }}
-                      className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
-                    >
-                      Cancel
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalSelectionMode(false);
+                      setSelectedModalIndices([]);
+                    }}
+                    className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
+                  >
+                    Cancel
+                  </button>
                 </div>
               )}
 
@@ -2125,7 +2348,20 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                             if (modalSelectionActive) {
                               setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx));
                             } else {
-                              void openStoredDocument(file);
+                              const playlist: DocumentPreviewPlaylist | undefined =
+                                activeFiles.length > 1
+                                  ? {
+                                      docTitle: activeDocTitle,
+                                      files: activeFiles.map((item) => ({
+                                        uri: item.uri,
+                                        name: item.name,
+                                        source: item.source,
+                                        size: fileSizes[item.uri],
+                                      })),
+                                      activeIndex: idx,
+                                    }
+                                  : undefined;
+                              void openStoredDocument(file, activeBucketType, activeDocTitle, playlist);
                             }
                           }}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
@@ -2286,11 +2522,35 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       {/* Collapsible Right-Side Action Navigation Menu */}
       {!hideRightDrawer && !editingPdf && !aadhaarMaskFile && !scannerOpen && !transferOpen && (
         <RightSideActionDrawer
-          title={actionOpen ? activeDocTitle || 'Manage Documents' : 'Document Actions'}
-          defaultHint={actionOpen ? 'Hold any file to select' : 'Hold any uploaded tile to select'}
-          selectedCount={actionOpen ? selectedModalIndices.length : selectedSlots.length}
-          actions={actionOpen ? modalDrawerActions : documentsMainMenuActions}
-          secondaryActions={actionOpen ? [] : customerActions}
+          title={
+            actionOpen
+              ? activeDocTitle || 'Manage Documents'
+              : activeInlineSlot
+                ? activeInlineSlot.title
+                : 'Document Actions'
+          }
+          defaultHint={
+            actionOpen
+              ? 'Hold any file to select'
+              : activeInlineSlot
+                ? 'Individual file actions'
+                : 'Hold any uploaded tile to select'
+          }
+          selectedCount={
+            actionOpen
+              ? selectedModalIndices.length
+              : activeInlineSlot
+                ? activeInlineSlot.indices.length
+                : selectedSlots.length
+          }
+          actions={
+            actionOpen
+              ? modalDrawerActions
+              : activeInlineSlot
+                ? inlineSelectionDrawerActions
+                : documentsMainMenuActions
+          }
+          secondaryActions={actionOpen || activeInlineSlot ? [] : customerActions}
           secondaryLabel={customer.name}
         />
       )}
@@ -2300,109 +2560,259 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
 
 interface ChecklistRowProps {
   title: string;
+  files: UploadedDocFile[];
+  fileSizes: Record<string, number>;
   uploadedCount: number;
   pdfSizeLabel?: string;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  selectedFileIndices: number[];
+  onToggleFileSelect: (fileIndex: number) => void;
   selectionActive: boolean;
   selected: boolean;
   longPress: ReturnType<ReturnType<typeof useLongPressController>['bind']>;
-  onView: () => void;
+  onView: (fileIndex?: number) => void;
   onToggleSelect: () => void;
   onAdd: () => void;
 }
 
 const ChecklistRow: React.FC<ChecklistRowProps> = ({
   title,
+  files,
+  fileSizes,
   uploadedCount,
   pdfSizeLabel,
+  expanded,
+  onToggleExpand,
+  selectedFileIndices,
+  onToggleFileSelect,
   selectionActive,
   selected,
   longPress,
   onView,
   onToggleSelect,
   onAdd,
-}) => (
-  <div
-    onPointerDown={longPress.onPointerDown}
-    onPointerMove={longPress.onPointerMove}
-    onPointerUp={longPress.onPointerUp}
-    onPointerCancel={longPress.onPointerCancel}
-    onPointerLeave={longPress.onPointerLeave}
-    onContextMenu={longPress.onContextMenu}
-    className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors select-none ${
-      selected
-        ? 'bg-[#F0FDFA] border-[#0F766E]'
-        : 'bg-white border-[#E4E7EC] hover:border-[#CBD5E1]'
-    }`}
-  >
-    <button
-      type="button"
-      onClick={() => {
-        if (longPress.consumeClick()) return;
-        if (uploadedCount === 0) {
-          onAdd();
-        } else if (selectionActive) {
-          onToggleSelect();
-        } else {
-          onView();
-        }
-      }}
-      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-      title={uploadedCount > 0 ? 'Open document (hold to select)' : 'Add document'}
+}) => {
+  const inlineFileLongPress = useLongPressController(380);
+  const hasMultiple = uploadedCount > 1;
+  const showInlineFiles = hasMultiple && expanded && !selectionActive;
+  const hasInlineSelection = selectedFileIndices.length > 0;
+  const subtitle = formatDocumentSlotSubtitle(uploadedCount, showInlineFiles);
+
+  return (
+    <div
+      data-testid="checklist-doc-tile"
+      data-expanded={showInlineFiles ? 'true' : 'false'}
+      onPointerDown={longPress.onPointerDown}
+      onPointerMove={longPress.onPointerMove}
+      onPointerUp={longPress.onPointerUp}
+      onPointerCancel={longPress.onPointerCancel}
+      onPointerLeave={longPress.onPointerLeave}
+      onContextMenu={longPress.onContextMenu}
+      className={`rounded-xl border transition-colors select-none overflow-hidden ${
+        selected
+          ? 'bg-[#F0FDFA] border-[#0F766E]'
+          : showInlineFiles
+            ? 'bg-white border-[#0F766E]/45'
+            : 'bg-white border-[#E4E7EC] hover:border-[#CBD5E1]'
+      }`}
     >
-      <div
-        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-          selected
-            ? 'bg-[#0F766E] text-white'
-            : uploadedCount > 0
-              ? 'bg-[#ECFDF5] text-[#047857]'
-              : 'bg-[#F0FDFA] text-[#0F766E]'
-        }`}
-      >
-        {selectionActive && uploadedCount > 0 ? (
-          selected ? (
-            <CheckSquare className="w-4 h-4" />
-          ) : (
-            <Square className="w-4 h-4" />
-          )
-        ) : (
-          <FileText className="w-4 h-4" />
-        )}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
-          {pdfSizeLabel && (
-            <span
-              data-testid="pdf-size-badge"
-              className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+      <div className="px-3 py-2.5 flex items-center justify-between gap-2.5">
+        <button
+          type="button"
+          aria-expanded={hasMultiple && !selectionActive ? showInlineFiles : undefined}
+          onClick={() => {
+            if (longPress.consumeClick()) return;
+            if (uploadedCount === 0) {
+              onAdd();
+            } else if (selectionActive) {
+              onToggleSelect();
+            } else if (hasMultiple) {
+              onToggleExpand();
+            } else {
+              onView(0);
+            }
+          }}
+          className="flex items-center gap-2.5 min-w-0 flex-1 text-left min-h-[40px]"
+          title={
+            uploadedCount === 0
+              ? 'Add document'
+              : hasMultiple
+                ? showInlineFiles
+                  ? 'Collapse uploaded files'
+                  : 'Expand to view all uploaded files'
+                : 'Open document (hold to select)'
+          }
+        >
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              selected
+                ? 'bg-[#0F766E] text-white'
+                : uploadedCount > 0
+                  ? 'bg-[#ECFDF5] text-[#047857]'
+                  : 'bg-[#F0FDFA] text-[#0F766E]'
+            }`}
+          >
+            {selectionActive && uploadedCount > 0 ? (
+              selected ? (
+                <CheckSquare className="w-4 h-4" />
+              ) : (
+                <Square className="w-4 h-4" />
+              )
+            ) : (
+              <FileText className="w-4 h-4" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <p className="text-xs font-semibold text-[#0F172A] truncate">{title}</p>
+              {pdfSizeLabel && (
+                <span
+                  data-testid="pdf-size-badge"
+                  className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+                >
+                  {pdfSizeLabel}
+                </span>
+              )}
+            </div>
+            <p
+              className={`text-[11px] ${
+                uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'
+              }`}
             >
-              {pdfSizeLabel}
+              {subtitle}
+            </p>
+          </div>
+          {hasMultiple && !selectionActive && (
+            <span
+              aria-hidden="true"
+              className="w-7 h-7 rounded-lg text-[#0F766E] bg-[#F0FDFA] flex items-center justify-center shrink-0"
+            >
+              {showInlineFiles ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
             </span>
           )}
+        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onAdd}
+            className={
+              uploadedCount > 0
+                ? 'w-9 h-9 rounded-full border border-[#E4E7EC] bg-[#F8FAFC] text-[#0F766E] flex items-center justify-center hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 transition-colors'
+                : 'w-9 h-9 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors'
+            }
+            title={uploadedCount > 0 ? 'Add or manage files' : 'Add document'}
+            aria-label={uploadedCount > 0 ? `Manage ${title}` : `Add ${title}`}
+          >
+            <Plus className="w-4 h-4" />
+          </button>
         </div>
-        <p
-          className={`text-[11px] ${
-            uploadedCount > 0 ? 'text-[#047857] font-medium' : 'text-[#667085]'
-          }`}
-        >
-          {uploadedCount > 0 ? `${uploadedCount} file(s) uploaded` : 'Awaiting document'}
-        </p>
       </div>
-    </button>
-    <div className="flex items-center gap-1 shrink-0">
-      <button
-        type="button"
-        onClick={onAdd}
-        className={
-          uploadedCount > 0
-            ? 'w-8 h-8 rounded-full border border-[#E4E7EC] bg-[#F8FAFC] text-[#0F766E] flex items-center justify-center hover:bg-[#F0FDFA] hover:border-[#0F766E]/40 transition-colors'
-            : 'w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center hover:bg-[#115E59] transition-colors'
-        }
-        title={uploadedCount > 0 ? 'Manage or upload more' : 'Add document'}
-        aria-label={uploadedCount > 0 ? `Manage ${title}` : `Add ${title}`}
-      >
-        <Plus className="w-4 h-4" />
-      </button>
+
+      {showInlineFiles && (
+        <div
+          data-testid="inline-doc-files-list"
+          data-no-longpress="true"
+          className="border-t border-[#ECEFF3] bg-[#FAFBFC]"
+        >
+          <div className="divide-y divide-[#ECEFF3]">
+            {files.map((file, idx) => {
+              const pdf = isPdfFile(file.name);
+              const masked = isMaskedAadhaarFile(file);
+              const sizeBytes = fileSizes[file.uri];
+              const isFileSelected = selectedFileIndices.includes(idx);
+              const fileLp = inlineFileLongPress.bind(() => onToggleFileSelect(idx));
+
+              return (
+                <div
+                  key={`${file.uri}-${idx}`}
+                  onPointerDown={fileLp.onPointerDown}
+                  onPointerMove={fileLp.onPointerMove}
+                  onPointerUp={fileLp.onPointerUp}
+                  onPointerCancel={fileLp.onPointerCancel}
+                  onPointerLeave={fileLp.onPointerLeave}
+                  onContextMenu={fileLp.onContextMenu}
+                  className={`flex items-center gap-1.5 pr-3 pl-1.5 transition-colors select-none ${
+                    isFileSelected ? 'bg-[#F0FDFA]' : 'hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    data-testid={`inline-doc-select-${idx}`}
+                    aria-label={isFileSelected ? `Deselect ${file.name}` : `Select ${file.name}`}
+                    aria-pressed={isFileSelected}
+                    onClick={() => onToggleFileSelect(idx)}
+                    className={`min-h-[44px] min-w-[40px] flex items-center justify-center rounded-lg shrink-0 transition-colors ${
+                      isFileSelected
+                        ? 'text-[#0F766E]'
+                        : 'text-[#98A2B3] hover:text-[#0F766E]'
+                    }`}
+                  >
+                    {isFileSelected ? (
+                      <CheckSquare className="w-4 h-4" />
+                    ) : (
+                      <Square className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid={`inline-doc-file-${idx}`}
+                    onClick={() => {
+                      if (fileLp.consumeClick()) return;
+                      if (hasInlineSelection) {
+                        onToggleFileSelect(idx);
+                      } else {
+                        onView(idx);
+                      }
+                    }}
+                    className="flex-1 min-w-0 min-h-[48px] py-2 flex items-center gap-2.5 text-left"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        isFileSelected
+                          ? 'bg-[#0F766E] text-white'
+                          : masked
+                            ? 'bg-[#ECFDF5] text-[#047857]'
+                            : 'bg-white border border-[#E4E7EC] text-[#0F766E]'
+                      }`}
+                    >
+                      {masked ? (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      ) : pdf ? (
+                        <FileText className="w-3.5 h-3.5" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#0F172A] truncate">
+                        <span className="font-mono-nums text-[#667085] mr-1">{idx + 1}.</span>
+                        {file.name}
+                      </p>
+                      <p className="text-[11px] text-[#667085] truncate">
+                        {pdf ? 'PDF' : 'Image'}
+                        {sizeBytes !== undefined ? ` · ${formatFileSize(sizeBytes)}` : ''}
+                        {file.source ? ` · ${file.source}` : ''}
+                      </p>
+                    </div>
+                    {!hasInlineSelection && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] whitespace-nowrap shrink-0">
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>View</span>
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
-  </div>
-);
+  );
+};

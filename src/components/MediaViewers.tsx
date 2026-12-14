@@ -36,6 +36,12 @@ import {
   type ViewportMetrics,
   type ZoomTransform,
 } from '../utils/pinchZoom';
+import { DocumentSwitcherBar } from './DocumentSwitcherBar';
+import {
+  canStepDocument,
+  getAdjacentDocumentIndex,
+  type DocumentPreviewPlaylist,
+} from '../utils/multiDocumentNav';
 
 const MIN_VIEWER_SCALE = 1;
 const MAX_VIEWER_SCALE = 5;
@@ -794,6 +800,9 @@ interface DocumentViewerModalProps {
   mimeType: string;
   name: string;
   folderContext?: DownloadFolderContext;
+  playlist?: DocumentPreviewPlaylist;
+  onSelectPlaylistIndex?: (index: number) => void;
+  switching?: boolean;
   onClose: () => void;
 }
 
@@ -802,6 +811,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   mimeType,
   name,
   folderContext,
+  playlist,
+  onSelectPlaylistIndex,
+  switching = false,
   onClose,
 }) => {
   const isImage = mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
@@ -809,6 +821,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [shareStatus, setShareStatus] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const swipeStartRef = useRef<Point2D | null>(null);
+  const hasPlaylist = Boolean(playlist && playlist.files.length > 1 && onSelectPlaylistIndex);
 
   // Interactive focal-point pinch zoom & pan state for image documents
   const [transform, setTransform] = useState<ZoomTransform>({ ...IDENTITY_ZOOM_TRANSFORM });
@@ -899,14 +914,37 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   );
 
   useEffect(() => {
+    setSwipeOffsetX(0);
+    setDownloadError('');
+    setShareStatus('');
+  }, [url]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
       if (event.key === '+' || event.key === '=') zoomBy(0.35);
       if (event.key === '-') zoomBy(-0.35);
+      if (hasPlaylist && playlist && onSelectPlaylistIndex && !switching) {
+        if (
+          event.key === 'ArrowRight' &&
+          canStepDocument(playlist.activeIndex, playlist.files.length, 'next')
+        ) {
+          onSelectPlaylistIndex(
+            getAdjacentDocumentIndex(playlist.activeIndex, playlist.files.length, 'next')
+          );
+        } else if (
+          event.key === 'ArrowLeft' &&
+          canStepDocument(playlist.activeIndex, playlist.files.length, 'prev')
+        ) {
+          onSelectPlaylistIndex(
+            getAdjacentDocumentIndex(playlist.activeIndex, playlist.files.length, 'prev')
+          );
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, zoomBy]);
+  }, [hasPlaylist, onClose, onSelectPlaylistIndex, playlist, switching, zoomBy]);
 
   useBackHandler(BACK_PRIORITY.VIEWER, () => {
     onClose();
@@ -961,6 +999,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         startTransform: currentTransform,
         startPoint: pt,
       };
+    } else if (hasPlaylist) {
+      swipeStartRef.current = pt;
     }
   };
 
@@ -972,6 +1012,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
 
     if (pinchRef.current && pointersRef.current.size >= 2) {
+      swipeStartRef.current = null;
+      setSwipeOffsetX(0);
       const a = pointersRef.current.get(pinchRef.current.pointerA);
       const b = pointersRef.current.get(pinchRef.current.pointerB);
       if (a && b) {
@@ -1002,11 +1044,29 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       );
       transformRef.current = next;
       setTransform(next);
+      return;
+    }
+
+    if (
+      swipeStartRef.current &&
+      transformRef.current.scale <= 1.02 &&
+      hasPlaylist &&
+      playlist
+    ) {
+      const dx = pt.x - swipeStartRef.current.x;
+      const dy = pt.y - swipeStartRef.current.y;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        const atEdge =
+          (dx > 0 && !canStepDocument(playlist.activeIndex, playlist.files.length, 'prev')) ||
+          (dx < 0 && !canStepDocument(playlist.activeIndex, playlist.files.length, 'next'));
+        setSwipeOffsetX(atEdge ? dx * 0.22 : Math.max(-160, Math.min(160, dx * 0.65)));
+      }
     }
   };
 
   const handleStagePointerEnd = (event: React.PointerEvent<HTMLElement>) => {
     if (!isImage) return;
+    const pt = getLocalPoint(event.clientX, event.clientY);
     pointersRef.current.delete(event.pointerId);
     if (pinchRef.current && pointersRef.current.size < 2) {
       pinchRef.current = null;
@@ -1014,6 +1074,31 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     if (panRef.current && panRef.current.pointerId === event.pointerId) {
       panRef.current = null;
     }
+    if (
+      swipeStartRef.current &&
+      transformRef.current.scale <= 1.02 &&
+      pointersRef.current.size === 0 &&
+      hasPlaylist &&
+      playlist &&
+      onSelectPlaylistIndex &&
+      !switching
+    ) {
+      const dx = pt.x - swipeStartRef.current.x;
+      const dy = pt.y - swipeStartRef.current.y;
+      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0 && canStepDocument(playlist.activeIndex, playlist.files.length, 'next')) {
+          onSelectPlaylistIndex(
+            getAdjacentDocumentIndex(playlist.activeIndex, playlist.files.length, 'next')
+          );
+        } else if (dx > 0 && canStepDocument(playlist.activeIndex, playlist.files.length, 'prev')) {
+          onSelectPlaylistIndex(
+            getAdjacentDocumentIndex(playlist.activeIndex, playlist.files.length, 'prev')
+          );
+        }
+      }
+    }
+    swipeStartRef.current = null;
+    setSwipeOffsetX(0);
   };
 
   const handleStageWheel = (event: React.WheelEvent<HTMLElement>) => {
@@ -1088,7 +1173,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium truncate">{name}</p>
-            <p className="text-[10px] text-white/60">Document preview · Pinch to zoom</p>
+            <p className="text-[10px] text-white/60 truncate">
+              {hasPlaylist && playlist
+                ? `${playlist.docTitle} · File ${playlist.activeIndex + 1} of ${playlist.files.length} · Swipe or tap bar to switch`
+                : 'Document preview · Pinch to zoom'}
+            </p>
           </div>
           <button
             type="button"
@@ -1112,6 +1201,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             <Download className="w-5 h-5" />
           </button>
         </header>
+
+        {hasPlaylist && playlist && onSelectPlaylistIndex && (
+          <DocumentSwitcherBar
+            docTitle={playlist.docTitle}
+            files={playlist.files}
+            activeIndex={playlist.activeIndex}
+            loading={switching}
+            onSelectIndex={onSelectPlaylistIndex}
+          />
+        )}
 
         {isImage && (
           <div className="min-h-11 shrink-0 bg-[#1E293B] text-white flex items-center justify-center gap-1 sm:gap-2.5 px-2 py-1.5 overflow-x-auto">
@@ -1189,7 +1288,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             <div
               className="w-full h-full flex items-center justify-center p-3 will-change-transform"
               style={{
-                transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+                transform: `translate3d(${transform.tx + swipeOffsetX}px, ${transform.ty}px, 0) scale(${transform.scale})`,
                 transformOrigin: '0 0',
               }}
             >

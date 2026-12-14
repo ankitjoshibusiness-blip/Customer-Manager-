@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  FileText,
   Film,
   Grid,
   Image as ImageIcon,
@@ -89,6 +90,10 @@ import type {
   TransferDestinationOption,
   TransferScopeTab,
 } from '../utils/transferDestinationHelper';
+import {
+  clampDocumentIndex,
+  type DocumentPreviewPlaylist,
+} from '../utils/multiDocumentNav';
 import { GpsCameraModal } from './GpsCameraModal';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
 import {
@@ -306,13 +311,90 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     name: string;
     mediaUri: string;
     folderContext?: DownloadFolderContext;
+    playlist?: DocumentPreviewPlaylist;
   } | null>(null);
   const [editingPdf, setEditingPdf] = useState<{
     uri: string;
     name: string;
     blob: Blob;
     folderContext?: DownloadFolderContext;
+    playlist?: DocumentPreviewPlaylist;
   } | null>(null);
+  const [docSwitching, setDocSwitching] = useState(false);
+
+  const openDocumentEntry = async (
+    url: string,
+    mimeType: string,
+    name: string,
+    mediaUri: string,
+    folderContext?: DownloadFolderContext,
+    playlist?: DocumentPreviewPlaylist
+  ) => {
+    const resolvedFolder: DownloadFolderContext = folderContext ?? {
+      customerName: customer.name.trim() || 'Customer',
+      category: 'Documents',
+    };
+    if (isPdfFile(name, mimeType)) {
+      const record = await getMediaRecord(mediaUri);
+      if (!record) {
+        flashMediaToast('Could not open this PDF file.');
+        return;
+      }
+      setDocViewerState(null);
+      setEditingPdf({
+        uri: mediaUri,
+        name,
+        blob: record.blob,
+        folderContext: resolvedFolder,
+        playlist,
+      });
+      return;
+    }
+    setEditingPdf(null);
+    setDocViewerState({
+      url,
+      mimeType,
+      name,
+      mediaUri,
+      folderContext: resolvedFolder,
+      playlist,
+    });
+  };
+
+  const handleSelectDocumentPlaylistIndex = async (
+    playlist: DocumentPreviewPlaylist,
+    nextIndex: number,
+    folderContext?: DownloadFolderContext
+  ) => {
+    if (docSwitching || playlist.files.length <= 1) return;
+    const safeIdx = clampDocumentIndex(nextIndex, playlist.files.length);
+    const target = playlist.files[safeIdx];
+    if (!target) return;
+    setDocSwitching(true);
+    try {
+      const nextPlaylist: DocumentPreviewPlaylist = {
+        ...playlist,
+        activeIndex: safeIdx,
+      };
+      const resolved = await resolveMediaUrl(target.uri);
+      if (!resolved) {
+        flashMediaToast('Could not load that document file.');
+        return;
+      }
+      await openDocumentEntry(
+        resolved.url,
+        resolved.mimeType,
+        target.name,
+        target.uri,
+        folderContext,
+        nextPlaylist
+      );
+    } catch (err) {
+      flashMediaToast(err instanceof Error ? err.message : 'Could not switch document.');
+    } finally {
+      setDocSwitching(false);
+    }
+  };
 
   // Notes state
   const [noteDraft, setNoteDraft] = useState(customer.notes);
@@ -1178,6 +1260,17 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             disabled: mediaActionBusy,
             onClick: () => void handleShareMediaUris(activeSelectedMedia),
           },
+          ...(mediaSubTab === 0
+            ? [
+                {
+                  id: 'bulk-share-pdf',
+                  label: mediaActionBusy ? 'Preparing PDF…' : 'Share as PDF',
+                  icon: <FileText className="w-4 h-4" />,
+                  disabled: mediaActionBusy,
+                  onClick: () => void handleSharePhotosAsPdf(),
+                },
+              ]
+            : []),
           {
             id: 'bulk-download',
             label: 'Download selected',
@@ -1798,7 +1891,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             {(selectionMode || activeSelectedMedia.length > 0) && (
               <div
                 data-testid="media-selection-bar"
-                className="sticky top-[62px] z-30 bg-[#F0FDFA]/95 backdrop-blur-md rounded-xl border border-[#99F6E4] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm animate-switch-pop"
+                className="sticky top-[62px] z-30 bg-[#F0FDFA]/95 backdrop-blur-md rounded-xl border border-[#99F6E4] px-3 py-2.5 flex items-center justify-between gap-2 shadow-sm animate-switch-pop"
               >
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-[#0F172A] tabular-nums">
@@ -1816,48 +1909,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     {activeSelectedMedia.length === activeMediaFiles.length ? 'Clear all' : 'Select all'}
                   </button>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {activeSelectedMedia.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={mediaActionBusy}
-                      onClick={() => void handleShareMediaUris(activeSelectedMedia)}
-                      className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      Share
-                    </button>
-                  )}
-
-                  {mediaSubTab === 0 && activeSelectedMedia.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={mediaActionBusy}
-                        onClick={() => openPhotoCompressModal([...activeSelectedMedia])}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
-                      >
-                        <Minimize2 className="w-3.5 h-3.5" />
-                        <span>Reduce Size</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={mediaActionBusy}
-                        onClick={() => void handleSharePhotosAsPdf()}
-                        className="px-3 py-1.5 rounded-lg border border-[#0F766E]/30 bg-white text-[#0F766E] text-xs font-semibold disabled:opacity-50"
-                      >
-                        {mediaActionBusy ? 'Preparing…' : 'As PDF'}
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={clearMediaSelection}
-                    className="px-2.5 py-1.5 text-xs font-semibold text-[#667085] hover:text-[#0F172A]"
-                  >
-                    Cancel
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={clearMediaSelection}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-[#667085] hover:text-[#0F172A]"
+                >
+                  Cancel
+                </button>
               </div>
             )}
 
@@ -2036,31 +2094,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             resolvedPhotoUrls={Object.fromEntries(
               Object.entries(resolvedUrls).map(([uri, media]) => [uri, media.url])
             )}
-            onOpenDocumentPreview={(url, mimeType, name, mediaUri, folderContext) => {
-              const resolvedFolder: DownloadFolderContext = folderContext ?? {
-                customerName: customer.name.trim() || 'Customer',
-                category: 'Documents',
-              };
-              if (isPdfFile(name, mimeType)) {
-                void getMediaRecord(mediaUri)
-                  .then((record) => {
-                    if (!record) {
-                      flashMediaToast('Could not open this PDF file.');
-                      return;
-                    }
-                    setEditingPdf({
-                      uri: mediaUri,
-                      name,
-                      blob: record.blob,
-                      folderContext: resolvedFolder,
-                    });
-                  })
-                  .catch((err) => {
-                    flashMediaToast(err instanceof Error ? err.message : 'Could not open this PDF file.');
-                  });
-                return;
-              }
-              setDocViewerState({ url, mimeType, name, mediaUri, folderContext: resolvedFolder });
+            onOpenDocumentPreview={(url, mimeType, name, mediaUri, folderContext, playlist) => {
+              void openDocumentEntry(url, mimeType, name, mediaUri, folderContext, playlist).catch(
+                (err) => {
+                  flashMediaToast(
+                    err instanceof Error ? err.message : 'Could not open this document file.'
+                  );
+                }
+              );
             }}
           />
         )}
@@ -2541,15 +2582,40 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
           mimeType={docViewerState.mimeType}
           name={docViewerState.name}
           folderContext={docViewerState.folderContext}
+          playlist={docViewerState.playlist}
+          switching={docSwitching}
+          onSelectPlaylistIndex={
+            docViewerState.playlist
+              ? (nextIdx) =>
+                  void handleSelectDocumentPlaylistIndex(
+                    docViewerState.playlist!,
+                    nextIdx,
+                    docViewerState.folderContext
+                  )
+              : undefined
+          }
           onClose={() => setDocViewerState(null)}
         />
       )}
 
       {editingPdf && (
         <PdfEditorModal
+          key={editingPdf.uri}
           blob={editingPdf.blob}
           fileName={editingPdf.name}
           folderContext={editingPdf.folderContext}
+          playlist={editingPdf.playlist}
+          switching={docSwitching}
+          onSelectPlaylistIndex={
+            editingPdf.playlist
+              ? (nextIdx) =>
+                  void handleSelectDocumentPlaylistIndex(
+                    editingPdf.playlist!,
+                    nextIdx,
+                    editingPdf.folderContext
+                  )
+              : undefined
+          }
           onClose={() => setEditingPdf(null)}
           onSave={async (blob, name, mode) => {
             const current = editingPdf;

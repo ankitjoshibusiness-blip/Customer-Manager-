@@ -84,6 +84,8 @@ import {
   normalizeHex,
   type ColorGradientSpec,
 } from '../utils/pdfColorStudio';
+import { DocumentSwitcherBar } from './DocumentSwitcherBar';
+import type { DocumentPreviewPlaylist } from '../utils/multiDocumentNav';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -172,6 +174,9 @@ type Props = {
   blob: Blob;
   fileName: string;
   folderContext?: DownloadFolderContext;
+  playlist?: DocumentPreviewPlaylist;
+  onSelectPlaylistIndex?: (index: number) => void;
+  switching?: boolean;
   onClose: () => void;
   onSave: (blob: Blob, fileName: string, mode: 'original' | 'new') => Promise<void>;
 };
@@ -292,7 +297,16 @@ function renderTextMarkToPng(
   return { bytes, widthPt, heightPt };
 }
 
-export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, folderContext, onClose, onSave }) => {
+export const PdfEditorModal: React.FC<Props> = ({
+  blob,
+  fileName,
+  folderContext,
+  playlist,
+  onSelectPlaylistIndex,
+  switching = false,
+  onClose,
+  onSave,
+}) => {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pageCount, setPageCount] = useState(0);
@@ -2298,6 +2312,16 @@ export const PdfEditorModal: React.FC<Props> = ({ blob, fileName, folderContext,
           Save as New
         </button>
       </header>
+
+      {playlist && playlist.files.length > 1 && onSelectPlaylistIndex && (
+        <DocumentSwitcherBar
+          docTitle={playlist.docTitle}
+          files={playlist.files}
+          activeIndex={playlist.activeIndex}
+          loading={switching}
+          onSelectIndex={onSelectPlaylistIndex}
+        />
+      )}
 
       <PdfToolsBottomSheet
         open={showEditMenu}
