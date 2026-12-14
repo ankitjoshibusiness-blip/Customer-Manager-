@@ -47,7 +47,17 @@ import { CustomerProfileView } from './components/CustomerProfileView';
 import { ExtraDocsManager } from './components/ExtraDocsManager';
 import { PhoneCallButton } from './components/PhoneCallButton';
 import { CustomerOverviewCard } from './components/CustomerOverviewCard';
+import {
+  StatusDecisionModal,
+  type StatusDecisionRequest,
+} from './components/StatusDecisionModal';
 import { getTaggedApplicantSummary } from './utils/swapApplicant';
+import {
+  buildApprovedCustomerUpdate,
+  buildPendingCustomerUpdate,
+  buildRejectedCustomerUpdate,
+  parseStatusDecisionMeta,
+} from './utils/statusDecision';
 
 type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
@@ -71,6 +81,8 @@ function AppContent() {
   const [exportingZip, setExportingZip] = useState(false);
   const [openCustomerMenuId, setOpenCustomerMenuId] = useState<number | null>(null);
   const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<Customer | null>(null);
+  const [statusDecisionRequest, setStatusDecisionRequest] = useState<StatusDecisionRequest | null>(null);
+  const [statusDecisionBusy, setStatusDecisionBusy] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const lastHomeBackRef = useRef(0);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
@@ -227,8 +239,34 @@ function AppContent() {
   };
 
   const handleStatusChange = async (customer: Customer, status: CustomerStatus) => {
-    const updated = { ...customer, status };
+    if (status === 'Approved' || status === 'Reject') {
+      setStatusDecisionRequest({ customer, targetStatus: status });
+      return;
+    }
+    const updated = buildPendingCustomerUpdate(customer);
     await handleUpdateCustomer(updated);
+  };
+
+  const handleConfirmApproveStatus = async (customer: Customer, approvedAmount: string) => {
+    setStatusDecisionBusy(true);
+    try {
+      const updated = buildApprovedCustomerUpdate(customer, approvedAmount);
+      await handleUpdateCustomer(updated);
+      setStatusDecisionRequest(null);
+    } finally {
+      setStatusDecisionBusy(false);
+    }
+  };
+
+  const handleConfirmRejectStatus = async (customer: Customer, reason: string) => {
+    setStatusDecisionBusy(true);
+    try {
+      const updated = buildRejectedCustomerUpdate(customer, reason);
+      await handleUpdateCustomer(updated);
+      setStatusDecisionRequest(null);
+    } finally {
+      setStatusDecisionBusy(false);
+    }
   };
 
   const handleDeleteCustomer = async (id: number) => {
@@ -466,6 +504,7 @@ function AppContent() {
               }}
               onDelete={() => handleDeleteCustomer(selectedCustomer.id)}
               onCustomerUpdate={handleUpdateCustomer}
+              onRequestStatusChange={handleStatusChange}
             />
           </div>
         ) : (
@@ -604,6 +643,7 @@ function AppContent() {
                     } catch {
                       // ignore
                     }
+                    const decisionMeta = parseStatusDecisionMeta(c.applicationDetails);
                     const avatar = avatarUrls[c.id];
                     const normalizedStatus = normalizeCustomerStatus(c.status);
                     const statusStyle =
@@ -687,6 +727,32 @@ function AppContent() {
                               {c.loanType || t('dash.loanTypeNotSet')}
                             </span>
                           </div>
+
+                          {normalizedStatus === 'Approved' && decisionMeta.approvedLoanAmount && (
+                            <div
+                              data-testid="tile-approved-amount"
+                              className="flex items-center gap-1.5 mt-1 text-xs min-w-0"
+                            >
+                              <span className="font-semibold text-[#047857] whitespace-nowrap">
+                                Approved:
+                              </span>
+                              <span className="font-bold font-mono-nums text-[#047857] truncate">
+                                {formatLoanAmountDisplay(decisionMeta.approvedLoanAmount)}
+                              </span>
+                            </div>
+                          )}
+
+                          {normalizedStatus === 'Reject' && decisionMeta.rejectionReason && (
+                            <div
+                              data-testid="tile-rejection-reason"
+                              className="mt-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] leading-snug text-[#7F1D1D]"
+                            >
+                              <span className="font-bold text-[#B91C1C]">Reason: </span>
+                              <span className="line-clamp-2 break-words">
+                                {decisionMeta.rejectionReason}
+                              </span>
+                            </div>
+                          )}
 
                           {normalizedStatus === 'Approved' && (customerId || loanId) && (
                             <div className="flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-[#475467] mt-1">
@@ -881,6 +947,15 @@ function AppContent() {
           </div>
         </div>
       )}
+
+      {/* Approve Loan Amount / Reject Reason Popup Modal */}
+      <StatusDecisionModal
+        request={statusDecisionRequest}
+        busy={statusDecisionBusy}
+        onCancel={() => setStatusDecisionRequest(null)}
+        onConfirmApprove={handleConfirmApproveStatus}
+        onConfirmReject={handleConfirmRejectStatus}
+      />
 
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
       {!securityPassed && <SecurityGate onUnlocked={() => setSecurityPassed(true)} />}

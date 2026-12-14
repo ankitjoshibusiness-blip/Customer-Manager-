@@ -1,5 +1,6 @@
 import type { Customer } from '../types/customer';
 import { normalizeCustomerStatus } from './customerFilter';
+import { parseStatusDecisionMeta } from './statusDecision';
 
 export interface MonthlyOverviewMetrics {
   year: number;
@@ -93,8 +94,12 @@ export function computeMonthlyOverview(
     const dt = new Date(customer.createdAt);
     if (dt.getFullYear() !== year || dt.getMonth() !== monthIndex) continue;
 
-    const amount = parseLoanAmount(customer.loanAmount);
     const status = normalizeCustomerStatus(customer.status);
+    const decisionMeta = parseStatusDecisionMeta(customer.applicationDetails);
+    const amount =
+      status === 'Approved' && decisionMeta.approvedLoanAmount
+        ? parseLoanAmount(decisionMeta.approvedLoanAmount) || parseLoanAmount(customer.loanAmount)
+        : parseLoanAmount(customer.loanAmount);
 
     if (status === 'Approved') {
       disbursedAmount += amount;

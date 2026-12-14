@@ -111,7 +111,21 @@ export function exportCustomerProfilePdf(customer: Customer): void {
   }
   drawWrappedLine(`Loan Type: ${customer.loanType || '—'}`);
   drawWrappedLine(`Loan Amount: ${customer.loanAmount || '—'}`);
+  if (
+    customer.status === 'Approved' &&
+    typeof details.approvedLoanAmount === 'string' &&
+    details.approvedLoanAmount.trim()
+  ) {
+    drawWrappedLine(`Approved Loan Amount: Rs. ${details.approvedLoanAmount.trim()}`);
+  }
   drawWrappedLine(`Status: ${customer.status}`);
+  if (
+    customer.status === 'Reject' &&
+    typeof details.rejectionReason === 'string' &&
+    details.rejectionReason.trim()
+  ) {
+    drawWrappedLine(`Rejection Reason: ${details.rejectionReason.trim()}`);
+  }
   drawWrappedLine(
     `Created: ${new Date(customer.createdAt).toLocaleDateString('en-GB', {
       day: '2-digit',

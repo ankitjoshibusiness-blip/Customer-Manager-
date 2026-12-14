@@ -167,6 +167,7 @@ interface CustomerProfileViewProps {
   onEdit: () => void;
   onDelete: () => Promise<void>;
   onCustomerUpdate: (updated: Customer) => Promise<void>;
+  onRequestStatusChange?: (customer: Customer, status: CustomerStatus) => Promise<void> | void;
 }
 
 const PROFILE_TABS: Array<{ id: number; labelKey: TranslationKey; icon: typeof ClipboardList }> = [
@@ -186,6 +187,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   onEdit,
   onDelete,
   onCustomerUpdate,
+  onRequestStatusChange,
 }) => {
   const { t } = useLanguage();
   const initialTabLayout = useMemo(
@@ -399,6 +401,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   // Notes state
   const [noteDraft, setNoteDraft] = useState(customer.notes);
   const [noteSavedToast, setNoteSavedToast] = useState('');
+
+  useEffect(() => {
+    setNoteDraft(customer.notes || '');
+  }, [customer.id, customer.notes]);
 
   // Resolved URLs map for idb:// media
   const [resolvedUrls, setResolvedUrls] = useState<
@@ -1397,9 +1403,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
               </h2>
               <select
                 value={customer.status}
-                onChange={(e) =>
-                  onCustomerUpdate({ ...customer, status: e.target.value as CustomerStatus })
-                }
+                onChange={(e) => {
+                  const nextStatus = e.target.value as CustomerStatus;
+                  if (onRequestStatusChange) {
+                    void onRequestStatusChange(customer, nextStatus);
+                  } else {
+                    void onCustomerUpdate({ ...customer, status: nextStatus });
+                  }
+                }}
                 aria-label={`Status for ${taggedApplicant.name || customer.name}`}
                 className={`px-2.5 py-1 rounded-lg border text-xs font-semibold focus:outline-none cursor-pointer shrink-0 ${statusSelectStyle}`}
               >
@@ -1450,6 +1461,14 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             <p className="text-sm sm:text-base font-bold font-mono-nums text-[#0F172A] mt-0.5 truncate">
               {formatLoanAmountDisplay(customer.loanAmount)}
             </p>
+            {normalizedStatus === 'Approved' && details.approvedLoanAmount?.trim() && (
+              <p
+                data-testid="profile-header-approved-amount"
+                className="text-[11px] font-bold font-mono-nums text-[#047857] mt-0.5 truncate"
+              >
+                Approved: {formatLoanAmountDisplay(details.approvedLoanAmount)}
+              </p>
+            )}
           </div>
           <div className="px-3 sm:px-5 py-3 text-center">
             <p className="text-[11px] font-medium text-[#667085]">{t('profile.loanType')}</p>
@@ -1681,6 +1700,23 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                       <ProfileRow label="Total Members at Home" value={details.totalMembers} mono />
                       <ProfileRow label="Loan Type" value={customer.loanType} />
                       <ProfileRow label="Loan Amount" value={formatLoanAmountDisplay(customer.loanAmount)} mono />
+                      {normalizedStatus === 'Approved' && details.approvedLoanAmount?.trim() && (
+                        <ProfileRow
+                          label="Approved Loan Amount"
+                          value={formatLoanAmountDisplay(details.approvedLoanAmount)}
+                          mono
+                          valueClassName="font-bold text-[#047857]"
+                          testId="details-approved-amount"
+                        />
+                      )}
+                      {normalizedStatus === 'Reject' && details.rejectionReason?.trim() && (
+                        <ProfileRow
+                          label="Rejection Reason"
+                          value={details.rejectionReason}
+                          valueClassName="font-semibold text-[#B91C1C]"
+                          testId="details-rejection-reason"
+                        />
+                      )}
                       {normalizedStatus === 'Approved' && (
                         <>
                           <ProfileRow label="Customer ID" value={details.customerId} mono />
@@ -2114,6 +2150,19 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                 <span className="text-xs font-semibold text-[#047857]">{noteSavedToast}</span>
               )}
             </div>
+            {normalizedStatus === 'Reject' && details.rejectionReason?.trim() && (
+              <div
+                data-testid="notes-rejection-reason"
+                className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 space-y-0.5"
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
+                  Rejection Reason
+                </p>
+                <p className="text-xs sm:text-sm font-medium text-[#7F1D1D] break-words">
+                  {details.rejectionReason}
+                </p>
+              </div>
+            )}
             <textarea
               rows={10}
               value={noteDraft}
@@ -2708,12 +2757,15 @@ const ProfileRow: React.FC<{
   label: string;
   value?: string;
   mono?: boolean;
+  valueClassName?: string;
+  testId?: string;
   onCopy?: () => void;
   copied?: boolean;
   callPhone?: string | null;
   callLabel?: string;
-}> = ({ label, value, mono, onCopy, copied, callPhone, callLabel }) => (
+}> = ({ label, value, mono, valueClassName, testId, onCopy, copied, callPhone, callLabel }) => (
   <div
+    data-testid={testId}
     className={`py-2.5 flex gap-3 text-xs sm:text-sm ${
       callPhone && value?.trim() ? 'items-center' : 'items-start'
     }`}
@@ -2721,7 +2773,7 @@ const ProfileRow: React.FC<{
     <span className="w-36 sm:w-48 shrink-0 text-[#667085]">{label}</span>
     <div className="flex-1 min-w-0 flex items-center gap-2">
       <span
-        className={`font-medium text-[#0F172A] break-words ${
+        className={`break-words ${valueClassName || 'font-medium text-[#0F172A]'} ${
           mono ? 'font-mono-nums' : ''
         }`}
       >

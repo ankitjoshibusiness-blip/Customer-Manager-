@@ -67,6 +67,10 @@ export interface ApplicationDetails {
   propertyAddressState?: string;
   propertyAddressPinCode?: string;
   itrStatus?: string;
+  approvedLoanAmount?: string;
+  approvedAt?: number;
+  rejectionReason?: string;
+  rejectedAt?: number;
   documentChecklist?: DocumentChecklistData;
   [key: string]: unknown;
 }
