@@ -3,6 +3,15 @@ import { getTaggedApplicantSummary } from './swapApplicant';
 
 export type CustomerStatusFilter = 'All' | CustomerStatus;
 
+export const DEFAULT_STATUS_FILTER: CustomerStatusFilter = 'Pending';
+
+export const STATUS_FILTER_TABS: CustomerStatusFilter[] = [
+  'Pending',
+  'Approved',
+  'Reject',
+  'All',
+];
+
 export function normalizeCustomerStatus(status: string | undefined): CustomerStatus {
   const s = (status || '').trim().toLowerCase();
   if (s === 'approved') return 'Approved';

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Customer } from '../types/customer';
 import {
+  DEFAULT_STATUS_FILTER,
+  STATUS_FILTER_TABS,
   filterCustomers,
   formatLoanAmountDisplay,
   getCustomerInitials,
@@ -88,4 +90,9 @@ test('formatLoanAmountDisplay formats INR cleanly and handles empty input', () =
   assert.equal(formatLoanAmountDisplay('450000'), '₹4,50,000');
   assert.equal(formatLoanAmountDisplay('12,00,000'), '₹12,00,000');
   assert.equal(formatLoanAmountDisplay(''), 'Amount not set');
+});
+
+test('STATUS_FILTER_TABS orders Pending first, Approved second, Reject second-last, All last, with Pending default', () => {
+  assert.deepEqual(STATUS_FILTER_TABS, ['Pending', 'Approved', 'Reject', 'All']);
+  assert.equal(DEFAULT_STATUS_FILTER, 'Pending');
 });

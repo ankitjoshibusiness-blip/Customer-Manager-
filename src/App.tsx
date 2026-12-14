@@ -25,6 +25,8 @@ import {
 import { exportAllDataAsZip, triggerBackupReplaceDownload } from './services/backup';
 import { appendSecurityLog, loadSecurityPrefs } from './services/security';
 import {
+  DEFAULT_STATUS_FILTER,
+  STATUS_FILTER_TABS,
   filterCustomers,
   formatLoanAmountDisplay,
   getCustomerInitials,
@@ -63,7 +65,7 @@ type ActiveView = 'dashboard' | 'emi' | 'backup' | 'security' | 'extraDocs';
 
 declare global { interface Window { AndroidApp?: { exitApp: () => void } } }
 
-const STATUS_FILTER_OPTIONS: CustomerStatusFilter[] = ['All', 'Pending', 'Approved', 'Reject'];
+const STATUS_FILTER_OPTIONS: CustomerStatusFilter[] = STATUS_FILTER_TABS;
 
 function AppContent() {
   const { language, setLanguage, t } = useLanguage();
@@ -71,7 +73,7 @@ function AppContent() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>('All');
+  const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>(DEFAULT_STATUS_FILTER);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [profileTransition, setProfileTransition] = useState<'enter' | 'back' | null>(null);
@@ -555,7 +557,10 @@ function AppContent() {
               </div>
 
               {/* Interactive Status Filter Controls */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#E4E7EC]">
+              <div
+                data-testid="status-filter-tabs"
+                className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#E4E7EC]"
+              >
                 {STATUS_FILTER_OPTIONS.map((status) => {
                   const active = statusFilter === status;
                   const count =
@@ -578,6 +583,8 @@ function AppContent() {
                     <button
                       key={status}
                       type="button"
+                      data-testid={`status-tab-${status}`}
+                      aria-pressed={active}
                       onClick={() => setStatusFilter(status)}
                       className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         active
