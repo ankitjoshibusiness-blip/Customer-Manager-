@@ -57,7 +57,8 @@ import {
   formatSavedFolderMessage,
   type DownloadFolderContext,
 } from '../utils/customerFolderPath';
-import { FileActionMenu, RenameModal, type FileMenuAction } from './FileActionMenu';
+import { RenameModal, type FileMenuAction } from './FileActionMenu';
+import { RightSideActionDrawer } from './RightSideActionDrawer';
 import {
   normalizeRenamedFilename,
   toggleSelectAllItems,
@@ -72,6 +73,11 @@ import {
   normalizePrimaryApplicantIndex,
 } from '../utils/swapApplicant';
 import { PersonSelectorDropdown, type PersonSelectorOption } from './PersonSelectorDropdown';
+import { TransferDestinationSheet } from './TransferDestinationSheet';
+import type {
+  TransferDestinationOption,
+  TransferScopeTab,
+} from '../utils/transferDestinationHelper';
 
 interface CustomerChecklistProps {
   customer: Customer;
@@ -84,6 +90,8 @@ interface CustomerChecklistProps {
     folderContext?: DownloadFolderContext
   ) => void;
   resolvedPhotoUrls?: Record<string, string>;
+  customerActions?: FileMenuAction[];
+  hideRightDrawer?: boolean;
 }
 
 type BucketType = 'person' | 'property' | 'other';
@@ -116,6 +124,8 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   onCustomerUpdate,
   onOpenDocumentPreview,
   resolvedPhotoUrls,
+  customerActions = [],
+  hideRightDrawer = false,
 }) => {
   const details: ApplicationDetails = useMemo(() => {
     try {
@@ -422,6 +432,88 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     );
     return targets;
   }, [people, workTypes, checklistRoot, additionalOtherDocs]);
+
+  const documentTransferOptions = useMemo((): TransferDestinationOption[] => {
+    const extraData = getExtraDocsData();
+    const list: TransferDestinationOption[] = [];
+
+    documentTargets.forEach((item) => {
+      const value = `${item.bucketName}::${item.key}`;
+      if (item.bucketName === 'propertyDocuments') {
+        const title = item.key.replace(/^property_/, '');
+        list.push({
+          value,
+          title,
+          subtitle: 'Property Documents',
+          groupId: 'propertyDocuments',
+          groupLabel: 'Property Documents',
+          scopeId: 'property_other',
+          kind: 'property_doc',
+          searchText: item.label,
+        });
+      } else if (item.bucketName === 'otherDocuments') {
+        const title = item.key.replace(/^custom_/, '');
+        list.push({
+          value,
+          title,
+          subtitle: 'Other Documents',
+          groupId: 'otherDocuments',
+          groupLabel: 'Other Documents',
+          scopeId: 'property_other',
+          kind: 'other_doc',
+          searchText: item.label,
+        });
+      } else {
+        const parts = item.label.split(' · ');
+        const personLabel = parts[0] || 'Applicant';
+        const categoryLabel = parts[1] || 'Documents';
+        const docTitle = parts.slice(2).join(' · ') || item.key;
+        list.push({
+          value,
+          title: docTitle,
+          subtitle: `${personLabel} · ${categoryLabel}`,
+          groupId: item.bucketName,
+          groupLabel: personLabel,
+          scopeId: 'people',
+          kind: 'person_doc',
+          searchText: item.label,
+        });
+      }
+    });
+
+    list.push({
+      value: '__extraDocs::__root__',
+      title: 'All Extra Documents',
+      subtitle: 'Extra Docs library',
+      groupId: 'extraDocs',
+      groupLabel: 'Extra Documents',
+      scopeId: 'extra',
+      kind: 'extra_doc',
+      searchText: 'Extra Documents All Documents',
+    });
+
+    extraData.folders.forEach((folder) => {
+      list.push({
+        value: `__extraDocs::${folder.id}`,
+        title: folder.name,
+        subtitle: 'Extra Documents folder',
+        groupId: 'extraDocs',
+        groupLabel: 'Extra Documents',
+        scopeId: 'extra',
+        kind: 'extra_doc',
+        searchText: `Extra Documents ${folder.name}`,
+      });
+    });
+
+    return list;
+  }, [documentTargets, transferOpen]);
+
+  const documentTransferScopes: TransferScopeTab[] = [
+    { id: 'all', label: 'All' },
+    { id: 'people', label: 'People' },
+    { id: 'property_other', label: 'Property & Other' },
+    { id: 'extra', label: 'Extra Docs' },
+  ];
 
   const buildDocFolderContext = (
     bucketType: BucketType,
@@ -1248,6 +1340,171 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const slotSelectionActive = slotSelectionMode || selectedSlots.length > 0;
   const modalSelectionActive = modalSelectionMode || selectedModalIndices.length > 0;
 
+  const modalDrawerActions: FileMenuAction[] = activeFiles.length > 0
+    ? [
+        {
+          id: 'modal-toggle-select',
+          label: modalSelectionActive ? 'Exit selection' : 'Select files',
+          icon: <CheckSquare className="w-4 h-4" />,
+          onClick: () => {
+            if (modalSelectionActive) {
+              setModalSelectionMode(false);
+              setSelectedModalIndices([]);
+            } else {
+              setModalSelectionMode(true);
+            }
+          },
+        },
+        ...(selectedModalIndices.length > 0
+          ? [
+              {
+                id: 'modal-share',
+                label: `Share (${selectedModalIndices.length})`,
+                icon: <Share2 className="w-4 h-4" />,
+                dividerBefore: true,
+                disabled: Boolean(sharingUri),
+                onClick: () =>
+                  void shareMultipleDocuments(
+                    selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
+                    activeDocTitle
+                  ),
+              },
+              ...(selectedModalIndices.length === 1 && activeFiles[selectedModalIndices[0]]
+                ? [
+                    ...(isPdfFile(activeFiles[selectedModalIndices[0]].name)
+                      ? [
+                          {
+                            id: 'modal-edit-pdf',
+                            label: 'Edit PDF',
+                            icon: <FileText className="w-4 h-4" />,
+                            onClick: () => {
+                              const idx = selectedModalIndices[0];
+                              const f = activeFiles[idx];
+                              if (f) {
+                                void openPdfEditorForDoc(
+                                  f,
+                                  activeBucketType,
+                                  activeDocKey,
+                                  idx,
+                                  activeDocTitle
+                                );
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'modal-rename',
+                      label: 'Rename',
+                      icon: <Pencil className="w-4 h-4" />,
+                      onClick: () => {
+                        const idx = selectedModalIndices[0];
+                        const f = activeFiles[idx];
+                        if (f) {
+                          setRenameTarget({
+                            bucketType: activeBucketType,
+                            docKey: activeDocKey,
+                            fileIndex: idx,
+                            currentName: f.name,
+                          });
+                        }
+                      },
+                    },
+                    {
+                      id: 'modal-download',
+                      label: 'Download',
+                      icon: <Download className="w-4 h-4" />,
+                      onClick: () => {
+                        const f = activeFiles[selectedModalIndices[0]];
+                        if (f) {
+                          void downloadStoredDocument(
+                            f,
+                            activeBucketType,
+                            activeDocTitle
+                          );
+                        }
+                      },
+                    },
+                    ...(/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) &&
+                    !isMaskedAadhaarFile(activeFiles[selectedModalIndices[0]])
+                      ? [
+                          {
+                            id: 'modal-mask',
+                            label: 'Mask Aadhaar',
+                            icon: <ShieldCheck className="w-4 h-4" />,
+                            onClick: async () => {
+                              const f = activeFiles[selectedModalIndices[0]];
+                              if (!f) return;
+                              const resolved = await resolveMediaUrl(f.uri);
+                              if (resolved) setAadhaarMaskFile({ url: resolved.url, name: f.name });
+                              else setActionError('Could not open this Aadhaar file for masking.');
+                            },
+                          },
+                        ]
+                      : []),
+                  ]
+                : [
+                    {
+                      id: 'modal-download-multi',
+                      label: 'Download selected',
+                      icon: <Download className="w-4 h-4" />,
+                      onClick: () =>
+                        void downloadMultipleStoredDocuments(
+                          selectedModalIndices
+                            .map((idx) => activeFiles[idx])
+                            .filter(Boolean)
+                            .map((file) => ({
+                              file,
+                              bucketType: activeBucketType,
+                              docTitle: activeDocTitle,
+                            }))
+                        ),
+                    },
+                  ]),
+              {
+                id: 'modal-copy',
+                label: 'Copy',
+                icon: <Copy className="w-4 h-4" />,
+                onClick: () =>
+                  openTransferDialog(
+                    {
+                      bucketType: activeBucketType,
+                      docKey: activeDocKey,
+                      docTitle: activeDocTitle,
+                      indices: selectedModalIndices,
+                    },
+                    'copy'
+                  ),
+              },
+              {
+                id: 'modal-move',
+                label: 'Move',
+                icon: <Move className="w-4 h-4" />,
+                onClick: () =>
+                  openTransferDialog(
+                    {
+                      bucketType: activeBucketType,
+                      docKey: activeDocKey,
+                      docTitle: activeDocTitle,
+                      indices: selectedModalIndices,
+                    },
+                    'move'
+                  ),
+              },
+              {
+                id: 'modal-delete',
+                label: 'Delete selected',
+                icon: <Trash2 className="w-4 h-4" />,
+                danger: true,
+                dividerBefore: true,
+                onClick: () =>
+                  void handleDeleteIndices(activeBucketType, activeDocKey, selectedModalIndices),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -1257,16 +1514,9 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             Track required documents · Hold any uploaded tile to select
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-xs font-bold text-[#0F766E] tabular-nums">
-            {people.length} {people.length === 1 ? 'Person' : 'People'}
-          </span>
-          <FileActionMenu
-            ariaLabel="Documents section menu"
-            buttonClassName="p-2 rounded-xl bg-white border border-[#E4E7EC] hover:bg-[#F7F8FA] text-[#344054]"
-            actions={documentsMainMenuActions}
-          />
-        </div>
+        <span className="text-xs font-bold text-[#0F766E] tabular-nums shrink-0">
+          {people.length} {people.length === 1 ? 'Person' : 'People'}
+        </span>
       </div>
 
       {/* Person Switcher Dropdown */}
@@ -1310,9 +1560,12 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       )}
 
-      {/* Multi-Select Action Bar for Checklist Documents */}
+      {/* Sticky Multi-Select Action Bar for Checklist Documents */}
       {slotSelectionActive && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2 animate-switch-pop">
+        <div
+          data-testid="docs-selection-bar"
+          className="sticky top-[62px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA]/95 backdrop-blur-md px-3 py-2 shadow-sm animate-switch-pop"
+        >
           <span className="text-xs font-bold text-[#0F172A] tabular-nums">
             {selectedSlots.length} selected
           </span>
@@ -1328,7 +1581,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       `${customer.name} Documents`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 transition-colors"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>Share</span>
@@ -1336,7 +1589,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleDeleteSelectedSlots()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#FECACA] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete</span>
@@ -1346,7 +1599,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             <button
               type="button"
               onClick={clearSlotSelection}
-              className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white"
+              className="rounded-lg px-2 py-1.5 text-xs font-semibold text-[#475467] hover:bg-white transition-colors"
             >
               Cancel
             </button>
@@ -1443,47 +1696,47 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     files.length > 0
                   );
                   return (
-                    <ChecklistRow
-                      key={key}
-                      title={doc}
-                      uploadedCount={files.length}
-                      pdfSizeLabel={getPdfSizeLabelForFiles(files)}
-                      selectionActive={slotSelectionActive}
-                      selected={isSelected}
-                      longPress={lp}
-                      onAdd={() => openActions(doc, key, 'property', files.length > 0)}
-                      onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                      onView={() => void openDocumentFromTile(key, 'property', doc)}
-                    />
-                  );
-                })}
-                {additionalOtherDocs.map((doc) => {
-                  const key = `custom_${doc}`;
-                  const slotId = `other::${key}`;
-                  const files = getBucketFiles(getBucket('other'), key);
-                  const isSelected = selectedSlots.includes(slotId);
-                  const lp = slotLongPress.bind(
-                    () => {
-                      setSlotSelectionMode(true);
-                      setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
-                    },
-                    files.length > 0
-                  );
-                  return (
-                    <ChecklistRow
-                      key={key}
-                      title={doc}
-                      uploadedCount={files.length}
-                      pdfSizeLabel={getPdfSizeLabelForFiles(files)}
-                      selectionActive={slotSelectionActive}
-                      selected={isSelected}
-                      longPress={lp}
-                      onAdd={() => openActions(doc, key, 'other', files.length > 0)}
-                      onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
-                      onView={() => void openDocumentFromTile(key, 'other', doc)}
-                    />
-                  );
-                })}
+                      <ChecklistRow
+                        key={key}
+                        title={doc}
+                        uploadedCount={files.length}
+                        pdfSizeLabel={getPdfSizeLabelForFiles(files)}
+                        selectionActive={slotSelectionActive}
+                        selected={isSelected}
+                        longPress={lp}
+                        onAdd={() => openActions(doc, key, 'property', files.length > 0)}
+                        onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
+                        onView={() => void openDocumentFromTile(key, 'property', doc)}
+                      />
+                    );
+                  })}
+                  {additionalOtherDocs.map((doc) => {
+                    const key = `custom_${doc}`;
+                    const slotId = `other::${key}`;
+                    const files = getBucketFiles(getBucket('other'), key);
+                    const isSelected = selectedSlots.includes(slotId);
+                    const lp = slotLongPress.bind(
+                      () => {
+                        setSlotSelectionMode(true);
+                        setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                      },
+                      files.length > 0
+                    );
+                    return (
+                      <ChecklistRow
+                        key={key}
+                        title={doc}
+                        uploadedCount={files.length}
+                        pdfSizeLabel={getPdfSizeLabelForFiles(files)}
+                        selectionActive={slotSelectionActive}
+                        selected={isSelected}
+                        longPress={lp}
+                        onAdd={() => openActions(doc, key, 'other', files.length > 0)}
+                        onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
+                        onView={() => void openDocumentFromTile(key, 'other', doc)}
+                      />
+                    );
+                  })}
               </div>
 
               <button
@@ -1781,162 +2034,11 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       {activeFiles.length} FILES
                     </span>
                   )}
-                  {activeFiles.length > 0 && (
-                    <FileActionMenu
-                      ariaLabel="Uploaded files menu"
-                      buttonClassName="p-1.5 rounded-lg bg-[#F8FAFC] border border-[#E4E7EC] text-[#344054] hover:bg-[#F2F4F7]"
-                      actions={[
-                        {
-                          id: 'modal-toggle-select',
-                          label: modalSelectionActive ? 'Exit selection' : 'Select files',
-                          icon: <CheckSquare className="w-4 h-4" />,
-                          onClick: () => {
-                            if (modalSelectionActive) {
-                              setModalSelectionMode(false);
-                              setSelectedModalIndices([]);
-                            } else {
-                              setModalSelectionMode(true);
-                            }
-                          },
-                        },
-                        ...(selectedModalIndices.length > 0
-                          ? [
-                              {
-                                id: 'modal-share',
-                                label: `Share (${selectedModalIndices.length})`,
-                                icon: <Share2 className="w-4 h-4" />,
-                                dividerBefore: true,
-                                disabled: Boolean(sharingUri),
-                                onClick: () =>
-                                  void shareMultipleDocuments(
-                                    selectedModalIndices.map((idx) => activeFiles[idx]).filter(Boolean),
-                                    activeDocTitle
-                                  ),
-                              },
-                              ...(selectedModalIndices.length === 1 && activeFiles[selectedModalIndices[0]]
-                                ? [
-                                    ...(isPdfFile(activeFiles[selectedModalIndices[0]].name)
-                                      ? [
-                                          {
-                                            id: 'modal-edit-pdf',
-                                            label: 'Edit PDF',
-                                            icon: <FileText className="w-4 h-4" />,
-                                            onClick: () => {
-                                              const idx = selectedModalIndices[0];
-                                              const f = activeFiles[idx];
-                                              if (f) {
-                                                void openPdfEditorForDoc(
-                                                  f,
-                                                  activeBucketType,
-                                                  activeDocKey,
-                                                  idx,
-                                                  activeDocTitle
-                                                );
-                                              }
-                                            },
-                                          },
-                                        ]
-                                      : []),
-                                    {
-                                      id: 'modal-rename',
-                                      label: 'Rename',
-                                      icon: <Pencil className="w-4 h-4" />,
-                                      onClick: () => {
-                                        const idx = selectedModalIndices[0];
-                                        const f = activeFiles[idx];
-                                        if (f) {
-                                          setRenameTarget({
-                                            bucketType: activeBucketType,
-                                            docKey: activeDocKey,
-                                            fileIndex: idx,
-                                            currentName: f.name,
-                                          });
-                                        }
-                                      },
-                                    },
-                                    {
-                                      id: 'modal-download',
-                                      label: 'Download',
-                                      icon: <Download className="w-4 h-4" />,
-                                      onClick: () => {
-                                        const f = activeFiles[selectedModalIndices[0]];
-                                        if (f) {
-                                          void downloadStoredDocument(
-                                            f,
-                                            activeBucketType,
-                                            activeDocTitle
-                                          );
-                                        }
-                                      },
-                                    },
-                                    ...(/aadhaar|aadhar/i.test(activeDocTitle + ' ' + activeDocKey) &&
-                                    !isMaskedAadhaarFile(activeFiles[selectedModalIndices[0]])
-                                      ? [
-                                          {
-                                            id: 'modal-mask',
-                                            label: 'Mask Aadhaar',
-                                            icon: <ShieldCheck className="w-4 h-4" />,
-                                            onClick: async () => {
-                                              const f = activeFiles[selectedModalIndices[0]];
-                                              if (!f) return;
-                                              const resolved = await resolveMediaUrl(f.uri);
-                                              if (resolved) setAadhaarMaskFile({ url: resolved.url, name: f.name });
-                                              else setActionError('Could not open this Aadhaar file for masking.');
-                                            },
-                                          },
-                                        ]
-                                      : []),
-                                  ]
-                                : []),
-                              {
-                                id: 'modal-copy',
-                                label: 'Copy selected',
-                                icon: <Copy className="w-4 h-4" />,
-                                onClick: () =>
-                                  openTransferDialog(
-                                    {
-                                      bucketType: activeBucketType,
-                                      docKey: activeDocKey,
-                                      docTitle: activeDocTitle,
-                                      indices: selectedModalIndices,
-                                    },
-                                    'copy'
-                                  ),
-                              },
-                              {
-                                id: 'modal-move',
-                                label: 'Move selected',
-                                icon: <Move className="w-4 h-4" />,
-                                onClick: () =>
-                                  openTransferDialog(
-                                    {
-                                      bucketType: activeBucketType,
-                                      docKey: activeDocKey,
-                                      docTitle: activeDocTitle,
-                                      indices: selectedModalIndices,
-                                    },
-                                    'move'
-                                  ),
-                              },
-                              {
-                                id: 'modal-delete',
-                                label: 'Delete selected',
-                                icon: <Trash2 className="w-4 h-4" />,
-                                danger: true,
-                                dividerBefore: true,
-                                onClick: () =>
-                                  void handleDeleteIndices(activeBucketType, activeDocKey, selectedModalIndices),
-                              },
-                            ]
-                          : []),
-                      ]}
-                    />
-                  )}
                 </div>
               </div>
 
               {modalSelectionActive && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-3 py-2 animate-switch-pop">
+                <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA]/95 backdrop-blur-md px-3 py-2 shadow-xs animate-switch-pop">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-[#0F172A] tabular-nums">
                       {selectedModalIndices.length} selected
@@ -2104,89 +2206,28 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </div>
       )}
 
-      {/* Copy / Move Document Dialog */}
-      {transferOpen && transferSource && (
-        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 animate-modal-backdrop">
-          <div className="w-full max-w-sm rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-xl space-y-3.5 animate-modal-pop">
-            <h3 className="text-base font-bold text-[#0F172A]">
-              {transferMode === 'copy' ? 'Copy' : 'Move'}{' '}
-              {transferSource.indices.length > 1
-                ? `${transferSource.indices.length} Documents`
-                : 'Document'}
-            </h3>
-            <p className="text-xs text-[#667085]">
-              Choose any destination folder for this customer or Extra Documents.
-            </p>
-            <select
-              value={transferTarget}
-              onChange={(e) => setTransferTarget(e.target.value)}
-              className="w-full rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] px-3 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-            >
-              <option value="">Select destination folder</option>
-              <optgroup label="Customer document folders">
-                {documentTargets.map((item) => {
-                  const value = `${item.bucketName}::${item.key}`;
-                  const sourceBucket = getBucketName(transferSource.bucketType);
-                  return value !== `${sourceBucket}::${transferSource.docKey}` ? (
-                    <option key={value} value={value}>
-                      {item.label}
-                    </option>
-                  ) : null;
-                })}
-              </optgroup>
-              <optgroup label="Extra Documents">
-                <option value="__extraDocs::__root__">Extra Documents · All Documents</option>
-                {getExtraDocsData().folders.map((folder) => (
-                  <option key={folder.id} value={`__extraDocs::${folder.id}`}>
-                    Extra Documents · {folder.name}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setTransferMode('copy')}
-                className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                  transferMode === 'copy'
-                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
-                    : 'border-[#E4E7EC] text-[#475467]'
-                }`}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                onClick={() => setTransferMode('move')}
-                className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                  transferMode === 'move'
-                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
-                    : 'border-[#E4E7EC] text-[#475467]'
-                }`}
-              >
-                Move
-              </button>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTransferOpen(false)}
-                className="rounded-xl px-3.5 py-2 text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!transferTarget || busyUpload}
-                onClick={() => void handleTransferToFolder()}
-                className="rounded-xl bg-[#0F766E] hover:bg-[#115E59] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-              >
-                {busyUpload ? 'Working…' : 'Continue'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Redesigned Copy / Move Document Sheet */}
+      <TransferDestinationSheet
+        open={Boolean(transferOpen && transferSource)}
+        mode={transferMode}
+        onModeChange={setTransferMode}
+        itemCount={transferSource?.indices.length || 1}
+        itemNounSingular="Document"
+        itemNounPlural="Documents"
+        sourceLabel={transferSource?.docTitle}
+        options={documentTransferOptions}
+        scopes={documentTransferScopes}
+        excludedValue={
+          transferSource
+            ? `${getBucketName(transferSource.bucketType)}::${transferSource.docKey}`
+            : undefined
+        }
+        selectedValue={transferTarget}
+        onSelectValue={setTransferTarget}
+        busy={busyUpload}
+        onCancel={() => setTransferOpen(false)}
+        onConfirm={handleTransferToFolder}
+      />
 
       {/* Rename Document Modal */}
       {renameTarget && (
@@ -2239,6 +2280,18 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
           docTitle={activeDocTitle}
           onClose={() => setScannerOpen(false)}
           onSavePdf={handleScannerPdfSaved}
+        />
+      )}
+
+      {/* Collapsible Right-Side Action Navigation Menu */}
+      {!hideRightDrawer && !editingPdf && !aadhaarMaskFile && !scannerOpen && !transferOpen && (
+        <RightSideActionDrawer
+          title={actionOpen ? activeDocTitle || 'Manage Documents' : 'Document Actions'}
+          defaultHint={actionOpen ? 'Hold any file to select' : 'Hold any uploaded tile to select'}
+          selectedCount={actionOpen ? selectedModalIndices.length : selectedSlots.length}
+          actions={actionOpen ? modalDrawerActions : documentsMainMenuActions}
+          secondaryActions={actionOpen ? [] : customerActions}
+          secondaryLabel={customer.name}
         />
       )}
     </div>

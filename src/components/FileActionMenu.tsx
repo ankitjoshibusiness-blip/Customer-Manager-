@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MoreVertical, X } from 'lucide-react';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 
@@ -16,36 +17,111 @@ interface FileActionMenuProps {
   ariaLabel: string;
   actions: FileMenuAction[];
   buttonClassName?: string;
+  menuTitle?: string;
+  testId?: string;
+  align?: 'right' | 'left';
 }
+
+interface MenuPosition {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+  openUpward: boolean;
+}
+
+const MENU_WIDTH = 224; // w-56
+const VIEWPORT_PADDING = 12;
 
 export const FileActionMenu: React.FC<FileActionMenuProps> = ({
   ariaLabel,
   actions,
   buttonClassName,
+  menuTitle,
+  testId,
+  align = 'right',
 }) => {
   const [open, setOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const computePosition = (): MenuPosition | null => {
+    const btn = buttonRef.current;
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const effectiveWidth = Math.min(MENU_WIDTH, vw - VIEWPORT_PADDING * 2);
+
+    const preferredLeft = align === 'left' ? rect.left : rect.right - effectiveWidth;
+    const clampedLeft = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(preferredLeft, vw - effectiveWidth - VIEWPORT_PADDING)
+    );
+
+    const bottomClearance = vw < 768 ? 84 : 20; // keep clear of mobile bottom navigation bar
+    const topClearance = 16;
+    const estimatedHeight = Math.min(420, actions.length * 44 + (menuTitle ? 38 : 16));
+    const spaceBelow = vh - rect.bottom - bottomClearance - 6;
+    const spaceAbove = rect.top - topClearance - 6;
+    const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+
+    if (openUpward) {
+      return {
+        left: clampedLeft,
+        bottom: Math.max(bottomClearance, vh - rect.top + 6),
+        maxHeight: Math.max(180, Math.min(420, Math.floor(spaceAbove))),
+        openUpward: true,
+      };
+    }
+    return {
+      left: clampedLeft,
+      top: Math.max(topClearance, rect.bottom + 6),
+      maxHeight: Math.max(180, Math.min(420, Math.floor(spaceBelow))),
+      openUpward: false,
+    };
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPos(null);
+      return;
+    }
+    setMenuPos(computePosition());
+  }, [open, actions.length, menuTitle, align]);
 
   useEffect(() => {
     if (!open) return;
     const handleOutside = (event: MouseEvent | TouchEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node;
+      if (
+        buttonRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
     };
+    const handleViewportChange = () => {
+      setMenuPos(computePosition());
+    };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
     window.addEventListener('keydown', handleEscape);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);
       window.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
     };
-  }, [open]);
+  }, [open, actions.length, menuTitle, align]);
 
   useBackHandler(
     BACK_PRIORITY.DROPDOWN,
@@ -58,70 +134,92 @@ export const FileActionMenu: React.FC<FileActionMenuProps> = ({
 
   const toggleMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    if (!open && containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const estimatedMenuHeight = Math.min(300, actions.length * 36 + 24);
-      const safeBottomSpace = window.innerHeight - rect.bottom - 72; // leave clearance above mobile bottom nav
-      setOpenUpward(safeBottomSpace < estimatedMenuHeight && rect.top > estimatedMenuHeight);
-    }
     setOpen((prev) => !prev);
   };
 
+  const menuPortal =
+    open && menuPos && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            data-no-longpress="true"
+            onClick={(event) => event.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: `${menuPos.left}px`,
+              top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
+              bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
+              width: `${Math.min(MENU_WIDTH, window.innerWidth - VIEWPORT_PADDING * 2)}px`,
+              maxHeight: `${menuPos.maxHeight}px`,
+            }}
+            className={`z-[94] overflow-y-auto rounded-2xl border border-[#E4E7EC] bg-white p-1.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] ring-1 ring-black/[0.04] animate-menu-pop ${
+              menuPos.openUpward ? 'origin-bottom' : 'origin-top'
+            }`}
+          >
+            {menuTitle && (
+              <div className="px-2.5 pt-1.5 pb-2 mb-1 border-b border-[#F2F4F7]">
+                <p className="text-[11px] font-semibold text-[#667085] truncate">{menuTitle}</p>
+              </div>
+            )}
+            {actions.map((action) => (
+              <React.Fragment key={action.id}>
+                {action.dividerBefore && <div className="my-1.5 border-t border-[#F2F4F7]" />}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={action.disabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    action.onClick();
+                  }}
+                  className={`w-full min-h-[40px] flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-semibold transition-colors disabled:opacity-40 ${
+                    action.danger
+                      ? 'text-[#B91C1C] hover:bg-[#FEF2F2]'
+                      : 'text-[#0F172A] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                      action.danger
+                        ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                        : 'bg-[#F0FDFA] text-[#0F766E]'
+                    }`}
+                  >
+                    {action.icon}
+                  </span>
+                  <span className="truncate">{action.label}</span>
+                </button>
+              </React.Fragment>
+            ))}
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <div
-      ref={containerRef}
       data-no-longpress="true"
       className="relative shrink-0"
       onClick={(event) => event.stopPropagation()}
     >
       <button
+        ref={buttonRef}
         type="button"
+        data-testid={testId}
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={toggleMenu}
         className={
           buttonClassName ||
-          'p-1.5 rounded-lg text-[#475467] hover:bg-[#F2F4F7] hover:text-[#0F172A] transition-colors'
+          'min-h-[38px] min-w-[38px] p-2 rounded-xl text-[#475467] hover:bg-[#F2F4F7] hover:text-[#0F172A] flex items-center justify-center transition-colors'
         }
       >
         <MoreVertical className="w-4 h-4" />
       </button>
-
-      {open && (
-        <div
-          role="menu"
-          className={`absolute right-0 z-[85] w-48 max-h-72 overflow-y-auto rounded-xl border border-[#E4E7EC] bg-white p-1.5 shadow-xl animate-menu-pop ${
-            openUpward ? 'bottom-full mb-1.5 origin-bottom-right' : 'top-full mt-1.5 origin-top-right'
-          }`}
-        >
-          {actions.map((action) => (
-            <React.Fragment key={action.id}>
-              {action.dividerBefore && <div className="my-1 border-t border-[#F2F4F7]" />}
-              <button
-                type="button"
-                role="menuitem"
-                disabled={action.disabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setOpen(false);
-                  action.onClick();
-                }}
-                className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors disabled:opacity-40 ${
-                  action.danger
-                    ? 'text-[#B91C1C] hover:bg-[#FEF2F2]'
-                    : 'text-[#0F172A] hover:bg-[#F8FAFC]'
-                }`}
-              >
-                <span className={action.danger ? 'text-[#B91C1C]' : 'text-[#0F766E]'}>
-                  {action.icon}
-                </span>
-                <span className="truncate">{action.label}</span>
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {menuPortal}
     </div>
   );
 };
