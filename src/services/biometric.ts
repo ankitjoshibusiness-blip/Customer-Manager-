@@ -31,6 +31,7 @@ export interface BiometricEnrollResult {
 export interface BiometricVerifyResult {
   ok: boolean;
   error?: string;
+  errorCode?: number;
 }
 
 function randomBytes(length: number): Uint8Array<ArrayBuffer> {
@@ -117,7 +118,7 @@ function invokeAndroidBiometricPrompt(title: string, subtitle: string): Promise<
       if (!check.matched) return;
       settled = true;
       cleanup();
-      resolve({ ok: check.ok, error: check.error });
+      resolve({ ok: check.ok, error: check.error, errorCode: check.errorCode });
     };
 
     const timerId = window.setTimeout(() => {
@@ -201,6 +202,28 @@ export async function verifyFingerprint(
   mode: BiometricMode
 ): Promise<BiometricVerifyResult> {
   if (mode === 'android') {
+    if (!window.AndroidBiometric?.authenticate) {
+      return {
+        ok: false,
+        errorCode: 12,
+        error: 'Android fingerprint bridge is not available.',
+      };
+    }
+    try {
+      if (typeof window.AndroidBiometric.isAvailable === 'function' && !window.AndroidBiometric.isAvailable()) {
+        return {
+          ok: false,
+          errorCode: 11,
+          error: 'No fingerprint enrolled on this device. Unlock with PIN or Pattern.',
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        errorCode: 1,
+        error: 'Fingerprint sensor is currently unavailable. Unlock with PIN or Pattern.',
+      };
+    }
     return invokeAndroidBiometricPrompt('Unlock CUBE', 'Verify with your fingerprint');
   }
 

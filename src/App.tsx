@@ -90,6 +90,7 @@ function AppContent() {
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   const lastActivityRef = useRef<number>(Date.now());
+  const handleSecurityUnlocked = useCallback(() => setSecurityPassed(true), []);
 
   const loadCustomers = useCallback(async () => {
     await seedDemoCustomerIfNeeded();
@@ -965,7 +966,7 @@ function AppContent() {
       />
 
       {/* Security Gate Overlay (keeps workspace state mounted beneath lock screen) */}
-      {!securityPassed && <SecurityGate onUnlocked={() => setSecurityPassed(true)} />}
+      {!securityPassed && <SecurityGate onUnlocked={handleSecurityUnlocked} />}
     </div>
   );
 }

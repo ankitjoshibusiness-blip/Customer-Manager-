@@ -1044,58 +1044,75 @@ jobs:
                   @JavascriptInterface
                   fun authenticate(requestId: String, title: String, subtitle: String) {
                       runOnUiThread {
-                          try {
-                              val executor = ContextCompat.getMainExecutor(this@MainActivity)
-                              val sendResult = { success: Boolean, errMsg: String? ->
-                                  val payload = JSONObject().apply {
-                                      put("requestId", requestId)
-                                      put("success", success)
-                                      if (!errMsg.isNullOrBlank()) put("error", errMsg)
-                                  }.toString()
+                          val sendResult = { success: Boolean, errMsg: String?, errorCode: Int? ->
+                              val payload = JSONObject().apply {
+                                  put("requestId", requestId)
+                                  put("success", success)
+                                  if (errorCode != null) put("errorCode", errorCode)
+                                  if (!errMsg.isNullOrBlank()) put("error", errMsg)
+                              }.toString()
+                              if (::webView.isInitialized) {
                                   webView.evaluateJavascript(
                                       "window.__cubeBiometricResult && window.__cubeBiometricResult($payload);",
                                       null
                                   )
                               }
-                              val prompt = BiometricPrompt(
-                                  this@MainActivity,
-                                  executor,
-                                  object : BiometricPrompt.AuthenticationCallback() {
-                                      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                                          super.onAuthenticationSucceeded(result)
-                                          sendResult(true, null)
-                                      }
+                          }
 
-                                      override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                                          super.onAuthenticationError(errorCode, errString)
-                                          sendResult(false, errString.toString())
-                                      }
+                          val launchPrompt = {
+                              try {
+                                  val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                                  val prompt = BiometricPrompt(
+                                      this@MainActivity,
+                                      executor,
+                                      object : BiometricPrompt.AuthenticationCallback() {
+                                          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                              super.onAuthenticationSucceeded(result)
+                                              sendResult(true, null, null)
+                                          }
 
-                                      override fun onAuthenticationFailed() {
-                                          super.onAuthenticationFailed()
+                                          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                              super.onAuthenticationError(errorCode, errString)
+                                              sendResult(false, errString.toString(), errorCode)
+                                          }
+
+                                          override fun onAuthenticationFailed() {
+                                              super.onAuthenticationFailed()
+                                          }
                                       }
-                                  }
-                              )
-                              val info = BiometricPrompt.PromptInfo.Builder()
-                                  .setTitle(title.ifBlank { "Unlock CUBE" })
-                                  .setSubtitle(subtitle.ifBlank { "Verify with your fingerprint" })
-                                  .setNegativeButtonText("Use PIN / Pattern")
-                                  .setAllowedAuthenticators(
-                                      BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                                          BiometricManager.Authenticators.BIOMETRIC_WEAK
                                   )
-                                  .build()
-                              prompt.authenticate(info)
+                                  val info = BiometricPrompt.PromptInfo.Builder()
+                                      .setTitle(title.ifBlank { "Unlock CUBE" })
+                                      .setSubtitle(subtitle.ifBlank { "Verify with your fingerprint" })
+                                      .setNegativeButtonText("Use PIN / Pattern")
+                                      .setAllowedAuthenticators(
+                                          BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                              BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                      )
+                                      .build()
+                                  prompt.authenticate(info)
+                              } catch (e: Throwable) {
+                                  sendResult(false, e.message ?: "Biometric prompt failed", null)
+                              }
+                          }
+
+                          try {
+                              if (isFinishing || isDestroyed) {
+                                  sendResult(false, "Activity is not active", null)
+                                  return@runOnUiThread
+                              }
+                              val decor = window?.decorView
+                              if (decor != null) {
+                                  if (hasWindowFocus()) {
+                                      decor.post { launchPrompt() }
+                                  } else {
+                                      decor.postDelayed({ launchPrompt() }, 250L)
+                                  }
+                              } else {
+                                  launchPrompt()
+                              }
                           } catch (e: Throwable) {
-                              val payload = JSONObject().apply {
-                                  put("requestId", requestId)
-                                  put("success", false)
-                                  put("error", e.message ?: "Biometric prompt failed")
-                              }.toString()
-                              webView.evaluateJavascript(
-                                  "window.__cubeBiometricResult && window.__cubeBiometricResult($payload);",
-                                  null
-                              )
+                              sendResult(false, e.message ?: "Biometric prompt failed", null)
                           }
                       }
                   }

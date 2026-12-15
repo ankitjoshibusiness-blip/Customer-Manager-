@@ -11,6 +11,18 @@ export interface BiometricCallbackPayload {
   requestId: string;
   success: boolean;
   error?: string;
+  errorCode?: number;
+}
+
+export type UnlockScreenView = 'fingerprint' | 'credential';
+
+export interface BiometricUnlockPrefsSnapshot {
+  configured: boolean;
+  biometricEnabled: boolean;
+  biometricMode: BiometricMode;
+  biometricCredentialId?: string;
+  biometricAutoPrompt?: boolean;
+  lockUntil: number;
 }
 
 /**
@@ -91,12 +103,107 @@ export function resolveBiometricAvailability(flags: {
 }
 
 /**
+ * Returns true when fingerprint unlock has been actively set up for the current user.
+ */
+export function isFingerprintUnlockConfigured(prefs: {
+  biometricEnabled: boolean;
+  biometricMode: BiometricMode;
+  biometricCredentialId?: string;
+}): boolean {
+  if (!prefs.biometricEnabled || prefs.biometricMode === 'none') {
+    return false;
+  }
+  if (prefs.biometricMode === 'webauthn') {
+    return Boolean(prefs.biometricCredentialId && prefs.biometricCredentialId.trim().length > 0);
+  }
+  return prefs.biometricMode === 'android';
+}
+
+/**
+ * Picks the initial lock screen view when CUBE opens:
+ * - 'fingerprint' directly when fingerprint unlock is set up and not rate-limited
+ * - 'credential' (PIN or Pattern) otherwise
+ */
+export function resolveInitialUnlockView(
+  prefs: BiometricUnlockPrefsSnapshot,
+  nowMs = Date.now()
+): UnlockScreenView {
+  if (prefs.configured && isFingerprintUnlockConfigured(prefs) && prefs.lockUntil <= nowMs) {
+    return 'fingerprint';
+  }
+  return 'credential';
+}
+
+/**
+ * Determines whether the lock screen should automatically invoke the fingerprint prompt right now.
+ */
+export function shouldAutoPromptFingerprint(params: {
+  setupMode: boolean;
+  showRecovery: boolean;
+  unlockView: UnlockScreenView;
+  prefs: BiometricUnlockPrefsSnapshot;
+  isDocumentVisible: boolean;
+  alreadyPrompted: boolean;
+  nowMs?: number;
+}): boolean {
+  const now = params.nowMs ?? Date.now();
+  if (params.setupMode || params.showRecovery) return false;
+  if (params.unlockView !== 'fingerprint') return false;
+  if (!params.prefs.configured || !isFingerprintUnlockConfigured(params.prefs)) return false;
+  if (params.prefs.biometricAutoPrompt === false) return false;
+  if (params.prefs.lockUntil > now) return false;
+  if (!params.isDocumentVisible || params.alreadyPrompted) return false;
+  return true;
+}
+
+/**
+ * Android BiometricPrompt error codes that indicate the user explicitly requested PIN/Pattern
+ * or that biometric hardware/enrollment is unavailable so the UI should switch to PIN/Pattern.
+ */
+const ANDROID_NEGATIVE_BUTTON_CODE = 13;
+const ANDROID_FALLBACK_ERROR_CODES = new Set([
+  1, // ERROR_HW_UNAVAILABLE
+  7, // ERROR_LOCKOUT
+  9, // ERROR_LOCKOUT_PERMANENT
+  11, // ERROR_NO_BIOMETRICS
+  12, // ERROR_HW_NOT_PRESENT
+  ANDROID_NEGATIVE_BUTTON_CODE,
+]);
+
+export function isExplicitCredentialFallbackError(payload: {
+  errorCode?: number;
+  error?: string;
+}): boolean {
+  if (payload.errorCode === ANDROID_NEGATIVE_BUTTON_CODE) return true;
+  return Boolean(payload.error && /use pin|use pattern|pin\s*\/\s*pattern/i.test(payload.error));
+}
+
+export function shouldFallbackToCredentialAfterBiometricFailure(payload: {
+  errorCode?: number;
+  error?: string;
+}): boolean {
+  if (typeof payload.errorCode === 'number' && ANDROID_FALLBACK_ERROR_CODES.has(payload.errorCode)) {
+    return true;
+  }
+  if (isExplicitCredentialFallbackError(payload)) {
+    return true;
+  }
+  if (
+    payload.error &&
+    /not available|unavailable|not supported|no fingerprint enrolled|locked out/i.test(payload.error)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Strictly validates an incoming native Android biometric callback against the active request nonce.
  */
 export function validateBiometricCallback(
   pendingRequestId: string | null,
   payload: BiometricCallbackPayload | null | undefined
-): { matched: boolean; ok: boolean; error?: string } {
+): { matched: boolean; ok: boolean; error?: string; errorCode?: number } {
   if (!pendingRequestId || !payload || typeof payload.requestId !== 'string') {
     return { matched: false, ok: false };
   }
@@ -106,9 +213,11 @@ export function validateBiometricCallback(
   if (payload.success === true) {
     return { matched: true, ok: true };
   }
+  const errorCode = typeof payload.errorCode === 'number' ? payload.errorCode : undefined;
   return {
     matched: true,
     ok: false,
+    errorCode,
     error: typeof payload.error === 'string' && payload.error.trim()
       ? payload.error.trim()
       : 'Fingerprint verification was cancelled or did not match.',
