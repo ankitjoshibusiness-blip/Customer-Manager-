@@ -73,12 +73,10 @@ import {
 } from '../utils/customerFolderPath';
 import {
   normalizeRenamedFilename,
-  toggleSelectAllItems,
-  toggleSelectionItem,
   useLongPressController,
 } from '../utils/fileActions';
 import { collectIdentityDocUrisForPerson } from '../utils/idCardExtractor';
-import { isMarriedStatus } from '../utils/customerFormHelpers';
+import { isMarriedStatus, normalizeMaritalStatus } from '../utils/customerFormHelpers';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
 import { CustomerChecklist } from './CustomerChecklist';
@@ -92,6 +90,9 @@ import type {
 } from '../utils/transferDestinationHelper';
 import {
   clampDocumentIndex,
+  inferDocumentMimeType,
+  nextSelectionAfterSelectAll,
+  nextSelectionAfterToggle,
   type DocumentPreviewPlaylist,
 } from '../utils/multiDocumentNav';
 import { GpsCameraModal } from './GpsCameraModal';
@@ -714,9 +715,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
 
   const toggleMediaSelection = (uri: string) => {
     if (mediaSubTab === 0) {
-      setSelectedPhotos((prev) => toggleSelectionItem(prev, uri));
+      const next = nextSelectionAfterToggle(selectedPhotos, uri);
+      setSelectedPhotos(next.items);
+      setSelectionMode(next.active);
     } else {
-      setSelectedVideos((prev) => toggleSelectionItem(prev, uri));
+      const next = nextSelectionAfterToggle(selectedVideos, uri);
+      setSelectedVideos(next.items);
+      setSelectionMode(next.active);
     }
   };
 
@@ -736,11 +741,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   };
 
   const handleAttachMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (selectedFiles.length === 0) return;
     const incoming: string[] = [];
-    for (const file of Array.from(files)) {
-      const uri = await saveMediaBlob(file, file.name, file.type);
+    for (const file of selectedFiles) {
+      const mimeType = inferDocumentMimeType(file.name, file.type);
+      const uri = await saveMediaBlob(file, file.name, mimeType);
       incoming.push(uri);
     }
     if (mediaSubTab === 0) {
@@ -750,7 +757,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
       const next = Array.from(new Set([...videoList, ...incoming])).join('|');
       await onCustomerUpdate({ ...customer, videos: next });
     }
-    e.target.value = '';
   };
 
   const handleDownloadMediaUris = async (uris: string[], category: 'Photos' | 'Videos') => {
@@ -1655,10 +1661,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                     ) : null}
                   </div>
                   <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
+                    <ProfileRow label="Title" value={details.salutation} />
+                    <ProfileRow label="Gender" value={details.gender} />
                     <ProfileRow label="Relationship" value={details.relationship} />
                     <ProfileRow label="Father's Name" value={details.fatherName} />
                     <ProfileRow label="Mother's Name" value={details.motherName} />
-                    <ProfileRow label="Marital Status" value={details.maritalStatus} />
+                    <ProfileRow
+                      label="Marital Status"
+                      value={normalizeMaritalStatus(details.maritalStatus)}
+                    />
                     {isMarriedStatus(details.maritalStatus) && (
                       <ProfileRow label="Spouse's Name" value={details.spouseName} />
                     )}
@@ -1825,10 +1836,15 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                         ) : null}
                       </div>
                       <div className="border-t border-[#E4E7EC] pt-3 divide-y divide-[#F2F4F7]">
+                        <ProfileRow label="Title" value={p.salutation} />
+                        <ProfileRow label="Gender" value={p.gender} />
                         <ProfileRow label="Relationship" value={p.relationship} />
                         <ProfileRow label="Father's Name" value={p.fatherName} />
                         <ProfileRow label="Mother's Name" value={p.motherName} />
-                        <ProfileRow label="Marital Status" value={p.maritalStatus} />
+                        <ProfileRow
+                          label="Marital Status"
+                          value={normalizeMaritalStatus(p.maritalStatus)}
+                        />
                         {isMarriedStatus(p.maritalStatus) && (
                           <ProfileRow label="Spouse's Name" value={p.spouseName} />
                         )}
@@ -1936,9 +1952,10 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const next = toggleSelectAllItems(activeMediaFiles, activeSelectedMedia);
-                      if (mediaSubTab === 0) setSelectedPhotos(next);
-                      else setSelectedVideos(next);
+                      const next = nextSelectionAfterSelectAll(activeMediaFiles, activeSelectedMedia);
+                      if (mediaSubTab === 0) setSelectedPhotos(next.items);
+                      else setSelectedVideos(next.items);
+                      setSelectionMode(next.active);
                     }}
                     className="text-xs font-semibold text-[#0F766E] hover:underline"
                   >

@@ -103,3 +103,47 @@ export function pruneInlineSelectionIndices(
   return kept.length > 0 ? { slotId, indices: kept } : null;
 }
 
+export function inferDocumentMimeType(fileName: string, rawType?: string): string {
+  const normalizedRaw = (rawType || '').trim().toLowerCase();
+  if (normalizedRaw && normalizedRaw !== 'application/octet-stream') {
+    return normalizedRaw;
+  }
+  const lowerName = (fileName || '').trim().toLowerCase();
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.gif')) return 'image/gif';
+  if (lowerName.endsWith('.heic') || lowerName.endsWith('.heif')) return 'image/heic';
+  if (lowerName.endsWith('.bmp')) return 'image/bmp';
+  if (lowerName.endsWith('.svg')) return 'image/svg+xml';
+  return 'application/octet-stream';
+}
+
+export interface AutoExitSelectionState<T> {
+  items: T[];
+  active: boolean;
+}
+
+export function nextSelectionAfterToggle<T>(
+  selected: T[],
+  item: T
+): AutoExitSelectionState<T> {
+  const items = selected.includes(item)
+    ? selected.filter((entry) => entry !== item)
+    : [...selected, item];
+  return {
+    items,
+    active: items.length > 0,
+  };
+}
+
+export function nextSelectionAfterSelectAll<T>(
+  allItems: T[],
+  selected: T[]
+): AutoExitSelectionState<T> {
+  if (allItems.length === 0 || selected.length === allItems.length) {
+    return { items: [], active: false };
+  }
+  return { items: [...allItems], active: true };
+}

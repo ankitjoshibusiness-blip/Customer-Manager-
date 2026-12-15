@@ -1,21 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import {
-  Camera,
   ArrowDown,
   ArrowUp,
+  Camera,
   Check,
-  CheckCircle2,
+  CheckSquare,
+  CloudUpload,
   Copy,
   Download,
+  FileArchive,
   FileText,
+  Film,
   Folder,
   FolderPlus,
+  Image as ImageIcon,
   Move,
   Pencil,
   Share2,
+  Square,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import type {
   ApplicationDetails,
@@ -38,19 +43,31 @@ import {
   saveExtraDocsData,
   type ExtraDocItem,
 } from '../services/extraDocs';
-import { downloadDocumentBlob, shareMultipleMediaBlobs } from '../utils/documentShare';
+import {
+  downloadDocumentBlob,
+  downloadMultipleOrganizedBlobs,
+  shareMultipleMediaBlobs,
+  type OrganizedMediaItem,
+} from '../utils/documentShare';
 import {
   formatSavedFolderMessage,
+  sanitizeDownloadFileName,
   type DownloadFolderContext,
 } from '../utils/customerFolderPath';
 import {
   normalizeRenamedFilename,
-  toggleSelectAllItems,
-  toggleSelectionItem,
   useLongPressController,
 } from '../utils/fileActions';
+import {
+  clampDocumentIndex,
+  inferDocumentMimeType,
+  nextSelectionAfterSelectAll,
+  nextSelectionAfterToggle,
+  type DocumentPreviewPlaylist,
+} from '../utils/multiDocumentNav';
 import { DocumentScannerModal } from './DocumentScannerModal';
-import { FileActionMenu, RenameModal } from './FileActionMenu';
+import { RenameModal, type FileMenuAction } from './FileActionMenu';
+import { RightSideActionDrawer } from './RightSideActionDrawer';
 import { DocumentViewerModal } from './MediaViewers';
 import { PdfEditorModal } from './PdfEditorModal';
 import { isPdfFile } from '../utils/pdfEditorHelpers';
@@ -61,6 +78,14 @@ import { useLanguage } from '../contexts/LanguageContext';
 interface Props {
   customers: Customer[];
   onCustomerUpdate: (customer: Customer) => Promise<void>;
+}
+
+function isImageFileName(name: string): boolean {
+  return /\.(png|jpe?g|webp|gif|heic|heif|bmp|svg)$/i.test(name || '');
+}
+
+function isVideoFileName(name: string): boolean {
+  return /\.(mp4|mov|webm|mkv|avi|3gp)$/i.test(name || '');
 }
 
 export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate }) => {
@@ -91,10 +116,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [viewer, setViewer] = useState<{ url: string; mimeType: string; name: string; uri: string } | null>(null);
+  const [viewer, setViewer] = useState<{
+    url: string;
+    mimeType: string;
+    name: string;
+    uri: string;
+    playlist?: DocumentPreviewPlaylist;
+  } | null>(null);
+  const [switchingViewer, setSwitchingViewer] = useState(false);
   const [editingPdf, setEditingPdf] = useState<{ file: ExtraDocItem; blob: Blob } | null>(null);
+
+  const photoRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const longPress = useLongPressController();
+  const longPress = useLongPressController(420);
 
   const currentFiles = useMemo(
     () => data.files.filter((f) => f.folderId === folderId),
@@ -106,7 +140,14 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
   );
   const [fileSizes, setFileSizes] = useState<Record<string, number>>({});
   const currentFolder = data.folders.find((f) => f.id === folderId);
-  const selectedPdfFiles = selected.map((id) => data.files.find((file) => file.id === id)).filter((file): file is ExtraDocItem => !!file && /\.pdf$/i.test(file.name));
+  const selectedPdfFiles = useMemo(
+    () =>
+      selected
+        .map((id) => data.files.find((file) => file.id === id))
+        .filter((file): file is ExtraDocItem => !!file && isPdfFile(file.name)),
+    [data.files, selected]
+  );
+  const selectionActive = selectionMode || selected.length > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -125,7 +166,17 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice((prev) => (prev === msg ? '' : prev)), 3000);
+    window.setTimeout(() => setNotice((prev) => (prev === msg ? '' : prev)), 3200);
+  };
+
+  const clearSelection = () => {
+    setSelectionMode(false);
+    setSelected([]);
+  };
+
+  const navigateFolder = (nextFolderId: string | null) => {
+    clearSelection();
+    setFolderId(nextFolderId);
   };
 
   useBackHandler(BACK_PRIORITY.SCREEN, () => {
@@ -149,13 +200,12 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       setShowFolder(false);
       return true;
     }
-    if (selectionMode || selected.length > 0) {
-      setSelectionMode(false);
-      setSelected([]);
+    if (selectionActive) {
+      clearSelection();
       return true;
     }
     if (folderId) {
-      setFolderId(currentFolder?.parentId ?? null);
+      navigateFolder(currentFolder?.parentId ?? null);
       return true;
     }
     return false;
@@ -168,13 +218,15 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     setSelectionMode(false);
   };
 
-  const addFiles = async (files: FileList | File[]) => {
+  const addFiles = async (incomingFiles: File[]) => {
+    if (incomingFiles.length === 0) return;
     setBusy(true);
     setError('');
     try {
       const added: ExtraDocItem[] = [];
-      for (const file of Array.from(files)) {
-        const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
+      for (const file of incomingFiles) {
+        const mimeType = inferDocumentMimeType(file.name, file.type);
+        const uri = await saveMediaBlob(file, file.name, mimeType);
         added.push({
           id: makeExtraDocId(),
           folderId,
@@ -185,10 +237,19 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         });
       }
       commit({ ...data, files: [...data.files, ...added] });
+      flashNotice(`Imported ${added.length} file${added.length === 1 ? '' : 's'}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add documents.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (picked.length > 0) {
+      void addFiles(picked);
     }
   };
 
@@ -203,6 +264,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       ],
     });
     setShowScanner(false);
+    flashNotice(`Saved scanned PDF (${pages} page${pages === 1 ? '' : 's'}).`);
   };
 
   const createFolder = () => {
@@ -214,6 +276,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     });
     setFolderName('');
     setShowFolder(false);
+    flashNotice(`Created folder "${name}".`);
   };
 
   const deleteFileIds = async (ids: string[]) => {
@@ -223,7 +286,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       await deleteMediaRecord(file.uri);
     }
     commit({ ...data, files: data.files.filter((f) => !remove.has(f.id)) });
-    flashNotice(`Deleted ${ids.length} document(s).`);
+    flashNotice(`Deleted ${ids.length} document${ids.length === 1 ? '' : 's'}.`);
   };
 
   const shareFileIds = async (ids: string[]) => {
@@ -249,6 +312,123 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     }
   };
 
+  const downloadSelectedFiles = async (ids: string[]) => {
+    if (!ids.length) return;
+    setBusy(true);
+    setError('');
+    try {
+      const chosen = data.files.filter((f) => ids.includes(f.id));
+      const folderContext: DownloadFolderContext = {
+        category: 'Extra Docs',
+        documentTitle: currentFolder?.name || undefined,
+      };
+      const items: OrganizedMediaItem[] = [];
+      for (const file of chosen) {
+        const rec = await getMediaRecord(file.uri);
+        if (rec) {
+          items.push({
+            blob: rec.blob,
+            fileName: file.name || rec.name,
+            mimeType: rec.mimeType,
+            folderContext,
+          });
+        }
+      }
+      if (!items.length) return;
+      const result = await downloadMultipleOrganizedBlobs(items, folderContext);
+      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Download failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const buildFolderPathSegments = (targetFolderId: string | null): string[] => {
+    const segments: string[] = [];
+    let cursor = targetFolderId;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const found = data.folders.find((f) => f.id === cursor);
+      if (!found) break;
+      segments.unshift(sanitizeDownloadFileName(found.name, 'Folder'));
+      cursor = found.parentId;
+    }
+    return segments;
+  };
+
+  const exportExtraDocsZip = async (scope: 'selected' | 'current') => {
+    const targetFiles =
+      scope === 'selected'
+        ? data.files.filter((f) => selected.includes(f.id))
+        : folderId
+          ? currentFiles
+          : data.files;
+
+    if (targetFiles.length === 0) {
+      flashNotice('No documents available to export.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      const zip = new JSZip();
+      const usedPaths = new Set<string>();
+      let addedCount = 0;
+
+      for (const file of targetFiles) {
+        const rec = await getMediaRecord(file.uri);
+        if (!rec) continue;
+        const folderParts = buildFolderPathSegments(file.folderId);
+        const safeFileName = sanitizeDownloadFileName(file.name || rec.name, 'Document');
+        let entryPath = [...folderParts, safeFileName].join('/');
+        if (usedPaths.has(entryPath.toLowerCase())) {
+          const dotIdx = safeFileName.lastIndexOf('.');
+          const stem = dotIdx > 0 ? safeFileName.slice(0, dotIdx) : safeFileName;
+          const ext = dotIdx > 0 ? safeFileName.slice(dotIdx) : '';
+          let counter = 2;
+          while (usedPaths.has([...folderParts, `${stem}_${counter}${ext}`].join('/').toLowerCase())) {
+            counter++;
+          }
+          entryPath = [...folderParts, `${stem}_${counter}${ext}`].join('/');
+        }
+        usedPaths.add(entryPath.toLowerCase());
+        zip.file(entryPath, rec.blob);
+        addedCount++;
+      }
+
+      if (addedCount === 0) {
+        flashNotice('Could not read any documents for ZIP export.');
+        return;
+      }
+
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const stamp = new Date().toISOString().slice(0, 10);
+      const label =
+        scope === 'selected'
+          ? `ExtraDocs_Selected_${addedCount}_${stamp}.zip`
+          : currentFolder
+            ? `ExtraDocs_${sanitizeDownloadFileName(currentFolder.name, 'Folder')}_${stamp}.zip`
+            : `ExtraDocs_All_${stamp}.zip`;
+
+      const result = await downloadDocumentBlob(zipBlob, label, 'application/zip', {
+        category: 'Extra Docs',
+        documentTitle: currentFolder?.name || undefined,
+      });
+      flashNotice(
+        `Exported ${addedCount} file${addedCount === 1 ? '' : 's'} (${formatSavedFolderMessage(
+          result.destination,
+          result.folderPath
+        )})`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ZIP export failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const moveMergeItem = (index: number, direction: -1 | 1) => {
     setMergeOrder((prev) => {
@@ -288,40 +468,26 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       const blob = new Blob([outputBuffer], { type: 'application/pdf' });
       const uri = await saveMediaBlob(blob, fileName, 'application/pdf');
       const newFile: ExtraDocItem = {
-        id: makeExtraDocId(), folderId, name: fileName, uri,
-        source: 'PDF Merge', createdAt: Date.now(),
+        id: makeExtraDocId(),
+        folderId,
+        name: fileName,
+        uri,
+        source: 'PDF Merge',
+        createdAt: Date.now(),
       };
       commit({ ...data, files: [...data.files, newFile] });
       setShowMerge(false);
       setMergeOrder([]);
       flashNotice(`Merged ${mergeOrder.length} PDFs into ${fileName}.`);
-      const outcome = await shareMultipleMediaBlobs([{ blob, fileName, mimeType: 'application/pdf' }], fileName);
-      if (outcome === 'downloaded') flashNotice('Merged PDF saved in Extra Docs and downloaded — ready to share.');
+      const outcome = await shareMultipleMediaBlobs(
+        [{ blob, fileName, mimeType: 'application/pdf' }],
+        fileName
+      );
+      if (outcome === 'downloaded') {
+        flashNotice('Merged PDF saved in Extra Docs and downloaded — ready to share.');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not merge the selected PDFs.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const downloadFileItem = async (file: ExtraDocItem) => {
-    setBusy(true);
-    try {
-      const rec = await getMediaRecord(file.uri);
-      if (!rec) return;
-      const folderContext: DownloadFolderContext = {
-        category: 'Extra Docs',
-        documentTitle: currentFolder?.name || undefined,
-      };
-      const result = await downloadDocumentBlob(
-        rec.blob,
-        file.name || rec.name,
-        rec.mimeType,
-        folderContext
-      );
-      flashNotice(formatSavedFolderMessage(result.destination, result.folderPath));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Download failed.');
     } finally {
       setBusy(false);
     }
@@ -408,7 +574,11 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       })();
       const root = details.documentChecklist || {};
       const bucketName =
-        bucketType === 'property' ? 'propertyDocuments' : bucketType === 'other' ? 'otherDocuments' : bucketType;
+        bucketType === 'property'
+          ? 'propertyDocuments'
+          : bucketType === 'other'
+            ? 'otherDocuments'
+            : bucketType;
       const bucket: ChecklistBucket = { ...((root[bucketName] || {}) as ChecklistBucket) };
       const existing = [...((bucket['files_' + bucketKey] || []) as UploadedDocFile[])];
       const transferred: UploadedDocFile[] = [];
@@ -431,8 +601,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         const remove = new Set(ids);
         commit({ ...data, files: data.files.filter((f) => !remove.has(f.id)) });
       } else {
-        setSelected([]);
-        setSelectionMode(false);
+        clearSelection();
       }
       setShowTransfer(false);
       setTransferIds([]);
@@ -453,7 +622,53 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       await openPdfEditor(file);
       return;
     }
-    setViewer({ url: resolved.url, mimeType: resolved.mimeType, name: file.name, uri: file.uri });
+    const siblingFiles = currentFiles.filter((f) => !isPdfFile(f.name));
+    const idx = siblingFiles.findIndex((f) => f.id === file.id);
+    const playlist: DocumentPreviewPlaylist | undefined =
+      siblingFiles.length > 1 && idx >= 0
+        ? {
+            docTitle: currentFolder?.name || 'Extra Documents',
+            files: siblingFiles.map((item) => ({
+              uri: item.uri,
+              name: item.name,
+              source: item.source,
+              size: fileSizes[item.uri],
+            })),
+            activeIndex: idx,
+          }
+        : undefined;
+    setViewer({
+      url: resolved.url,
+      mimeType: resolved.mimeType,
+      name: file.name,
+      uri: file.uri,
+      playlist,
+    });
+  };
+
+  const handleSwitchViewerPlaylistIndex = async (nextIdx: number) => {
+    if (!viewer?.playlist || switchingViewer) return;
+    const targetIdx = clampDocumentIndex(nextIdx, viewer.playlist.files.length);
+    if (targetIdx === viewer.playlist.activeIndex) return;
+    const targetItem = viewer.playlist.files[targetIdx];
+    if (!targetItem) return;
+    setSwitchingViewer(true);
+    try {
+      const resolved = await resolveMediaUrl(targetItem.uri);
+      if (!resolved) return;
+      setViewer({
+        url: resolved.url,
+        mimeType: resolved.mimeType,
+        name: targetItem.name,
+        uri: targetItem.uri,
+        playlist: {
+          ...viewer.playlist,
+          activeIndex: targetIdx,
+        },
+      });
+    } finally {
+      setSwitchingViewer(false);
+    }
   };
 
   const openPdfEditor = async (file: ExtraDocItem) => {
@@ -495,9 +710,9 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         flashNotice(`Saved "${name}".`);
       }
       setEditingPdf(null);
-    } catch (error) {
+    } catch (err) {
       await deleteMediaRecord(newUri);
-      throw error;
+      throw err;
     }
   };
 
@@ -520,6 +735,7 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         .map((f) => (f.folderId === id ? { ...f, folderId: null } : f)),
     });
     if (folderId && childFolderIds.has(folderId)) setFolderId(null);
+    flashNotice('Folder deleted.');
   };
 
   const openCustomerTransfer = (ids: string[], mode: 'copy' | 'move') => {
@@ -530,180 +746,215 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
     setShowTransfer(true);
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">{t('extra.title')}</h2>
-          <p className="text-xs text-[#667085]">{t('extra.subtitle')}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowFolder(true)}
-            className="px-3 py-2 rounded-xl bg-white border border-[#E4E7EC] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-1.5 transition-colors"
-          >
-            <FolderPlus className="w-4 h-4 text-[#0F766E]" />
-            {t('extra.newFolder')}
-          </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={busy}
-            className="px-3 py-2 rounded-xl bg-white border border-[#E4E7EC] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-1.5 transition-colors"
-          >
-            <Upload className="w-4 h-4 text-[#0F766E]" />
-            {t('extra.import')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowScanner(true)}
-            disabled={busy}
-            className="px-3.5 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-          >
-            <Camera className="w-4 h-4" />
-            {t('extra.scan')}
-          </button>
-          <FileActionMenu
-            ariaLabel="Extra Docs menu"
-            buttonClassName="p-2 rounded-xl border border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F8FAFC]"
-            actions={[
+  const exportableCount = folderId ? currentFiles.length : data.files.length;
+
+  const drawerActions: FileMenuAction[] = useMemo(() => {
+    if (selected.length > 0) {
+      return [
+        {
+          id: 'share-sel',
+          label: `Share (${selected.length})`,
+          icon: <Share2 className="w-4 h-4" />,
+          disabled: busy,
+          onClick: () => void shareFileIds(selected),
+        },
+        {
+          id: 'download-sel',
+          label: `Download (${selected.length})`,
+          icon: <Download className="w-4 h-4" />,
+          disabled: busy,
+          onClick: () => void downloadSelectedFiles(selected),
+        },
+        {
+          id: 'export-zip-sel',
+          label: `Export ZIP (${selected.length})`,
+          icon: <FileArchive className="w-4 h-4" />,
+          disabled: busy,
+          onClick: () => void exportExtraDocsZip('selected'),
+        },
+        ...(selectedPdfFiles.length >= 2
+          ? [
               {
-                id: 'toggle-select',
-                label: selectionMode || selected.length > 0 ? 'Exit selection' : 'Select files',
-                icon: <Check className="w-4 h-4" />,
-                disabled: currentFiles.length === 0,
+                id: 'merge-pdfs',
+                label: `Merge PDFs (${selectedPdfFiles.length})`,
+                icon: <FileText className="w-4 h-4" />,
+                dividerBefore: true,
                 onClick: () => {
-                  if (selectionMode || selected.length > 0) {
-                    setSelectionMode(false);
-                    setSelected([]);
-                  } else {
-                    setSelectionMode(true);
+                  setMergeOrder(selectedPdfFiles.map((file) => file.id));
+                  setMergeName('Merged Documents.pdf');
+                  setShowMerge(true);
+                },
+              },
+            ]
+          : []),
+        ...(selected.length === 1
+          ? [
+              ...(selectedPdfFiles.length === 1
+                ? [
+                    {
+                      id: 'edit-pdf-sel',
+                      label: 'Edit PDF',
+                      icon: <FileText className="w-4 h-4" />,
+                      dividerBefore: selectedPdfFiles.length < 2,
+                      onClick: () => void openPdfEditor(selectedPdfFiles[0]),
+                    },
+                  ]
+                : []),
+              {
+                id: 'rename-sel',
+                label: 'Rename',
+                icon: <Pencil className="w-4 h-4" />,
+                dividerBefore: selectedPdfFiles.length !== 1,
+                onClick: () => {
+                  const file = data.files.find((f) => f.id === selected[0]);
+                  if (file) {
+                    setRenameTarget({ kind: 'file', id: file.id, name: file.name, uri: file.uri });
                   }
                 },
               },
-              ...(currentFolder
-                ? [
-                    {
-                      id: 'rename-cur-folder',
-                      label: 'Rename folder',
-                      icon: <Pencil className="w-4 h-4" />,
-                      dividerBefore: true,
-                      onClick: () =>
-                        setRenameTarget({ kind: 'folder', id: currentFolder.id, name: currentFolder.name }),
-                    },
-                    {
-                      id: 'delete-cur-folder',
-                      label: 'Delete folder',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      onClick: () => deleteFolder(currentFolder.id),
-                    },
-                  ]
-                : []),
-              ...(selected.length > 0
-                ? [
-                    {
-                      id: 'share-sel',
-                      label: `Share (${selected.length})`,
-                      icon: <Share2 className="w-4 h-4" />,
-                      dividerBefore: true,
-                      onClick: () => void shareFileIds(selected),
-                    },
-                    ...(selectedPdfFiles.length >= 2
-                      ? [{
-                          id: 'merge-pdfs',
-                          label: `Merge PDFs (${selectedPdfFiles.length})`,
-                          icon: <FileText className="w-4 h-4" />,
-                          dividerBefore: true,
-                          onClick: () => {
-                            setMergeOrder(selectedPdfFiles.map((file) => file.id));
-                            setMergeName('Merged Documents.pdf');
-                            setShowMerge(true);
-                          },
-                        }]
-                      : []),
-                    ...(selected.length === 1
-                      ? [
-                          ...(selectedPdfFiles.length === 1
-                            ? [
-                                {
-                                  id: 'edit-pdf-sel',
-                                  label: 'Edit PDF',
-                                  icon: <FileText className="w-4 h-4" />,
-                                  onClick: () => void openPdfEditor(selectedPdfFiles[0]),
-                                },
-                              ]
-                            : []),
-                          {
-                            id: 'rename-sel',
-                            label: 'Rename',
-                            icon: <Pencil className="w-4 h-4" />,
-                            onClick: () => {
-                              const file = data.files.find((f) => f.id === selected[0]);
-                              if (file) setRenameTarget({ kind: 'file', id: file.id, name: file.name, uri: file.uri });
-                            },
-                          },
-                          {
-                            id: 'download-sel',
-                            label: 'Download',
-                            icon: <Download className="w-4 h-4" />,
-                            onClick: () => {
-                              const file = data.files.find((f) => f.id === selected[0]);
-                              if (file) void downloadFileItem(file);
-                            },
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'copy-folder',
-                      label: 'Copy to folder',
-                      icon: <Copy className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [...selected], mode: 'copy' });
-                      },
-                    },
-                    {
-                      id: 'move-folder',
-                      label: 'Move to folder',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => {
-                        setFolderMoveDest(folderId ?? '__root__');
-                        setShowFolderMove({ ids: [...selected], mode: 'move' });
-                      },
-                    },
-                    {
-                      id: 'to-customer',
-                      label: 'Copy / Move to Customer',
-                      icon: <Move className="w-4 h-4" />,
-                      onClick: () => openCustomerTransfer([...selected], 'copy'),
-                    },
-                    {
-                      id: 'delete-sel',
-                      label: 'Delete selected',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      dividerBefore: true,
-                      onClick: () => void deleteFileIds(selected),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </div>
+            ]
+          : []),
+        {
+          id: 'copy-folder',
+          label: 'Copy to folder',
+          icon: <Copy className="w-4 h-4" />,
+          dividerBefore: selected.length > 1 && selectedPdfFiles.length < 2,
+          onClick: () => {
+            setFolderMoveDest(folderId ?? '__root__');
+            setShowFolderMove({ ids: [...selected], mode: 'copy' });
+          },
+        },
+        {
+          id: 'move-folder',
+          label: 'Move to folder',
+          icon: <Move className="w-4 h-4" />,
+          onClick: () => {
+            setFolderMoveDest(folderId ?? '__root__');
+            setShowFolderMove({ ids: [...selected], mode: 'move' });
+          },
+        },
+        {
+          id: 'to-customer',
+          label: 'Copy / Move to Customer',
+          icon: <Move className="w-4 h-4" />,
+          onClick: () => openCustomerTransfer([...selected], 'copy'),
+        },
+        {
+          id: 'delete-sel',
+          label: `Delete selected (${selected.length})`,
+          icon: <Trash2 className="w-4 h-4" />,
+          danger: true,
+          dividerBefore: true,
+          onClick: () => void deleteFileIds(selected),
+        },
+        {
+          id: 'exit-select',
+          label: 'Exit selection',
+          icon: <Check className="w-4 h-4" />,
+          dividerBefore: true,
+          onClick: clearSelection,
+        },
+      ];
+    }
+
+    return [
+      {
+        id: 'toggle-select',
+        label: selectionMode ? 'Exit selection' : 'Select files',
+        icon: <Check className="w-4 h-4" />,
+        disabled: currentFiles.length === 0,
+        onClick: () => {
+          if (selectionMode) {
+            clearSelection();
+          } else {
+            setSelectionMode(true);
+          }
+        },
+      },
+      {
+        id: 'import-photos',
+        label: 'Import Photos',
+        icon: <ImageIcon className="w-4 h-4" />,
+        dividerBefore: true,
+        disabled: busy,
+        onClick: () => photoRef.current?.click(),
+      },
+      {
+        id: 'import-files',
+        label: 'Import Files',
+        icon: <CloudUpload className="w-4 h-4" />,
+        disabled: busy,
+        onClick: () => fileRef.current?.click(),
+      },
+      {
+        id: 'scan-doc',
+        label: 'Google Scanner',
+        icon: <Camera className="w-4 h-4" />,
+        disabled: busy,
+        onClick: () => setShowScanner(true),
+      },
+      {
+        id: 'new-folder',
+        label: 'New Folder',
+        icon: <FolderPlus className="w-4 h-4" />,
+        dividerBefore: true,
+        onClick: () => setShowFolder(true),
+      },
+      {
+        id: 'export-zip-all',
+        label: currentFolder ? 'Export Folder ZIP' : 'Export All ZIP',
+        icon: <FileArchive className="w-4 h-4" />,
+        disabled: busy || exportableCount === 0,
+        onClick: () => void exportExtraDocsZip('current'),
+      },
+      ...(currentFolder
+        ? [
+            {
+              id: 'rename-cur-folder',
+              label: 'Rename folder',
+              icon: <Pencil className="w-4 h-4" />,
+              dividerBefore: true,
+              onClick: () =>
+                setRenameTarget({ kind: 'folder', id: currentFolder.id, name: currentFolder.name }),
+            },
+            {
+              id: 'delete-cur-folder',
+              label: 'Delete folder',
+              icon: <Trash2 className="w-4 h-4" />,
+              danger: true,
+              onClick: () => deleteFolder(currentFolder.id),
+            },
+          ]
+        : []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, selectionMode, busy, currentFiles.length, selectedPdfFiles, currentFolder, folderId, exportableCount, data.files]);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">{t('extra.title')}</h2>
+        <p className="text-xs text-[#667085]">{t('extra.subtitle')}</p>
       </div>
 
+      {/* Hidden Multi-Photo & Multi-File Inputs */}
+      <input
+        ref={photoRef}
+        data-testid="extra-photo-import-input"
+        type="file"
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
       <input
         ref={fileRef}
+        data-testid="extra-file-import-input"
         type="file"
         multiple
         accept="application/pdf,image/*,video/*"
         className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) void addFiles(e.target.files);
-          e.target.value = '';
-        }}
+        onChange={handleFileInputChange}
       />
 
       {error && (
@@ -714,56 +965,51 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
       {notice && !error && (
         <p
           role="status"
-          className="text-xs font-semibold text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3.5 py-2.5"
+          className="text-xs font-semibold text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3.5 py-2.5 animate-switch-pop"
         >
           {notice}
         </p>
       )}
 
-      {(selectionMode || selected.length > 0) && (
-        <div className="bg-white rounded-xl border border-[#A7F3D0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      {/* Minimal Sticky Selection Bar — all actions live in RightSideActionDrawer */}
+      {selectionActive && (
+        <div
+          data-testid="extra-selection-bar"
+          className="sticky top-[62px] z-30 bg-[#F0FDFA]/95 backdrop-blur-md rounded-xl border border-[#99F6E4] px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-sm animate-switch-pop"
+        >
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-bold text-[#0F172A]">{selected.length} selected</span>
+            <span className="text-xs font-bold text-[#0F172A] tabular-nums">
+              {selected.length} selected
+            </span>
             <button
               type="button"
-              onClick={() =>
-                setSelected(toggleSelectAllItems(currentFiles.map((f) => f.id), selected))
-              }
+              onClick={() => {
+                const next = nextSelectionAfterSelectAll(
+                  currentFiles.map((f) => f.id),
+                  selected
+                );
+                setSelected(next.items);
+                setSelectionMode(next.active);
+              }}
               className="text-xs font-semibold text-[#0F766E] hover:underline"
             >
               {selected.length === currentFiles.length && currentFiles.length > 0 ? 'Clear all' : 'Select all'}
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
-            {selected.length > 0 && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void shareFileIds(selected)}
-                className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                Share
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSelectionMode(false);
-                setSelected([]);
-              }}
-              className="px-2.5 py-1.5 text-xs font-semibold text-[#667085] hover:text-[#0F172A]"
-            >
-              Done
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={clearSelection}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#475467] hover:bg-white hover:text-[#0F172A] transition-colors"
+          >
+            Cancel
+          </button>
         </div>
       )}
 
       <div className="bg-white rounded-xl border border-[#E4E7EC] px-3.5 py-2.5 flex items-center gap-2 text-xs">
         <button
           type="button"
-          onClick={() => setFolderId(null)}
+          onClick={() => navigateFolder(null)}
           className={folderId === null ? 'font-bold text-[#0F766E]' : 'text-[#667085] hover:text-[#0F172A]'}
         >
           All Documents
@@ -777,79 +1023,111 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         <span className="ml-auto text-[#667085] font-mono-nums">{currentFiles.length} item(s)</span>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {currentFolders.map((folder) => (
-          <button
-            key={folder.id}
-            type="button"
-            onClick={() => setFolderId(folder.id)}
-            className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#0F766E]/40 p-3 flex items-center gap-2.5 text-left transition-colors"
-          >
-            <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
-              <Folder className="w-4 h-4" />
-            </div>
-            <span className="text-sm font-semibold text-[#0F172A] truncate flex-1 min-w-0">
-              {folder.name}
-            </span>
-          </button>
-        ))}
-
-        {currentFiles.map((file) => {
-          const isSelected = selected.includes(file.id);
-          const lp = longPress.bind(() => {
-            setSelectionMode(true);
-            setSelected((prev) => (prev.includes(file.id) ? prev : [...prev, file.id]));
-          });
-          return (
-            <div
-              key={file.id}
-              onPointerDown={lp.onPointerDown}
-              onPointerMove={lp.onPointerMove}
-              onPointerUp={lp.onPointerUp}
-              onPointerCancel={lp.onPointerCancel}
-              onPointerLeave={lp.onPointerLeave}
-              onContextMenu={lp.onContextMenu}
-              onClick={() => {
-                if (lp.consumeClick()) return;
-                if (selectionMode || selected.length > 0) {
-                  setSelected((prev) => toggleSelectionItem(prev, file.id));
-                } else {
-                  void openFile(file);
-                }
-              }}
-              className={`rounded-xl border p-3 cursor-pointer select-none transition-colors ${
-                isSelected
-                  ? 'border-[#0F766E] bg-[#F0FDFA]'
-                  : 'bg-white border-[#E4E7EC] hover:border-[#CBD5E1]'
-              }`}
+      {currentFolders.length === 0 && currentFiles.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#E4E7EC] py-12 px-5 text-center space-y-2">
+          <p className="text-sm font-semibold text-[#0F172A]">No documents here yet</p>
+          <p className="text-xs text-[#667085]">
+            Open the right-side menu to import photos, files, scan documents, or create a folder.
+          </p>
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {currentFolders.map((folder) => (
+            <button
+              key={folder.id}
+              type="button"
+              onClick={() => navigateFolder(folder.id)}
+              className="bg-white rounded-xl border border-[#E4E7EC] hover:border-[#0F766E]/40 p-3 flex items-center gap-2.5 text-left transition-colors"
             >
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
-                  {isSelected ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#0F766E]" />
-                  ) : (
-                    <FileText className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
-                    {isPdfFile(file.name) && fileSizes[file.uri] !== undefined && (
-                      <span
-                        data-testid="pdf-size-badge"
-                        className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
-                      >
-                        {formatFileSize(fileSizes[file.uri])}
-                      </span>
+              <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
+                <Folder className="w-4 h-4" />
+              </div>
+              <span className="text-sm font-semibold text-[#0F172A] truncate flex-1 min-w-0">
+                {folder.name}
+              </span>
+            </button>
+          ))}
+
+          {currentFiles.map((file) => {
+            const isSelected = selected.includes(file.id);
+            const lp = longPress.bind(() => {
+              const next = nextSelectionAfterToggle(selected, file.id);
+              setSelected(next.items);
+              setSelectionMode(next.active);
+            });
+            const isImg = isImageFileName(file.name);
+            const isVid = isVideoFileName(file.name);
+            const fileSize = fileSizes[file.uri];
+
+            return (
+              <div
+                key={file.id}
+                onPointerDown={lp.onPointerDown}
+                onPointerMove={lp.onPointerMove}
+                onPointerUp={lp.onPointerUp}
+                onPointerCancel={lp.onPointerCancel}
+                onPointerLeave={lp.onPointerLeave}
+                onContextMenu={lp.onContextMenu}
+                onClick={() => {
+                  if (lp.consumeClick()) return;
+                  if (selectionActive) {
+                    const next = nextSelectionAfterToggle(selected, file.id);
+                    setSelected(next.items);
+                    setSelectionMode(next.active);
+                  } else {
+                    void openFile(file);
+                  }
+                }}
+                className={`rounded-xl border p-3 cursor-pointer select-none transition-colors ${
+                  isSelected
+                    ? 'border-[#0F766E] bg-[#F0FDFA]'
+                    : 'bg-white border-[#E4E7EC] hover:border-[#CBD5E1]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[#F0FDFA] text-[#0F766E] flex items-center justify-center shrink-0">
+                    {selectionActive ? (
+                      isSelected ? (
+                        <CheckSquare className="w-4 h-4 text-[#0F766E]" />
+                      ) : (
+                        <Square className="w-4 h-4 text-[#98A2B3]" />
+                      )
+                    ) : isImg ? (
+                      <ImageIcon className="w-4 h-4" />
+                    ) : isVid ? (
+                      <Film className="w-4 h-4" />
+                    ) : (
+                      <FileText className="w-4 h-4" />
                     )}
                   </div>
-                  <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <p className="text-xs font-semibold text-[#0F172A] truncate">{file.name}</p>
+                      {fileSize !== undefined && (
+                        <span
+                          data-testid={isPdfFile(file.name) ? 'pdf-size-badge' : 'extra-size-badge'}
+                          className="text-[11px] font-mono-nums font-medium text-[#667085] shrink-0"
+                        >
+                          {formatFileSize(fileSize)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#667085] truncate">{file.source}</p>
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Docked Right-Side Collapsible Action Drawer (matching Customer Profile) */}
+      <RightSideActionDrawer
+        title="Extra Docs"
+        defaultHint={currentFolder ? currentFolder.name : 'Hold any file to select'}
+        selectedCount={selected.length}
+        actions={drawerActions}
+      />
 
       {showFolder && (
         <div className="fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
@@ -1039,15 +1317,21 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
         </div>
       )}
 
-
       {showMerge && (
         <div className="fixed inset-0 z-[95] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 w-full max-w-md space-y-4 shadow-xl max-h-[85vh] overflow-y-auto">
             <div>
               <h3 className="font-bold text-[#0F172A]">Merge PDF Files</h3>
-              <p className="text-xs text-[#667085] mt-1">Reorder files below. Every PDF's pages stay in their original sequence.</p>
+              <p className="text-xs text-[#667085] mt-1">
+                Reorder files below. Every PDF&apos;s pages stay in their original sequence.
+              </p>
             </div>
-            <input value={mergeName} onChange={(e) => setMergeName(e.target.value)} placeholder="Merged PDF file name" className="w-full border border-[#D0D5DD] rounded-xl px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]" />
+            <input
+              value={mergeName}
+              onChange={(e) => setMergeName(e.target.value)}
+              placeholder="Merged PDF file name"
+              className="w-full border border-[#D0D5DD] rounded-xl px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+            />
             <div className="space-y-2">
               {mergeOrder.map((id, index) => {
                 const file = data.files.find((item) => item.id === id);
@@ -1056,16 +1340,48 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
                   <div key={id} className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] p-2.5">
                     <span className="w-6 text-center text-xs font-bold text-[#0F766E]">{index + 1}</span>
                     <FileText className="w-4 h-4 text-[#0F766E] shrink-0" />
-                    <span className="min-w-0 flex-1 text-xs font-semibold text-[#0F172A] truncate">{file.name}</span>
-                    <button type="button" aria-label="Move PDF up" disabled={index === 0 || busy} onClick={() => moveMergeItem(index, -1)} className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"><ArrowUp className="w-4 h-4" /></button>
-                    <button type="button" aria-label="Move PDF down" disabled={index === mergeOrder.length - 1 || busy} onClick={() => moveMergeItem(index, 1)} className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"><ArrowDown className="w-4 h-4" /></button>
+                    <span className="min-w-0 flex-1 text-xs font-semibold text-[#0F172A] truncate">
+                      {file.name}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Move PDF up"
+                      disabled={index === 0 || busy}
+                      onClick={() => moveMergeItem(index, -1)}
+                      className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Move PDF down"
+                      disabled={index === mergeOrder.length - 1 || busy}
+                      onClick={() => moveMergeItem(index, 1)}
+                      className="p-1.5 rounded-lg border border-[#E4E7EC] disabled:opacity-30"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
                   </div>
                 );
               })}
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" disabled={busy} onClick={() => setShowMerge(false)} className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]">Cancel</button>
-              <button type="button" disabled={busy || mergeOrder.length < 2 || !mergeName.trim()} onClick={() => void mergeSelectedPdfs()} className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold disabled:opacity-50">{busy ? 'Merging…' : 'Merge & Share'}</button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowMerge(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#475467] hover:bg-[#F8FAFC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy || mergeOrder.length < 2 || !mergeName.trim()}
+                onClick={() => void mergeSelectedPdfs()}
+                className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold disabled:opacity-50"
+              >
+                {busy ? 'Merging…' : 'Merge & Share'}
+              </button>
             </div>
           </div>
         </div>
@@ -1098,9 +1414,13 @@ export const ExtraDocsManager: React.FC<Props> = ({ customers, onCustomerUpdate 
             category: 'Extra Docs',
             documentTitle: currentFolder?.name || undefined,
           }}
+          playlist={viewer.playlist}
+          switching={switchingViewer}
+          onSelectPlaylistIndex={(idx) => void handleSwitchViewerPlaylistIndex(idx)}
           onClose={() => setViewer(null)}
         />
       )}
+
       {editingPdf && (
         <PdfEditorModal
           blob={editingPdf.blob}

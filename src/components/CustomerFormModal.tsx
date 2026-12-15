@@ -19,11 +19,16 @@ import {
   formatPanNumber,
 } from '../utils/idCardExtractor';
 import {
+  GENDER_OPTIONS,
+  getDefaultGenderForSalutation,
   hasCoApplicantContent,
   isMarriedStatus,
   MARITAL_STATUS_OPTIONS,
+  normalizeMaritalStatus,
   normalizeSpouseName,
+  SALUTATION_OPTIONS,
 } from '../utils/customerFormHelpers';
+import { RelationshipSelector, SegmentedSelector } from './RelationshipSelector';
 import {
   getOrderedPersonIndices,
   getPersonRoleInfo,
@@ -52,7 +57,6 @@ interface CustomerFormModalProps {
   onSave: (customer: Omit<Customer, 'id'> & { id?: number }) => Promise<void>;
 }
 
-const RELATIONSHIPS = ['Self', 'Husband', 'Wife', 'Brother', 'Mother', 'Father', 'Cousin', 'Uncle', 'Friend', 'Other'];
 const WORK_OPTIONS = ['Salaried', 'Business', 'Self Employed', 'Professional', 'Farmer', 'Retired', 'Not Working', 'Other', 'Working'];
 const SALARY_MODES = ['In Account', 'Cash'];
 const LOAN_TYPES = [
@@ -118,7 +122,9 @@ function propertyAddressFromObj(obj: Record<string, unknown>): AddressDraft {
 }
 
 interface CoApplicantDraft {
+  salutation: string;
   name: string;
+  gender: string;
   photoUri: string;
   relationship: string;
   maritalStatus: string;
@@ -147,7 +153,9 @@ interface CoApplicantDraft {
 }
 
 const emptyCoApplicant = (): CoApplicantDraft => ({
+  salutation: '',
   name: '',
+  gender: '',
   photoUri: '',
   relationship: '',
   maritalStatus: '',
@@ -482,9 +490,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     normalizePrimaryApplicantIndex(saved.primaryApplicantIndex, initialCoCount)
   );
   const [photoUri, setPhotoUri] = useState(initial?.photoUri ?? '');
+  const [salutation, setSalutation] = useState(saved.salutation ?? '');
   const [name, setName] = useState(initial?.name ?? '');
+  const [gender, setGender] = useState(saved.gender ?? '');
   const [relationship, setRelationship] = useState(saved.relationship ?? '');
-  const [maritalStatus, setMaritalStatus] = useState(saved.maritalStatus ?? '');
+  const [maritalStatus, setMaritalStatus] = useState(() =>
+    normalizeMaritalStatus(saved.maritalStatus)
+  );
   const [fatherName, setFatherName] = useState(saved.fatherName ?? '');
   const [motherName, setMotherName] = useState(saved.motherName ?? '');
   const [spouseName, setSpouseName] = useState(
@@ -533,9 +545,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       const arr = JSON.parse(initial?.coApplicantsJson || '[]');
       if (Array.isArray(arr) && arr.length > 0) {
         return arr.map((p: Record<string, unknown>) => {
-          const coMaritalStatus = String(p.maritalStatus ?? '');
+          const coMaritalStatus = normalizeMaritalStatus(String(p.maritalStatus ?? ''));
           return {
+            salutation: String(p.salutation ?? ''),
             name: String(p.name ?? ''),
+            gender: String(p.gender ?? ''),
             photoUri: String(p.photoUri ?? ''),
             relationship: String(p.relationship ?? ''),
             maritalStatus: coMaritalStatus,
@@ -693,8 +707,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       primaryApplicantIndex: persistedPrimaryIdx,
       customerId: customerId.trim(),
       loanId: loanId.trim(),
+      salutation,
+      gender,
       relationship,
-      maritalStatus,
+      maritalStatus: normalizeMaritalStatus(maritalStatus),
       fatherName: fatherName.trim(),
       motherName: motherName.trim(),
       spouseName: normalizeSpouseName(maritalStatus, spouseName),
@@ -736,10 +752,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     };
 
     const coList: CoApplicantData[] = filledCo.map((p) => ({
+      salutation: p.salutation,
       name: p.name,
+      gender: p.gender,
       photoUri: p.photoUri,
       relationship: p.relationship,
-      maritalStatus: p.maritalStatus,
+      maritalStatus: normalizeMaritalStatus(p.maritalStatus),
       fatherName: p.fatherName.trim(),
       motherName: p.motherName.trim(),
       spouseName: normalizeSpouseName(p.maritalStatus, p.spouseName),
@@ -1024,7 +1042,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const panUploadedCount = getPanUploadedCountForSlot(selectedTab);
 
   return (
-    <div data-customer-form-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div data-customer-form-modal="true" className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div className="bg-[#F7F8FA] rounded-2xl border border-[#E4E7EC] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[#E4E7EC] flex items-start justify-between gap-4 bg-white">
@@ -1200,7 +1218,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 onRemoveClick={() => setPhotoUri('')}
               />
 
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid sm:grid-cols-[185px_1fr] gap-3">
+                <SegmentedSelector
+                  label="Title"
+                  options={SALUTATION_OPTIONS}
+                  value={salutation}
+                  testId="applicant-salutation-selector"
+                  allowToggleOff
+                  onChange={(val) => {
+                    setSalutation(val);
+                    const inferred = getDefaultGenderForSalutation(val);
+                    if (inferred) setGender(inferred);
+                  }}
+                />
                 <div>
                   <label className="block text-xs font-semibold text-[#475467] mb-1">
                     {activeSlotRole.isPrimary ? 'Applicant Name *' : 'Co-applicant Name *'}
@@ -1213,27 +1243,57 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       setError('');
                     }}
                     placeholder="Full name"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <SegmentedSelector
+                  label="Gender"
+                  options={GENDER_OPTIONS}
+                  value={gender}
+                  testId="applicant-gender-selector"
+                  allowToggleOff
+                  onChange={setGender}
+                />
+                <SegmentedSelector
+                  label="Marital Status"
+                  options={MARITAL_STATUS_OPTIONS}
+                  value={maritalStatus}
+                  testId="applicant-marital-status-selector"
+                  allowToggleOff
+                  onChange={(val) => {
+                    setMaritalStatus(val);
+                    if (!isMarriedStatus(val)) {
+                      setSpouseName('');
+                    }
+                  }}
+                />
+              </div>
+
+              {isMarriedStatus(maritalStatus) && (
+                <div>
+                  <label htmlFor="applicant-spouse-name" className="block text-xs font-semibold text-[#475467] mb-1">
+                    Spouse&apos;s Name
+                  </label>
+                  <input
+                    id="applicant-spouse-name"
+                    type="text"
+                    value={spouseName}
+                    onChange={(e) => setSpouseName(e.target.value)}
+                    placeholder="Enter spouse's full name"
                     className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#475467] mb-1">
-                    Relationship
-                  </label>
-                  <select
-                    value={relationship}
-                    onChange={(e) => setRelationship(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                  >
-                    <option value="">Select relationship</option>
-                    {RELATIONSHIPS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+              )}
+
+              <RelationshipSelector
+                id="applicant-relationship"
+                value={relationship}
+                onChange={setRelationship}
+                testId="applicant-relationship-selector"
+              />
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
@@ -1262,48 +1322,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="applicant-marital-status" className="block text-xs font-semibold text-[#475467] mb-1">
-                    Marital Status
-                  </label>
-                  <select
-                    id="applicant-marital-status"
-                    value={maritalStatus}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setMaritalStatus(val);
-                      if (!isMarriedStatus(val)) {
-                        setSpouseName('');
-                      }
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                  >
-                    <option value="">Select marital status</option>
-                    {MARITAL_STATUS_OPTIONS.map((status) => (
-                      <option key={status} value={status}>
-                        {status}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {isMarriedStatus(maritalStatus) && (
-                  <div>
-                    <label htmlFor="applicant-spouse-name" className="block text-xs font-semibold text-[#475467] mb-1">
-                      Spouse&apos;s Name
-                    </label>
-                    <input
-                      id="applicant-spouse-name"
-                      type="text"
-                      value={spouseName}
-                      onChange={(e) => setSpouseName(e.target.value)}
-                      placeholder="Enter spouse's full name"
-                      className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                    />
-                  </div>
-                )}
               </div>
 
               <div>
@@ -1765,7 +1783,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     onRemoveClick={() => updateCo(idx, { photoUri: '' })}
                   />
 
-                  <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="grid sm:grid-cols-[185px_1fr] gap-3">
+                    <SegmentedSelector
+                      label="Title"
+                      options={SALUTATION_OPTIONS}
+                      value={person.salutation}
+                      testId={`co-${idx}-salutation-selector`}
+                      allowToggleOff
+                      onChange={(val) => {
+                        const inferred = getDefaultGenderForSalutation(val);
+                        updateCo(idx, {
+                          salutation: val,
+                          ...(inferred ? { gender: inferred } : {}),
+                        });
+                      }}
+                    />
                     <div>
                       <label className="block text-xs font-semibold text-[#475467] mb-1">
                         {activeSlotRole.isPrimary ? 'Applicant Name' : 'Co-applicant Name'}
@@ -1775,27 +1807,57 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         value={person.name}
                         onChange={(e) => updateCo(idx, { name: e.target.value })}
                         placeholder="Full name"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <SegmentedSelector
+                      label="Gender"
+                      options={GENDER_OPTIONS}
+                      value={person.gender}
+                      testId={`co-${idx}-gender-selector`}
+                      allowToggleOff
+                      onChange={(val) => updateCo(idx, { gender: val })}
+                    />
+                    <SegmentedSelector
+                      label="Marital Status"
+                      options={MARITAL_STATUS_OPTIONS}
+                      value={person.maritalStatus}
+                      testId={`co-${idx}-marital-status-selector`}
+                      allowToggleOff
+                      onChange={(val) =>
+                        updateCo(idx, {
+                          maritalStatus: val,
+                          spouseName: isMarriedStatus(val) ? person.spouseName : '',
+                        })
+                      }
+                    />
+                  </div>
+
+                  {isMarriedStatus(person.maritalStatus) && (
+                    <div>
+                      <label htmlFor={`co-${idx}-spouse-name`} className="block text-xs font-semibold text-[#475467] mb-1">
+                        Spouse&apos;s Name
+                      </label>
+                      <input
+                        id={`co-${idx}-spouse-name`}
+                        type="text"
+                        value={person.spouseName}
+                        onChange={(e) => updateCo(idx, { spouseName: e.target.value })}
+                        placeholder="Enter spouse's full name"
                         className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#475467] mb-1">
-                        Relationship
-                      </label>
-                      <select
-                        value={person.relationship}
-                        onChange={(e) => updateCo(idx, { relationship: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                      >
-                        <option value="">Select relationship</option>
-                        {RELATIONSHIPS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                  )}
+
+                  <RelationshipSelector
+                    id={`co-${idx}-relationship`}
+                    value={person.relationship}
+                    onChange={(val) => updateCo(idx, { relationship: val })}
+                    testId={`co-${idx}-relationship-selector`}
+                  />
 
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
@@ -1824,48 +1886,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
                       />
                     </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor={`co-${idx}-marital-status`} className="block text-xs font-semibold text-[#475467] mb-1">
-                        Marital Status
-                      </label>
-                      <select
-                        id={`co-${idx}-marital-status`}
-                        value={person.maritalStatus}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          updateCo(idx, {
-                            maritalStatus: val,
-                            spouseName: isMarriedStatus(val) ? person.spouseName : '',
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                      >
-                        <option value="">Select marital status</option>
-                        {MARITAL_STATUS_OPTIONS.map((status) => (
-                          <option key={status} value={status}>
-                            {status}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {isMarriedStatus(person.maritalStatus) && (
-                      <div>
-                        <label htmlFor={`co-${idx}-spouse-name`} className="block text-xs font-semibold text-[#475467] mb-1">
-                          Spouse&apos;s Name
-                        </label>
-                        <input
-                          id={`co-${idx}-spouse-name`}
-                          type="text"
-                          value={person.spouseName}
-                          onChange={(e) => updateCo(idx, { spouseName: e.target.value })}
-                          placeholder="Enter spouse's full name"
-                          className="w-full px-3 py-2 rounded-xl border border-[#D0D5DD] bg-white text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
-                        />
-                      </div>
-                    )}
                   </div>
 
                   <div>

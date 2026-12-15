@@ -62,8 +62,6 @@ import { RenameModal, type FileMenuAction } from './FileActionMenu';
 import { RightSideActionDrawer } from './RightSideActionDrawer';
 import {
   normalizeRenamedFilename,
-  toggleSelectAllItems,
-  toggleSelectionItem,
   useLongPressController,
 } from '../utils/fileActions';
 import { scanIdentityNumbersFromDocs } from '../services/idDocScanner';
@@ -81,6 +79,9 @@ import type {
 } from '../utils/transferDestinationHelper';
 import {
   formatDocumentSlotSubtitle,
+  inferDocumentMimeType,
+  nextSelectionAfterSelectAll,
+  nextSelectionAfterToggle,
   toggleExpandedSlotKey,
   toggleInlineFileIndex,
   toggleSelectAllInlineFiles,
@@ -272,6 +273,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
   const [sharingUri, setSharingUri] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const slotLongPress = useLongPressController(420);
   const modalLongPress = useLongPressController(420);
 
@@ -1101,15 +1103,38 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     setActionOpen(true);
   };
 
+  const toggleSlotSelection = (slotId: string) => {
+    const next = nextSelectionAfterToggle(selectedSlots, slotId);
+    setSelectedSlots(next.items);
+    setSlotSelectionMode(next.active);
+  };
+
+  const toggleModalFileSelection = (idx: number) => {
+    const next = nextSelectionAfterToggle(selectedModalIndices, idx);
+    setSelectedModalIndices(next.items);
+    setModalSelectionMode(next.active);
+  };
+
+  const toggleSelectAllModalFiles = () => {
+    const next = nextSelectionAfterSelectAll(
+      activeFiles.map((_, idx) => idx),
+      selectedModalIndices
+    );
+    setSelectedModalIndices(next.items);
+    setModalSelectionMode(next.active);
+  };
+
   const handleImportFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (selectedFiles.length === 0) return;
     setBusyUpload(true);
     setActionError('');
     try {
       const added: UploadedDocFile[] = [];
-      for (const file of Array.from(fileList)) {
-        const uri = await saveMediaBlob(file, file.name, file.type || 'application/octet-stream');
+      for (const file of selectedFiles) {
+        const mimeType = inferDocumentMimeType(file.name, file.type);
+        const uri = await saveMediaBlob(file, file.name, mimeType);
         added.push({ uri, name: file.name, source: 'Imported' });
       }
       const updatedCustomer = await saveBucketUpdate(activeBucketType, (bucket) => {
@@ -1124,6 +1149,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
       const uploadDocKey = activeDocKey;
       const uploadPersonIdx = selectedPerson;
       setActionOpen(false);
+      flashNotice(`Imported ${added.length} file${added.length === 1 ? '' : 's'}.`);
       void tryAutoExtractIdentityFromUpload(
         updatedCustomer,
         uploadBucketType,
@@ -1134,7 +1160,6 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to import document');
     } finally {
-      e.target.value = '';
       setBusyUpload(false);
     }
   };
@@ -1845,6 +1870,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       key={cat.title}
                       type="button"
                       onClick={() => {
+                        setSlotSelectionMode(false);
                         setSelectedSlots([]);
                         setCategorySlideDir('right');
                         setCategoryIndex(idx);
@@ -1892,8 +1918,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                   const isSelected = selectedSlots.includes(slotId);
                   const lp = slotLongPress.bind(
                     () => {
-                      setSlotSelectionMode(true);
-                      setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                      toggleSlotSelection(slotId);
                     },
                     files.length > 0
                   );
@@ -1915,7 +1940,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         selected={isSelected}
                         longPress={lp}
                         onAdd={() => openActions(doc, key, 'property', files.length > 0)}
-                        onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
+                        onToggleSelect={() => toggleSlotSelection(slotId)}
                         onView={(fileIdx = 0) => void openDocumentFromTile(key, 'property', doc, fileIdx)}
                       />
                     );
@@ -1927,8 +1952,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     const isSelected = selectedSlots.includes(slotId);
                     const lp = slotLongPress.bind(
                       () => {
-                        setSlotSelectionMode(true);
-                        setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                        toggleSlotSelection(slotId);
                       },
                       files.length > 0
                     );
@@ -1950,7 +1974,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                         selected={isSelected}
                         longPress={lp}
                         onAdd={() => openActions(doc, key, 'other', files.length > 0)}
-                        onToggleSelect={() => setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))}
+                        onToggleSelect={() => toggleSlotSelection(slotId)}
                         onView={(fileIdx = 0) => void openDocumentFromTile(key, 'other', doc, fileIdx)}
                       />
                     );
@@ -2017,8 +2041,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       const isSelected = selectedSlots.includes(slotId);
                       const lp = slotLongPress.bind(
                         () => {
-                          setSlotSelectionMode(true);
-                          setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                          toggleSlotSelection(slotId);
                         },
                         uploadedCount > 0
                       );
@@ -2046,9 +2069,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                                 selected={isSelected}
                                 longPress={lp}
                                 onAdd={() => openActions(doc, key, 'person', uploadedCount > 0)}
-                                onToggleSelect={() =>
-                                  setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
-                                }
+                                onToggleSelect={() => toggleSlotSelection(slotId)}
                                 onView={(fileIdx = 0) =>
                                   void openDocumentFromTile(key, 'person', doc, fileIdx)
                                 }
@@ -2134,8 +2155,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                       const isSelected = selectedSlots.includes(slotId);
                       const lp = slotLongPress.bind(
                         () => {
-                          setSlotSelectionMode(true);
-                          setSelectedSlots((prev) => toggleSelectionItem(prev, slotId));
+                          toggleSlotSelection(slotId);
                         },
                         files.length > 0
                       );
@@ -2157,9 +2177,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           selected={isSelected}
                           longPress={lp}
                           onAdd={() => openActions(doc, key, 'person', files.length > 0)}
-                          onToggleSelect={() =>
-                            setSelectedSlots((prev) => toggleSelectionItem(prev, slotId))
-                          }
+                          onToggleSelect={() => toggleSlotSelection(slotId)}
                           onView={(fileIdx = 0) =>
                             void openDocumentFromTile(key, 'person', doc, fileIdx)
                           }
@@ -2187,9 +2205,19 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
         </>
       )}
 
-      {/* Hidden File Input */}
+      {/* Hidden File & Multi-Photo Inputs */}
+      <input
+        ref={photoInputRef}
+        data-testid="doc-photo-import-input"
+        type="file"
+        multiple
+        accept="image/*"
+        onChange={handleImportFiles}
+        className="hidden"
+      />
       <input
         ref={fileInputRef}
+        data-testid="doc-file-import-input"
         type="file"
         multiple
         accept="application/pdf,image/*"
@@ -2209,12 +2237,13 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                 <p className="text-xs text-[#667085]">
                   {manageMode
                     ? `${activeFiles.length} uploaded file(s) · Hold any file to select`
-                    : 'Upload PDFs/images or scan pages to PDF'}
+                    : 'Import multiple photos, PDFs/files, or scan pages to PDF'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
+                  setModalSelectionMode(false);
                   setSelectedModalIndices([]);
                   setActionOpen(false);
                 }}
@@ -2232,26 +2261,42 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
             )}
 
             {!manageMode && (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  disabled={busyUpload}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
-                >
-                  <CloudUpload className="w-7 h-7 text-[#0F766E]" />
-                  <span className="font-bold text-sm text-[#0F172A]">Import</span>
-                  <span className="text-[11px] text-[#667085]">Choose PDF or Images</span>
-                </button>
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="doc-import-photos-btn"
+                    disabled={busyUpload}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-1.5 text-center transition-colors disabled:opacity-50"
+                  >
+                    <ImageIcon className="w-6 h-6 text-[#0F766E]" />
+                    <span className="font-bold text-sm text-[#0F172A]">Import Photos</span>
+                    <span className="text-[11px] text-[#667085]">Select multiple photos</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="doc-import-files-btn"
+                    disabled={busyUpload}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-1.5 text-center transition-colors disabled:opacity-50"
+                  >
+                    <CloudUpload className="w-6 h-6 text-[#0F766E]" />
+                    <span className="font-bold text-sm text-[#0F172A]">Import Files</span>
+                    <span className="text-[11px] text-[#667085]">Choose PDFs or photos</span>
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={busyUpload}
                   onClick={() => setScannerOpen(true)}
-                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+                  className="w-full p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] hover:border-[#0F766E] hover:bg-[#F0FDFA] flex items-center justify-center gap-3 text-left transition-colors disabled:opacity-50"
                 >
-                  <Camera className="w-7 h-7 text-[#0F766E]" />
-                  <span className="font-bold text-sm text-[#0F172A]">Google Scanner</span>
-                  <span className="text-[11px] text-[#667085]">Auto detect and save as PDF</span>
+                  <Camera className="w-6 h-6 text-[#0F766E] shrink-0" />
+                  <div>
+                    <p className="font-bold text-sm text-[#0F172A]">Google Scanner</p>
+                    <p className="text-[11px] text-[#667085]">Auto detect and save as PDF</p>
+                  </div>
                 </button>
               </div>
             )}
@@ -2286,14 +2331,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedModalIndices((prev) =>
-                          toggleSelectAllItems(
-                            activeFiles.map((_, idx) => idx),
-                            prev
-                          )
-                        )
-                      }
+                      onClick={toggleSelectAllModalFiles}
                       className="text-[11px] font-semibold text-[#0F766E] hover:underline"
                     >
                       {selectedModalIndices.length === activeFiles.length ? 'Clear all' : 'Select all'}
@@ -2320,8 +2358,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                     const maskedFile = isMaskedAadhaarFile(file);
                     const isSelected = selectedModalIndices.includes(idx);
                     const lp = modalLongPress.bind(() => {
-                      setModalSelectionMode(true);
-                      setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx));
+                      toggleModalFileSelection(idx);
                     });
 
                     return (
@@ -2346,7 +2383,7 @@ export const CustomerChecklist: React.FC<CustomerChecklistProps> = ({
                           onClick={() => {
                             if (lp.consumeClick()) return;
                             if (modalSelectionActive) {
-                              setSelectedModalIndices((prev) => toggleSelectionItem(prev, idx));
+                              toggleModalFileSelection(idx);
                             } else {
                               const playlist: DocumentPreviewPlaylist | undefined =
                                 activeFiles.length > 1

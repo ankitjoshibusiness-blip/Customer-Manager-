@@ -13,6 +13,13 @@ import {
   isLegacyDuplicateBackupFile,
   type BackupFileKind,
 } from '../utils/backupHelpers';
+import {
+  LEGACY_SINGLE_SHOT_MAX_BYTES,
+  blobToBase64Safe,
+  saveBackupViaAndroidBridge,
+  type AndroidBackupBridgeHost,
+  type AndroidDownloaderBridge,
+} from '../utils/androidBackupBridge';
 import { APP_LANGUAGE_STORAGE_KEY } from '../utils/i18n';
 import { TAB_ORDER_STORAGE_KEY, VISIBLE_TABS_STORAGE_KEY } from '../utils/profileTabs';
 
@@ -276,15 +283,6 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
   return customers.length;
 }
 
-interface AndroidDownloaderBridge {
-  saveBase64File?: (fileName: string, mimeType: string, base64Data: string) => void;
-}
-
-interface AndroidFileDownloaderBridge {
-  saveBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
-  replaceBase64File?: (base64: string, requestedName: string, requestedMime: string) => boolean;
-}
-
 interface AndroidBackupFolderBridge {
   pickFolder?: () => void;
   getSavedFolderLabel?: () => string;
@@ -430,55 +428,7 @@ export async function writeOrReplaceInDirectory(
   return { replacedExisting, removedDuplicates, fileName };
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      resolve(result.includes(',') ? result.split(',')[1] : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to encode backup file.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/**
- * Saves a backup file by overwriting/replacing the existing file on Android APK when available,
- * or downloading the canonical backup filename in standard browsers.
- */
-export async function triggerBackupReplaceDownload(
-  blob: Blob,
-  fileName: string
-): Promise<'android-replaced' | 'downloaded'> {
-  const fileBridge = (window as unknown as { AndroidFileDownloader?: AndroidFileDownloaderBridge })
-    .AndroidFileDownloader;
-  if (fileBridge?.replaceBase64File) {
-    const base64 = await blobToBase64(blob);
-    const ok = fileBridge.replaceBase64File(
-      base64,
-      fileName,
-      blob.type || 'application/octet-stream'
-    );
-    if (ok) return 'android-replaced';
-  }
-  triggerBlobDownload(blob, fileName);
-  return 'downloaded';
-}
-
-export function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const bridge = (window as unknown as { AndroidDownloader?: AndroidDownloaderBridge })
-    .AndroidDownloader;
-  if (bridge?.saveBase64File) {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      bridge.saveBase64File?.(fileName, blob.type || 'application/octet-stream', base64);
-    };
-    reader.readAsDataURL(blob);
-    return;
-  }
-
+function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -487,6 +437,45 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/**
+ * Saves a backup file by streaming chunks to the Android APK native bridge (avoiding WebView
+ * JavaBridge OOM / replaceBase64File Java exceptions), falling back cleanly to guarded legacy
+ * bridges or standard browser download.
+ */
+export async function triggerBackupReplaceDownload(
+  blob: Blob,
+  fileName: string
+): Promise<'android-replaced' | 'downloaded'> {
+  const host = window as unknown as AndroidBackupBridgeHost;
+  const bridgeResult = await saveBackupViaAndroidBridge(blob, fileName, host);
+  if (bridgeResult.handled) {
+    return bridgeResult.outcome;
+  }
+  triggerBrowserBlobDownload(blob, fileName);
+  return 'downloaded';
+}
+
+export function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const bridge = (window as unknown as { AndroidDownloader?: AndroidDownloaderBridge })
+    .AndroidDownloader;
+  if (bridge?.saveBase64File && blob.size <= LEGACY_SINGLE_SHOT_MAX_BYTES) {
+    void blobToBase64Safe(blob)
+      .then((base64) => {
+        try {
+          bridge.saveBase64File?.(fileName, blob.type || 'application/octet-stream', base64);
+        } catch {
+          triggerBrowserBlobDownload(blob, fileName);
+        }
+      })
+      .catch(() => {
+        triggerBrowserBlobDownload(blob, fileName);
+      });
+    return;
+  }
+
+  triggerBrowserBlobDownload(blob, fileName);
 }
 
 export interface FullZipExportResult {
@@ -594,6 +583,8 @@ function buildCustomerProfileText(
   );
 
   const detailFields: Array<[string, string]> = [
+    ['Title', 'salutation'],
+    ['Gender', 'gender'],
     ['Relationship', 'relationship'],
     ["Father's Name", 'fatherName'],
     ["Mother's Name", 'motherName'],
@@ -643,6 +634,8 @@ function buildCustomerProfileText(
     coApplicants.forEach((co, index) => {
       lines.push(`Co-Applicant ${index + 1}: ${String(co.name ?? '').trim() || 'Unnamed'}`);
       const coFields: Array<[string, string]> = [
+        ['Title', 'salutation'],
+        ['Gender', 'gender'],
         ['Relationship', 'relationship'],
         ["Father's Name", 'fatherName'],
         ["Mother's Name", 'motherName'],

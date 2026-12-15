@@ -97,7 +97,10 @@ export function exportCustomerProfilePdf(customer: Customer): void {
   drawWrappedLine('COMPLETE CUSTOMER PROFILE', 12.5, [38, 31, 55], true, 22);
 
   drawSection('Customer Details');
-  drawWrappedLine(`Name: ${customer.name}`);
+  const displayTitle = typeof details.salutation === 'string' && details.salutation.trim()
+    ? `${details.salutation.trim()} ${customer.name}`
+    : customer.name;
+  drawWrappedLine(`Name: ${displayTitle}`);
   drawWrappedLine(`Mobile: ${customer.mobile}`);
   if (typeof details.aadhaarNumber === 'string' && details.aadhaarNumber.trim()) {
     drawWrappedLine(`Aadhaar Card Number: ${details.aadhaarNumber.trim()}`);

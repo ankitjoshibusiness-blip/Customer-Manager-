@@ -1,9 +1,83 @@
+export const SALUTATION_OPTIONS = ['Mr.', 'Miss', 'Mrs.'] as const;
+export type SalutationOption = (typeof SALUTATION_OPTIONS)[number];
+
+export const GENDER_OPTIONS = ['Male', 'Female'] as const;
+export type GenderOption = (typeof GENDER_OPTIONS)[number];
+
 export const MARITAL_STATUS_OPTIONS = [
-  'Unmarried',
   'Married',
-  'Widowed',
-  'Divorced',
+  'Unmarried',
+  'Widow',
 ] as const;
+export type MaritalStatusOption = (typeof MARITAL_STATUS_OPTIONS)[number];
+
+export interface RelationshipGroup {
+  id: string;
+  label: string;
+  options: readonly string[];
+}
+
+export const RELATIONSHIP_GROUPS: readonly RelationshipGroup[] = [
+  {
+    id: 'primary',
+    label: 'Self & Spouse',
+    options: ['Self', 'Husband', 'Wife'],
+  },
+  {
+    id: 'parents_children',
+    label: 'Parents & Children',
+    options: ['Father', 'Mother', 'Son', 'Daughter'],
+  },
+  {
+    id: 'siblings_grandparents',
+    label: 'Siblings & Grandparents',
+    options: ['Brother', 'Sister', 'Grand Father', 'Grand Mother'],
+  },
+  {
+    id: 'extended',
+    label: 'Extended Family & Other',
+    options: ['Uncle', 'Aunt', 'Cousin', 'Friend', 'Other'],
+  },
+] as const;
+
+export const RELATIONSHIP_OPTIONS: readonly string[] = RELATIONSHIP_GROUPS.flatMap(
+  (group) => group.options
+);
+
+export function getRelationshipGroupLabel(relationship?: string | null): string {
+  const target = String(relationship ?? '').trim().toLowerCase();
+  if (!target) return '';
+  const match = RELATIONSHIP_GROUPS.find((group) =>
+    group.options.some((opt) => opt.toLowerCase() === target)
+  );
+  return match ? match.label : '';
+}
+
+export function normalizeMaritalStatus(maritalStatus?: string | null): string {
+  const trimmed = String(maritalStatus ?? '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'married') return 'Married';
+  if (lower === 'unmarried' || lower === 'single') return 'Unmarried';
+  if (lower === 'widow' || lower === 'widowed') return 'Widow';
+  return trimmed;
+}
+
+export function getDefaultGenderForSalutation(salutation?: string | null): GenderOption | '' {
+  const normalized = String(salutation ?? '').trim().toLowerCase();
+  if (normalized === 'mr.' || normalized === 'mr') return 'Male';
+  if (normalized === 'miss' || normalized === 'mrs.' || normalized === 'mrs') return 'Female';
+  return '';
+}
+
+export function formatNameWithSalutation(name: string, salutation?: string | null): string {
+  const cleanName = String(name ?? '').trim();
+  const cleanSalutation = String(salutation ?? '').trim();
+  if (!cleanName) return cleanSalutation;
+  if (!cleanSalutation) return cleanName;
+  if (/^(mr\.?|mrs\.?|miss)\s+/i.test(cleanName)) return cleanName;
+  return `${cleanSalutation} ${cleanName}`;
+}
 
 export function isMarriedStatus(maritalStatus?: string | null): boolean {
   return String(maritalStatus ?? '').trim().toLowerCase() === 'married';

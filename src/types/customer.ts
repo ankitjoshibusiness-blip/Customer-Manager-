@@ -28,6 +28,8 @@ export interface ApplicationDetails {
   primaryApplicantIndex?: number;
   customerId?: string;
   loanId?: string;
+  salutation?: string;
+  gender?: string;
   relationship?: string;
   maritalStatus?: string;
   fatherName?: string;
@@ -76,7 +78,9 @@ export interface ApplicationDetails {
 }
 
 export interface CoApplicantData {
+  salutation?: string;
   name: string;
+  gender?: string;
   photoUri?: string;
   relationship: string;
   maritalStatus?: string;

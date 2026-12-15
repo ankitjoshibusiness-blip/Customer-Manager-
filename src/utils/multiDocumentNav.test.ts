@@ -6,6 +6,9 @@ import {
   formatCompactDocTabLabel,
   formatDocumentSlotSubtitle,
   getAdjacentDocumentIndex,
+  inferDocumentMimeType,
+  nextSelectionAfterSelectAll,
+  nextSelectionAfterToggle,
   pruneInlineSelectionIndices,
   toggleExpandedSlotKey,
   toggleInlineFileIndex,
@@ -79,3 +82,34 @@ test('pruneInlineSelectionIndices drops out-of-range indices after file delete o
   assert.equal(pruneInlineSelectionIndices({ slotId: 'person::aadhaar', indices: [2] }, 'person::aadhaar', 2), null);
   assert.equal(pruneInlineSelectionIndices(sel, 'person::aadhaar', 0), null);
 });
+
+test('inferDocumentMimeType preserves valid MIME and infers from extension when blank or generic', () => {
+  assert.equal(inferDocumentMimeType('aadhaar.jpg', 'image/jpeg'), 'image/jpeg');
+  assert.equal(inferDocumentMimeType('aadhaar_front.JPG', ''), 'image/jpeg');
+  assert.equal(inferDocumentMimeType('pan_card.png', 'application/octet-stream'), 'image/png');
+  assert.equal(inferDocumentMimeType('photo.webp', undefined), 'image/webp');
+  assert.equal(inferDocumentMimeType('iphone_photo.HEIC', ''), 'image/heic');
+  assert.equal(inferDocumentMimeType('statement.pdf', ''), 'application/pdf');
+  assert.equal(inferDocumentMimeType('unknown_blob', ''), 'application/octet-stream');
+});
+
+test('nextSelectionAfterToggle exits selection mode automatically when last item is deselected', () => {
+  const first = nextSelectionAfterToggle<string>([], 'slot-1');
+  assert.deepEqual(first, { items: ['slot-1'], active: true });
+  const second = nextSelectionAfterToggle(first.items, 'slot-2');
+  assert.deepEqual(second, { items: ['slot-1', 'slot-2'], active: true });
+  const backToOne = nextSelectionAfterToggle(second.items, 'slot-1');
+  assert.deepEqual(backToOne, { items: ['slot-2'], active: true });
+  const empty = nextSelectionAfterToggle(backToOne.items, 'slot-2');
+  assert.deepEqual(empty, { items: [], active: false });
+});
+
+test('nextSelectionAfterSelectAll exits selection mode automatically when clearing all items', () => {
+  const all = nextSelectionAfterSelectAll(['a', 'b'], ['a']);
+  assert.deepEqual(all, { items: ['a', 'b'], active: true });
+  const cleared = nextSelectionAfterSelectAll(['a', 'b'], ['a', 'b']);
+  assert.deepEqual(cleared, { items: [], active: false });
+  const emptyList = nextSelectionAfterSelectAll<string>([], []);
+  assert.deepEqual(emptyList, { items: [], active: false });
+});
+
