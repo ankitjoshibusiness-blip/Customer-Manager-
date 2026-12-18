@@ -1777,6 +1777,96 @@ jobs:
           print("Upgraded Android WebView onShowFileChooser for native multi-photo and multi-file selection.")
           PY
 
+      - name: Anchor bottom navigation when Android keyboard opens
+        run: |
+          set -e
+          SETTINGS="$(find "$GITHUB_WORKSPACE/source" -type f -name settings.gradle.kts -print -quit)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          APP_DIR="$PROJECT_DIR/app"
+          python3 - "$APP_DIR" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          app = Path(sys.argv[1])
+          manifest = app / "src/main/AndroidManifest.xml"
+          if manifest.is_file():
+              m_text = manifest.read_text()
+              if "windowSoftInputMode" not in m_text:
+                  m_text = re.sub(
+                      r'(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*)(>)',
+                      r'\1\n            android:windowSoftInputMode="adjustResize"\2',
+                      m_text,
+                      count=1,
+                  )
+              else:
+                  m_text = re.sub(
+                      r'android:windowSoftInputMode="[^"]*"',
+                      'android:windowSoftInputMode="adjustResize"',
+                      m_text,
+                  )
+              manifest.write_text(m_text)
+
+          main = app / "src/main/java/com/customermanager/app/MainActivity.kt"
+          source = main.read_text()
+          imports = [
+              "import android.graphics.Rect",
+              "import android.view.ViewTreeObserver",
+          ]
+          package_line = re.search(r"^package .*?$", source, re.M)
+          if not package_line:
+              raise SystemExit("Could not find Kotlin package declaration")
+          for item in imports:
+              if item not in source:
+                  source = source[:package_line.end()] + "\n" + item + source[package_line.end():]
+                  package_line = re.search(r"^package .*?$", source, re.M)
+
+          helper_marker = '    @SuppressLint("SetJavaScriptEnabled")'
+          ime_helpers = '''
+              private var lastImeVisible: Boolean? = null
+
+              private fun installKeyboardVisibilityBridge() {
+                  val rootView = window.decorView
+                  rootView.viewTreeObserver.addOnGlobalLayoutListener(ViewTreeObserver.OnGlobalLayoutListener {
+                      val rect = Rect()
+                      rootView.getWindowVisibleDisplayFrame(rect)
+                      val screenHeight = rootView.height
+                      if (screenHeight <= 0) return@OnGlobalLayoutListener
+                      val keypadHeight = screenHeight - rect.bottom
+                      val isImeOpen = keypadHeight > screenHeight * 0.15
+                      if (lastImeVisible == isImeOpen) return@OnGlobalLayoutListener
+                      lastImeVisible = isImeOpen
+                      val jsFlag = if (isImeOpen) "true" else "false"
+                      runOnUiThread {
+                          if (::webView.isInitialized) {
+                              webView.evaluateJavascript(
+                                  "(function(){window.__androidImeOpen=$jsFlag;if(window.__setAndroidImeOpen)window.__setAndroidImeOpen($jsFlag);})();",
+                                  null
+                              )
+                          }
+                      }
+                  })
+              }
+
+          '''
+          if "private fun installKeyboardVisibilityBridge()" not in source:
+              if helper_marker not in source:
+                  raise SystemExit("Could not find MainActivity insertion point for keyboard bridge")
+              source = source.replace(helper_marker, ime_helpers + helper_marker, 1)
+
+          on_create = re.search(r"(override\s+fun\s+onCreate\s*\(\s*savedInstanceState\s*:\s*Bundle\?\s*\)\s*\{)", source)
+          if not on_create:
+              raise SystemExit("Could not locate MainActivity.onCreate(Bundle?)")
+          super_call = re.search(r"super\.onCreate\(savedInstanceState\)", source[on_create.end():])
+          if not super_call:
+              raise SystemExit("Could not locate super.onCreate(savedInstanceState)")
+          insert_at = on_create.end() + super_call.end()
+          if "installKeyboardVisibilityBridge()" not in source:
+              source = source[:insert_at] + "\n        installKeyboardVisibilityBridge()" + source[insert_at:]
+
+          main.write_text(source)
+          print("Configured adjustResize and Android IME visibility bridge.")
+          PY
+
       - name: Add startup crash diagnostics
         run: |
           set -e

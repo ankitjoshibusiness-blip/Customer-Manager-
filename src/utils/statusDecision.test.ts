@@ -98,3 +98,12 @@ test('appendRejectionReasonToNotes does not duplicate identical trailing rejecti
   const twice = appendRejectionReasonToNotes(once, 'Incomplete Documents', ts);
   assert.equal(once, twice);
 });
+
+test('appendRejectionReasonToNotes appends formatted paragraph to rich HTML notes without duplication', () => {
+  const ts = Date.UTC(2026, 11, 14);
+  const html = '<p><strong>Visited</strong> office.</p>';
+  const once = appendRejectionReasonToNotes(html, 'Negative Verification', ts);
+  assert.match(once, /^<p><strong>Visited<\/strong> office\.<\/p><p><strong>\[Rejected — .*2026\]:<\/strong> Negative Verification<\/p>$/);
+  const twice = appendRejectionReasonToNotes(once, 'Negative Verification', ts);
+  assert.equal(once, twice);
+});

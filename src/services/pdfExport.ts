@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { Customer } from '../types/customer';
 import { downloadDocumentBlob } from '../utils/documentShare';
+import { htmlNotesToPlainText } from '../utils/notesFormatting';
 
 function labelFor(key: string): string {
   const spaced = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
@@ -153,7 +154,7 @@ export function exportCustomerProfilePdf(customer: Customer): void {
   });
 
   drawSection('Notes');
-  drawWrappedLine(customer.notes?.trim() || 'No notes added');
+  drawWrappedLine(htmlNotesToPlainText(customer.notes) || 'No notes added');
 
   const safeName = (customer.name || 'Customer').replace(/[^A-Za-z0-9_-]/g, '_');
   const pdfBlob = doc.output('blob');

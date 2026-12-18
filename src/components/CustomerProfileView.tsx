@@ -104,6 +104,8 @@ import {
 } from './MediaViewers';
 import { DraggableProfileTabs } from './DraggableProfileTabs';
 import { PhoneCallButton } from './PhoneCallButton';
+import { RichTextNotesEditor } from './RichTextNotesEditor';
+import { htmlNotesToPlainText, sanitizeNotesForStorage } from '../utils/notesFormatting';
 import {
   DEFAULT_PROFILE_TAB_ORDER,
   TAB_ORDER_STORAGE_KEY,
@@ -492,10 +494,6 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
     onBack();
     return true;
   });
-
-  useEffect(() => {
-    setNoteDraft(customer.notes);
-  }, [customer.id, customer.notes]);
 
   useEffect(() => {
     setSelectedPersonIdx(primaryApplicantIndex);
@@ -1091,17 +1089,20 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
   };
 
   const handleSaveNotes = async () => {
-    await onCustomerUpdate({ ...customer, notes: noteDraft.trim() });
+    const cleanNotes = sanitizeNotesForStorage(noteDraft);
+    setNoteDraft(cleanNotes);
+    await onCustomerUpdate({ ...customer, notes: cleanNotes });
     setNoteSavedToast('Notes saved');
     window.setTimeout(() => setNoteSavedToast(''), 2500);
   };
 
   const handleShareNotes = async () => {
+    const plainNotes = htmlNotesToPlainText(noteDraft);
     const fileName = `${customer.name || 'Customer'}-notes.txt`;
-    const blob = new Blob([noteDraft], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([plainNotes], { type: 'text/plain;charset=utf-8' });
     if (navigator.share) {
       try {
-        await navigator.share({ title: fileName, text: noteDraft });
+        await navigator.share({ title: fileName, text: plainNotes });
         return;
       } catch {
         // fallback to download
@@ -1495,24 +1496,25 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         </div>
       </div>
 
-      {/* Clean Underlined Horizontal Profile Tabs (Hold & Drag to Reorder) */}
-      <DraggableProfileTabs
-        tabs={orderedVisibleTabItems}
-        activeTabId={profileTab}
-        onSelectTab={switchProfileTab}
-        onReorderTab={handleReorderTab}
-        onOpenCustomize={() => setShowNavSettings(true)}
-      />
+      {/* Clean Underlined Horizontal Profile Tabs (Hold & Drag to Reorder) + Content Viewport */}
+      <div className={profileTab === 4 ? 'space-y-0' : 'space-y-5'}>
+        <DraggableProfileTabs
+          tabs={orderedVisibleTabItems}
+          activeTabId={profileTab}
+          onSelectTab={switchProfileTab}
+          onReorderTab={handleReorderTab}
+          onOpenCustomize={() => setShowNavSettings(true)}
+        />
 
-      {/* Main Content Viewport */}
-      <div
-        key={`profile-tab-${profileTab}`}
-        data-testid="profile-tab-viewport"
-        data-slide-dir={tabSlideDir}
-        className={`w-full min-w-0 ${
-          tabSlideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
-        }`}
-      >
+        {/* Main Content Viewport */}
+        <div
+          key={`profile-tab-${profileTab}`}
+          data-testid="profile-tab-viewport"
+          data-slide-dir={tabSlideDir}
+          className={`w-full min-w-0 ${
+            tabSlideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
+          }`}
+        >
         {profileTab === 0 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2160,45 +2162,55 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         )}
 
         {profileTab === 4 && (
-          <div className="bg-white rounded-2xl border border-[#E4E7EC] p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#0F172A]">Customer notes</h3>
-              {noteSavedToast && (
-                <span className="text-xs font-semibold text-[#047857]">{noteSavedToast}</span>
-              )}
-            </div>
-            {normalizedStatus === 'Reject' && details.rejectionReason?.trim() && (
-              <div
-                data-testid="notes-rejection-reason"
-                className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 space-y-0.5"
-              >
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
-                  Rejection Reason
-                </p>
-                <p className="text-xs sm:text-sm font-medium text-[#7F1D1D] break-words">
-                  {details.rejectionReason}
-                </p>
-              </div>
-            )}
-            <textarea
-              rows={10}
+          <div className="bg-white rounded-b-2xl rounded-t-none border-x border-b border-[#E4E7EC] p-4 sm:p-5 space-y-4 relative">
+            <RichTextNotesEditor
               value={noteDraft}
-              onChange={(e) => setNoteDraft(e.target.value)}
+              onChange={setNoteDraft}
               placeholder="Write all notes for this customer here..."
-              className="w-full p-3.5 rounded-xl border border-[#D0D5DD] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:bg-white"
+              rightStatusContent={
+                noteSavedToast ? (
+                  <span
+                    data-testid="notes-saved-toast"
+                    className="text-xs font-semibold text-[#047857]"
+                  >
+                    {noteSavedToast}
+                  </span>
+                ) : (
+                  <span className="hidden md:inline text-xs font-semibold text-[#0F172A]">
+                    Customer notes
+                  </span>
+                )
+              }
+              beforeEditorSlot={
+                normalizedStatus === 'Reject' && details.rejectionReason?.trim() ? (
+                  <div
+                    data-testid="notes-rejection-reason"
+                    className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 space-y-0.5"
+                  >
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
+                      Rejection Reason
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium text-[#7F1D1D] break-words">
+                      {details.rejectionReason}
+                    </p>
+                  </div>
+                ) : null
+              }
             />
             <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
+                data-testid="notes-save-button"
                 onClick={handleSaveNotes}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold transition-colors cursor-pointer"
               >
                 Save notes
               </button>
               <button
                 type="button"
+                data-testid="notes-share-button"
                 onClick={handleShareNotes}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-[#E4E7EC] text-[#344054] hover:bg-[#F7F8FA] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-[#E4E7EC] text-[#344054] hover:bg-[#F7F8FA] text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Share2 className="w-4 h-4 text-[#0F766E]" />
                 Share Notes (.txt)
@@ -2206,6 +2218,7 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Customize Navigation Modal */}

@@ -39,6 +39,7 @@ import {
   installGlobalBackBridge,
   useBackHandler,
 } from './utils/backNavigation';
+import { useMobileKeyboardOpen } from './utils/useMobileKeyboardOpen';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { SecurityGate, SecuritySettingsScreen } from './components/SecurityGate';
 import { CubeLogo } from './components/CubeLogo';
@@ -88,6 +89,7 @@ function AppContent() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const lastHomeBackRef = useRef(0);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileKeyboardOpen = useMobileKeyboardOpen();
 
   const lastActivityRef = useRef<number>(Date.now());
   const handleSecurityUnlocked = useCallback(() => setSecurityPassed(true), []);
@@ -813,7 +815,13 @@ function AppContent() {
       <nav
         aria-label="Primary navigation"
         data-testid="mobile-bottom-nav"
-        className="md:hidden shrink-0 relative z-30 bg-white border-t border-[#E4E7EC]/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] rounded-t-[22px] pb-safe overflow-visible"
+        data-keyboard-open={mobileKeyboardOpen ? 'true' : 'false'}
+        aria-hidden={mobileKeyboardOpen ? 'true' : undefined}
+        className={
+          mobileKeyboardOpen
+            ? 'hidden'
+            : 'md:hidden shrink-0 relative z-30 bg-white border-t border-[#E4E7EC]/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] rounded-t-[22px] pb-safe overflow-visible'
+        }
       >
         <div className="grid grid-cols-5 h-[68px] items-center px-1">
           <button

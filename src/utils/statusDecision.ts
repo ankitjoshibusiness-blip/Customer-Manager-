@@ -1,4 +1,5 @@
 import type { ApplicationDetails, Customer } from '../types/customer';
+import { escapeHtml, htmlNotesToPlainText, isRichNotesHtml } from './notesFormatting';
 
 export interface StatusDecisionMeta {
   approvedLoanAmount: string;
@@ -69,14 +70,20 @@ export function appendRejectionReasonToNotes(
   const base = (existingNotes || '').trim();
   if (!cleanReason) return base;
 
-  const entry = `[Rejected — ${formatDecisionDateLabel(timestamp)}]: ${cleanReason}`;
+  const dateLabel = formatDecisionDateLabel(timestamp);
+  const entry = `[Rejected — ${dateLabel}]: ${cleanReason}`;
   if (!base) return entry;
 
   // Avoid duplicating the exact same trailing rejection entry if saved repeatedly
-  const lines = base.split(/\r?\n/);
+  const plain = htmlNotesToPlainText(base);
+  const lines = plain.split(/\r?\n/);
   const lastNonEmpty = [...lines].reverse().find((line) => line.trim().length > 0)?.trim() || '';
   if (lastNonEmpty === entry || lastNonEmpty.endsWith(`]: ${cleanReason}`)) {
     return base;
+  }
+
+  if (isRichNotesHtml(base)) {
+    return `${base}<p><strong>[Rejected — ${escapeHtml(dateLabel)}]:</strong> ${escapeHtml(cleanReason)}</p>`;
   }
 
   return `${base}\n\n${entry}`;

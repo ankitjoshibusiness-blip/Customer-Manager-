@@ -21,6 +21,7 @@ import {
   type AndroidDownloaderBridge,
 } from '../utils/androidBackupBridge';
 import { APP_LANGUAGE_STORAGE_KEY } from '../utils/i18n';
+import { htmlNotesToPlainText } from '../utils/notesFormatting';
 import { TAB_ORDER_STORAGE_KEY, VISIBLE_TABS_STORAGE_KEY } from '../utils/profileTabs';
 
 const MAGIC = 'CMBAK01';
@@ -663,8 +664,9 @@ function buildCustomerProfileText(
     });
   }
 
-  if (customer.notes.trim()) {
-    lines.push('NOTES', '-----', customer.notes.trim(), '');
+  const plainNotes = htmlNotesToPlainText(customer.notes);
+  if (plainNotes) {
+    lines.push('NOTES', '-----', plainNotes, '');
   }
 
   return lines.join('\n');
@@ -772,8 +774,9 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
     zip.file(`${customerDir}/profile.txt`, buildCustomerProfileText(customer, details, coApplicants));
     fileCount += 1;
 
-    if (customer.notes.trim()) {
-      zip.file(`${customerDir}/notes.txt`, customer.notes.trim());
+    const plainCustomerNotes = htmlNotesToPlainText(customer.notes);
+    if (plainCustomerNotes) {
+      zip.file(`${customerDir}/notes.txt`, plainCustomerNotes);
       fileCount += 1;
     }
 
@@ -883,7 +886,7 @@ export async function exportAllDataAsZip(): Promise<FullZipExportResult> {
         details.salary ?? '',
         details.email ?? '',
         new Date(customer.createdAt).toLocaleString(),
-        customer.notes,
+        plainCustomerNotes,
       ]
         .map(csvCell)
         .join(',')
