@@ -174,6 +174,166 @@
   animation: switchPop 200ms var(--ease-snappy) backwards;
 }
 
+@keyframes cubeContainerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cubeFaceLeftIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cubeFaceRightIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cubeFaceTopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -52px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cubeStrokeDraw {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cubeSettlePulse {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.055);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cubeSheenSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(420%, 0, 0);
+  }
+}
+
+@keyframes splashTextIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes splashProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-cube-container {
+  animation: cubeContainerIn 560ms var(--ease-snappy) backwards;
+}
+
+.animate-cube-face-left {
+  animation: cubeFaceLeftIn 680ms var(--ease-snappy) 420ms backwards;
+}
+
+.animate-cube-face-right {
+  animation: cubeFaceRightIn 680ms var(--ease-snappy) 680ms backwards;
+}
+
+.animate-cube-face-top {
+  animation: cubeFaceTopIn 720ms var(--ease-snappy) 960ms backwards;
+}
+
+.animate-cube-stroke-inner {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cubeStrokeDraw 560ms cubic-bezier(0.22, 1, 0.36, 1) 1560ms forwards;
+}
+
+.animate-cube-stroke-outer {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cubeStrokeDraw 640ms cubic-bezier(0.22, 1, 0.36, 1) 1720ms forwards;
+}
+
+.animate-cube-settle {
+  animation: cubeSettlePulse 480ms cubic-bezier(0.22, 1, 0.36, 1) 2160ms both;
+}
+
+.animate-cube-sheen {
+  opacity: 0;
+  animation: cubeSheenSweep 760ms cubic-bezier(0.22, 1, 0.36, 1) 2220ms forwards;
+}
+
+.animate-splash-title {
+  animation: splashTextIn 520ms var(--ease-snappy) 2280ms backwards;
+}
+
+.animate-splash-tagline {
+  animation: splashTextIn 520ms var(--ease-snappy) 2560ms backwards;
+}
+
+.animate-splash-bar-wrap {
+  animation: splashTextIn 360ms var(--ease-snappy) 360ms backwards;
+}
+
+.animate-splash-progress {
+  animation: splashProgressFill 3200ms cubic-bezier(0.22, 1, 0.36, 1) 360ms backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-view-enter,
   .animate-slide-in-right,
@@ -183,7 +343,29 @@
   .animate-modal-backdrop,
   .animate-modal-pop,
   .animate-menu-pop,
-  .animate-switch-pop {
+  .animate-switch-pop,
+  .animate-cube-container,
+  .animate-cube-face-left,
+  .animate-cube-face-right,
+  .animate-cube-face-top,
+  .animate-cube-stroke-inner,
+  .animate-cube-stroke-outer,
+  .animate-cube-settle,
+  .animate-cube-sheen,
+  .animate-splash-title,
+  .animate-splash-tagline,
+  .animate-splash-bar-wrap,
+  .animate-splash-progress {
     animation: none !important;
+  }
+
+  .animate-cube-stroke-inner,
+  .animate-cube-stroke-outer {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+
+  .animate-cube-sheen {
+    display: none !important;
   }
 }

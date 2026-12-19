@@ -182,9 +182,13 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
 
 interface SecurityGateProps {
   onUnlocked: () => void;
+  deferAutoBiometric?: boolean;
 }
 
-export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
+export const SecurityGate: React.FC<SecurityGateProps> = ({
+  onUnlocked,
+  deferAutoBiometric = false,
+}) => {
   const [prefs, setPrefs] = useState<SecurityPrefs>(() => loadSecurityPrefs());
   const [setupMode, setSetupMode] = useState<boolean>(() => !loadSecurityPrefs().configured);
   const [revealCode, setRevealCode] = useState<string | null>(null);
@@ -313,6 +317,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
   };
 
   useEffect(() => {
+    if (deferAutoBiometric) return;
     let timerId: number | null = null;
 
     const scheduleAutoPrompt = () => {
@@ -349,6 +354,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [
+    deferAutoBiometric,
     setupMode,
     showRecovery,
     unlockView,
