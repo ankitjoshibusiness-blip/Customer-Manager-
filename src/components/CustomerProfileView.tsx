@@ -97,6 +97,7 @@ import {
 } from '../utils/multiDocumentNav';
 import { GpsCameraModal } from './GpsCameraModal';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
+import { buildProfilePhotoOptions } from '../utils/photoCropHelpers';
 import {
   DocumentViewerModal,
   PhotoViewerModal,
@@ -2383,10 +2384,13 @@ export const CustomerProfileView: React.FC<CustomerProfileViewProps> = ({
         const currentUri =
           slot === 0 ? customer.photoUri || '' : coApplicants[slot - 1]?.photoUri || '';
         const currentUrl = currentUri ? resolvedUrls[currentUri]?.url : undefined;
+        const profilePhotoOptions = buildProfilePhotoOptions(photoList, resolvedUrls);
         return (
           <ProfilePhotoCropModal
             title={`${personName || (role.isPrimary ? t('profile.applicant') : `${t('profile.coApplicant')} ${role.coNumber}`)} Photo`}
             currentPhotoUrl={currentUrl}
+            currentPhotoUri={currentUri}
+            profilePhotos={profilePhotoOptions}
             onRemove={
               currentUri
                 ? async () => {

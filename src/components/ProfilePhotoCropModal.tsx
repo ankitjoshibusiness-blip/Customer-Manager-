@@ -19,6 +19,7 @@ import {
   MIN_PHOTO_ZOOM,
   PHOTO_ZOOM_STEP,
   type CropRotation,
+  type ProfilePhotoOption,
   clampCropOffset,
   clampPhotoZoom,
   computeCropDrawGeometry,
@@ -34,6 +35,8 @@ interface ProfilePhotoCropModalProps {
   subtitle?: string;
   initialMode?: 'choose' | 'camera';
   currentPhotoUrl?: string;
+  currentPhotoUri?: string;
+  profilePhotos?: ProfilePhotoOption[];
   onRemove?: () => Promise<void> | void;
   onClose: () => void;
   onSaveCropped: (blob: Blob) => Promise<void>;
@@ -47,6 +50,8 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
   subtitle,
   initialMode = 'choose',
   currentPhotoUrl,
+  currentPhotoUri,
+  profilePhotos = [],
   onRemove,
   onClose,
   onSaveCropped,
@@ -65,6 +70,8 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
   const [isDropActive, setIsDropActive] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [showProfilePicker, setShowProfilePicker] = useState(false);
+  const [loadingProfileUri, setLoadingProfileUri] = useState<string | null>(null);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -158,9 +165,10 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMode]);
 
-  // Escape key & unified device Back support (closes live camera first, then modal)
+  // Escape key & unified device Back support (closes live camera or profile picker first, then modal)
   useBackHandler(BACK_PRIORITY.VIEWER, () => {
     if (cameraOpen) stopCamera();
+    else if (showProfilePicker) setShowProfilePicker(false);
     else onClose();
     return true;
   });
@@ -170,6 +178,7 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         if (cameraOpen) stopCamera();
+        else if (showProfilePicker) setShowProfilePicker(false);
         else onClose();
       }
     };
@@ -177,7 +186,7 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [cameraOpen, stopCamera, onClose]);
+  }, [cameraOpen, showProfilePicker, stopCamera, onClose]);
 
   const handleFlipCamera = () => {
     const nextMode = facingMode === 'user' ? 'environment' : 'user';
@@ -232,6 +241,32 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
     const file = e.dataTransfer.files?.[0];
     acceptFile(file);
   };
+
+  const handleSelectProfilePhoto = useCallback(
+    async (option: ProfilePhotoOption) => {
+      setCameraError('');
+      setLoadingProfileUri(option.uri);
+      try {
+        // Clone into an independent blob URL so modal cleanup never revokes the parent's thumbnail URL.
+        const response = await fetch(option.url);
+        if (!response.ok) throw new Error('Could not load selected profile photo.');
+        const blob = await response.blob();
+        if (blob.type && !blob.type.startsWith('image/')) {
+          throw new Error('Selected file is not a supported image.');
+        }
+        stopCamera();
+        setShowProfilePicker(false);
+        loadImageUrl(URL.createObjectURL(blob));
+      } catch (err) {
+        setCameraError(
+          err instanceof Error ? err.message : 'Unable to open this photo from the profile.'
+        );
+      } finally {
+        setLoadingProfileUri(null);
+      }
+    },
+    [loadImageUrl, stopCamera]
+  );
 
   const applyClampedTransform = useCallback(
     (nextZoom: number, nextOffset: { x: number; y: number }, nextRotation: CropRotation) => {
@@ -416,9 +451,11 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
     subtitle ||
     (cameraOpen
       ? 'Align face inside the circle and capture'
-      : imageUrl
-        ? 'Drag to frame · Pinch or slide to zoom'
-        : 'Upload a portrait or capture with camera');
+      : showProfilePicker
+        ? 'Choose a photo saved in this customer profile'
+        : imageUrl
+          ? 'Drag to frame · Pinch or slide to zoom'
+          : 'Upload, capture, or pick from profile photos');
 
   return (
     <div
@@ -531,6 +568,66 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 </button>
               </div>
             </div>
+          ) : showProfilePicker ? (
+            /* STATE 4: IN-APP CUSTOMER PROFILE PHOTOS PICKER */
+            <div className="space-y-3" data-testid="photo-modal-profile-grid-panel">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#0F172A]">
+                  Profile Photos{' '}
+                  <span className="font-mono-nums font-medium text-[#667085]">
+                    · {profilePhotos.length}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowProfilePicker(false)}
+                  className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA] transition-colors"
+                >
+                  Back to options
+                </button>
+              </div>
+              <div
+                data-testid="photo-modal-profile-grid"
+                className="grid grid-cols-3 gap-2.5 max-h-[320px] overflow-y-auto pr-0.5"
+              >
+                {profilePhotos.map((option) => {
+                  const isCurrent = Boolean(currentPhotoUri && currentPhotoUri === option.uri);
+                  const isLoading = loadingProfileUri === option.uri;
+                  return (
+                    <button
+                      key={option.uri}
+                      type="button"
+                      disabled={Boolean(loadingProfileUri)}
+                      onClick={() => void handleSelectProfilePhoto(option)}
+                      aria-label={`Use ${option.name} as profile photo`}
+                      title={option.name}
+                      data-testid="photo-modal-profile-option"
+                      className={`group relative aspect-square rounded-xl overflow-hidden border bg-[#F2F4F7] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] transition-all cursor-pointer disabled:opacity-70 ${
+                        isCurrent
+                          ? 'border-[#0F766E] ring-2 ring-[#0F766E]/35'
+                          : 'border-[#E4E7EC] hover:border-[#0F766E]'
+                      }`}
+                    >
+                      <img
+                        src={option.url}
+                        alt={option.name}
+                        className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-105"
+                      />
+                      {isLoading && (
+                        <span className="absolute inset-0 bg-[#0F172A]/45 flex items-center justify-center">
+                          <Loader2 className="w-5 h-5 text-white animate-spin" />
+                        </span>
+                      )}
+                      {isCurrent && !isLoading && (
+                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#0F766E] text-white flex items-center justify-center shadow-sm">
+                          <Check className="w-3 h-3" strokeWidth={2.5} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ) : imageUrl ? (
             /* STATE 2: INTERACTIVE 1:1 CIRCULAR CROP STUDIO */
             <div className="space-y-4">
@@ -590,15 +687,31 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 </div>
 
                 {/* Quick Replace Strip */}
-                <div className="mt-2.5 flex items-center gap-3 text-xs font-semibold text-[#475467]">
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-semibold text-[#475467]">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 py-1 text-[#0F766E] hover:text-[#115E59] transition-colors"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
-                    <span>Choose Another</span>
+                    <span>Gallery</span>
                   </button>
+                  {profilePhotos.length > 0 && (
+                    <>
+                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="photo-crop-replace-profile-btn"
+                        onClick={() => setShowProfilePicker(true)}
+                        className="inline-flex items-center gap-1.5 py-1 text-[#0F766E] hover:text-[#115E59] transition-colors"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>Profile Photos</span>
+                      </button>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-[#CBD5E1]">
                     ·
                   </span>
@@ -749,6 +862,78 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
                 </button>
               </div>
 
+              {/* In-App Customer Profile Photos Quick Picker */}
+              <div
+                data-testid="photo-modal-profile-section"
+                className="pt-3 border-t border-[#E4E7EC] space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#0F172A]">
+                    From Profile Photos
+                    {profilePhotos.length > 0 && (
+                      <span className="ml-1.5 font-mono-nums font-medium text-[#667085]">
+                        · {profilePhotos.length}
+                      </span>
+                    )}
+                  </p>
+                  {profilePhotos.length > 4 && (
+                    <button
+                      type="button"
+                      data-testid="photo-modal-profile-view-all"
+                      onClick={() => setShowProfilePicker(true)}
+                      className="text-xs font-semibold text-[#0F766E] hover:text-[#115E59] transition-colors"
+                    >
+                      View all
+                    </button>
+                  )}
+                </div>
+
+                {profilePhotos.length > 0 ? (
+                  <div className="grid grid-cols-4 gap-2">
+                    {profilePhotos.slice(0, 4).map((option) => {
+                      const isCurrent = Boolean(currentPhotoUri && currentPhotoUri === option.uri);
+                      const isLoading = loadingProfileUri === option.uri;
+                      return (
+                        <button
+                          key={option.uri}
+                          type="button"
+                          disabled={Boolean(loadingProfileUri)}
+                          onClick={() => void handleSelectProfilePhoto(option)}
+                          aria-label={`Use ${option.name} as profile photo`}
+                          title={option.name}
+                          data-testid="photo-modal-profile-option"
+                          className={`group relative aspect-square rounded-xl overflow-hidden border bg-[#F2F4F7] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] transition-all cursor-pointer disabled:opacity-70 ${
+                            isCurrent
+                              ? 'border-[#0F766E] ring-2 ring-[#0F766E]/35'
+                              : 'border-[#E4E7EC] hover:border-[#0F766E]'
+                          }`}
+                        >
+                          <img
+                            src={option.url}
+                            alt={option.name}
+                            className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-105"
+                          />
+                          {isLoading && (
+                            <span className="absolute inset-0 bg-[#0F172A]/45 flex items-center justify-center">
+                              <Loader2 className="w-4 h-4 text-white animate-spin" />
+                            </span>
+                          )}
+                          {isCurrent && !isLoading && (
+                            <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#0F766E] text-white flex items-center justify-center shadow-sm">
+                              <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#667085] leading-relaxed">
+                    No photos saved in this customer&apos;s Photos tab yet.
+                  </p>
+                )}
+              </div>
+
               {currentPhotoUrl && onRemove && (
                 <div className="pt-1 flex justify-center">
                   <button
@@ -771,18 +956,21 @@ export const ProfilePhotoCropModal: React.FC<ProfilePhotoCropModalProps> = ({
           )}
         </div>
 
-        {/* Clean Action Footer (visible when cropping or choosing) */}
+        {/* Clean Action Footer (visible when cropping, browsing profile photos, or choosing) */}
         {!cameraOpen && !cameraStarting && (
           <div className="px-5 py-3.5 border-t border-[#E4E7EC] bg-[#F8FAFC] flex items-center justify-end gap-2.5 shrink-0">
             <button
               type="button"
               disabled={saving}
-              onClick={onClose}
+              onClick={() => {
+                if (showProfilePicker) setShowProfilePicker(false);
+                else onClose();
+              }}
               className="min-h-[44px] px-4 rounded-xl border border-[#D0D5DD] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#475467] transition-colors"
             >
-              Cancel
+              {showProfilePicker ? 'Back' : 'Cancel'}
             </button>
-            {imageUrl && (
+            {imageUrl && !showProfilePicker && (
               <button
                 type="button"
                 data-testid="photo-crop-save-btn"

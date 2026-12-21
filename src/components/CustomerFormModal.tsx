@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Loader2,
@@ -39,6 +39,7 @@ import { scanIdentityDetailsFromFiles } from '../services/idDocScanner';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { PersonPhotoUploadCard } from './PersonPhotoUploadCard';
 import { ProfilePhotoCropModal } from './ProfilePhotoCropModal';
+import { buildProfilePhotoOptions } from '../utils/photoCropHelpers';
 import {
   QuickIdUploadPanel,
   type QuickIdDocType,
@@ -603,31 +604,46 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     initialMode: 'choose' | 'camera';
   } | null>(null);
   const [resolvedPhotoUrls, setResolvedPhotoUrls] = useState<Record<string, string>>({});
+  const [resolvedProfilePhotosMap, setResolvedProfilePhotosMap] = useState<
+    Record<string, { url: string; name?: string }>
+  >({});
+
+  const existingProfilePhotoUris = useMemo(
+    () => (initial?.photos ?? '').split('|').filter(Boolean),
+    [initial?.photos]
+  );
 
   useEffect(() => {
-    const uris = [photoUri, ...coApplicants.map((p) => p.photoUri)].filter(Boolean);
+    const avatarUris = [photoUri, ...coApplicants.map((p) => p.photoUri)].filter(Boolean);
+    const allUris = Array.from(new Set([...avatarUris, ...existingProfilePhotoUris]));
     let cancelled = false;
-    if (uris.length === 0) {
+    if (allUris.length === 0) {
       setResolvedPhotoUrls({});
+      setResolvedProfilePhotosMap({});
       return;
     }
     Promise.all(
-      uris.map(async (uri) => {
+      allUris.map(async (uri) => {
         const res = await resolveMediaUrl(uri);
-        return res ? ([uri, res.url] as const) : null;
+        return res ? ([uri, { url: res.url, name: res.name }] as const) : null;
       })
     ).then((entries) => {
       if (cancelled) return;
-      const map: Record<string, string> = {};
+      const urlMap: Record<string, string> = {};
+      const metaMap: Record<string, { url: string; name?: string }> = {};
       entries.forEach((entry) => {
-        if (entry) map[entry[0]] = entry[1];
+        if (entry) {
+          urlMap[entry[0]] = entry[1].url;
+          metaMap[entry[0]] = entry[1];
+        }
       });
-      setResolvedPhotoUrls(map);
+      setResolvedPhotoUrls(urlMap);
+      setResolvedProfilePhotosMap(metaMap);
     });
     return () => {
       cancelled = true;
     };
-  }, [photoUri, coApplicants]);
+  }, [photoUri, coApplicants, existingProfilePhotoUris]);
 
   useBackHandler(BACK_PRIORITY.MODAL, () => {
     if (selectedTab > 0) setSelectedTab((tab) => tab - 1);
@@ -2175,11 +2191,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         const role = getPersonRoleInfo(slot, primaryApplicantIndex);
         const currentUri = slot === 0 ? photoUri : coApplicants[slot - 1]?.photoUri || '';
         const currentUrl = currentUri ? resolvedPhotoUrls[currentUri] : undefined;
+        const profilePhotoOptions = buildProfilePhotoOptions(
+          existingProfilePhotoUris,
+          resolvedProfilePhotosMap
+        );
         return (
           <ProfilePhotoCropModal
             title={role.isPrimary ? 'Applicant Photo' : `Co-applicant ${role.coNumber} Photo`}
             initialMode={photoCropRequest.initialMode}
             currentPhotoUrl={currentUrl}
+            currentPhotoUri={currentUri}
+            profilePhotos={profilePhotoOptions}
             onRemove={
               currentUri
                 ? () => {

@@ -8,6 +8,7 @@ import {
   getRotatedDimensions,
   computeCropDrawGeometry,
   clampCropOffset,
+  buildProfilePhotoOptions,
 } from './photoCropHelpers.ts';
 
 test('clampPhotoZoom bounds zoom to [1, 3] and handles NaN', () => {
@@ -107,4 +108,21 @@ test('clampCropOffset keeps portrait inside crop bounds when panning', () => {
   });
   assert.ok(Math.abs(panned.x - 130) < 0.001);
   assert.equal(panned.y, 0);
+});
+
+test('buildProfilePhotoOptions deduplicates URIs, skips unresolved items, and preserves names', () => {
+  const options = buildProfilePhotoOptions(
+    ['idb:1', '  ', 'idb:2', 'idb:1', 'idb:missing', 'idb:3'],
+    {
+      'idb:1': { url: 'blob:one', name: 'Front.jpg' },
+      'idb:2': 'blob:two',
+      'idb:3': { url: 'blob:three', name: '  ' },
+    }
+  );
+
+  assert.deepEqual(options, [
+    { uri: 'idb:1', url: 'blob:one', name: 'Front.jpg' },
+    { uri: 'idb:2', url: 'blob:two', name: 'Photo 2' },
+    { uri: 'idb:3', url: 'blob:three', name: 'Photo 3' },
+  ]);
 });

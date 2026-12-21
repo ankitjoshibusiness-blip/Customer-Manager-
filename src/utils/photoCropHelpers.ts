@@ -131,3 +131,35 @@ export function clampCropOffset(params: {
     y: y === 0 ? 0 : y,
   };
 }
+
+export interface ProfilePhotoOption {
+  uri: string;
+  url: string;
+  name: string;
+}
+
+/**
+ * Deduplicate and normalize customer in-app Photos into selectable avatar options,
+ * accepting either `{ url, name }` metadata maps or plain URL string maps.
+ */
+export function buildProfilePhotoOptions(
+  uris: readonly string[],
+  resolvedMap: Record<string, { url: string; name?: string } | string | undefined>
+): ProfilePhotoOption[] {
+  const seen = new Set<string>();
+  const options: ProfilePhotoOption[] = [];
+
+  for (const rawUri of uris) {
+    const uri = rawUri.trim();
+    if (!uri || seen.has(uri)) continue;
+    const entry = resolvedMap[uri];
+    const url = typeof entry === 'string' ? entry : entry?.url;
+    if (!url) continue;
+    seen.add(uri);
+    const name =
+      (typeof entry === 'object' && entry?.name?.trim()) || `Photo ${options.length + 1}`;
+    options.push({ uri, url, name });
+  }
+
+  return options;
+}
