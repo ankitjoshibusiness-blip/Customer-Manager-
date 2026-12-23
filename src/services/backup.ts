@@ -3,6 +3,7 @@ import type { Customer, StoredBackupInfo } from '../types/customer';
 import {
   getAllCustomers,
   getAllMediaRecords,
+  getBackupDirHandle,
   replaceAllCustomers,
   replaceAllMediaRecords,
   saveLatestBackup,
@@ -10,7 +11,9 @@ import {
 } from './db';
 import {
   getCanonicalBackupFileName,
+  isDailyBackupDue,
   isLegacyDuplicateBackupFile,
+  shouldTriggerDownloadOnAutoBackup,
   type BackupFileKind,
 } from '../utils/backupHelpers';
 import {
@@ -282,6 +285,269 @@ export async function restoreEncryptedBackup(file: File, password: string): Prom
   }
 
   return customers.length;
+}
+
+async function buildBackupZipArchive(encrypted: boolean): Promise<{
+  zipBytes: Uint8Array;
+  createdAt: number;
+  customerCount: number;
+  mediaCount: number;
+}> {
+  const customers = await getAllCustomers();
+  const media = await getAllMediaRecords();
+
+  const zip = new JSZip();
+  zip.file('customers.json', JSON.stringify(customers));
+
+  const mediaIndex: Array<{ id: string; mimeType: string; name: string; createdAt: number; entry: string }> = [];
+  for (const item of media) {
+    const entry = `attachments/${item.id}`;
+    const buf = await item.blob.arrayBuffer();
+    zip.file(entry, buf);
+    mediaIndex.push({
+      id: item.id,
+      mimeType: item.mimeType,
+      name: item.name,
+      createdAt: item.createdAt,
+      entry,
+    });
+  }
+  zip.file('media_index.json', JSON.stringify(mediaIndex));
+
+  const uiPrefs = {
+    visible_profile_tabs: localStorage.getItem(VISIBLE_TABS_STORAGE_KEY),
+    profile_tab_order: localStorage.getItem(TAB_ORDER_STORAGE_KEY),
+    extra_docs_v1: localStorage.getItem('customer_manager_extra_docs_v1'),
+    app_language: localStorage.getItem(APP_LANGUAGE_STORAGE_KEY),
+  };
+  zip.file('ui_preferences.json', JSON.stringify(uiPrefs));
+
+  const now = Date.now();
+  zip.file(
+    'backup_info.txt',
+    `CUBE backup\nFormat: 2\nEncrypted: ${encrypted ? 'true' : 'false'}\nKind: ${encrypted ? 'manual-encrypted' : 'daily-auto'}\nCreated: ${now}\nCustomers: ${customers.length}\nMedia: ${media.length}\n`
+  );
+
+  const zipBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  return { zipBytes, createdAt: now, customerCount: customers.length, mediaCount: media.length };
+}
+
+/**
+ * Creates a passwordless rolling daily auto-backup (.zip) in IndexedDB so automatic
+ * daily backups continue running reliably without prompting the user for a password.
+ */
+export async function createDailyAutoBackup(): Promise<StoredBackupInfo> {
+  const { zipBytes, createdAt } = await buildBackupZipArchive(false);
+  const blobBuffer = new ArrayBuffer(zipBytes.byteLength);
+  new Uint8Array(blobBuffer).set(zipBytes);
+  const blob = new Blob([blobBuffer], { type: 'application/zip' });
+
+  const saved = await saveLatestBackup({
+    fileName: getCanonicalBackupFileName('zip'),
+    size: blob.size,
+    createdAt,
+    blob,
+  });
+
+  return saved;
+}
+
+/**
+ * Restores a passwordless daily auto-backup (.zip) archive created by createDailyAutoBackup().
+ */
+export async function restoreAutoBackupZip(file: Blob | File): Promise<number> {
+  const rawBuffer = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(new Uint8Array(rawBuffer));
+
+  const infoFile = zip.file('backup_info.txt');
+  const customersFile = zip.file('customers.json');
+  if (!infoFile || !customersFile) {
+    throw new Error('This ZIP is not a restorable CUBE auto-backup file.');
+  }
+
+  const customersJson = await customersFile.async('string');
+  const customers = JSON.parse(customersJson) as Customer[];
+  if (!Array.isArray(customers)) {
+    throw new Error('Invalid customer database inside auto-backup.');
+  }
+
+  const mediaRecords: StoredMediaRecord[] = [];
+  const mediaIndexFile = zip.file('media_index.json');
+  if (mediaIndexFile) {
+    const parsedIndex = JSON.parse(await mediaIndexFile.async('string')) as unknown;
+    const indexList = Array.isArray(parsedIndex)
+      ? (parsedIndex as Array<{
+          id?: unknown;
+          mimeType?: unknown;
+          name?: unknown;
+          createdAt?: unknown;
+          entry?: unknown;
+        }>)
+      : [];
+    for (const meta of indexList) {
+      if (
+        !meta ||
+        typeof meta.id !== 'string' ||
+        typeof meta.entry !== 'string' ||
+        !meta.entry.startsWith('attachments/') ||
+        meta.entry.includes('..')
+      ) {
+        continue;
+      }
+      const entryFile = zip.file(meta.entry);
+      if (!entryFile) continue;
+      const bytes = await entryFile.async('uint8array');
+      const buf = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(buf).set(bytes);
+      const mimeType = typeof meta.mimeType === 'string' && meta.mimeType ? meta.mimeType : 'application/octet-stream';
+      mediaRecords.push({
+        id: meta.id,
+        mimeType,
+        name: typeof meta.name === 'string' && meta.name ? meta.name : meta.id,
+        createdAt: typeof meta.createdAt === 'number' && Number.isFinite(meta.createdAt) ? meta.createdAt : Date.now(),
+        blob: new Blob([buf], { type: mimeType }),
+      });
+    }
+  }
+
+  await replaceAllMediaRecords(mediaRecords);
+  await replaceAllCustomers(customers);
+
+  const uiFile = zip.file('ui_preferences.json');
+  if (uiFile) {
+    try {
+      const uiPrefs = JSON.parse(await uiFile.async('string')) as {
+        visible_profile_tabs?: string | null;
+        profile_tab_order?: string | null;
+        extra_docs_v1?: string | null;
+        app_language?: string | null;
+      };
+      if (uiPrefs.visible_profile_tabs) {
+        localStorage.setItem(VISIBLE_TABS_STORAGE_KEY, uiPrefs.visible_profile_tabs);
+      }
+      if (uiPrefs.profile_tab_order) {
+        localStorage.setItem(TAB_ORDER_STORAGE_KEY, uiPrefs.profile_tab_order);
+      }
+      if (uiPrefs.extra_docs_v1) {
+        localStorage.setItem('customer_manager_extra_docs_v1', uiPrefs.extra_docs_v1);
+      }
+      if (uiPrefs.app_language) {
+        localStorage.setItem(APP_LANGUAGE_STORAGE_KEY, uiPrefs.app_language);
+      }
+    } catch {
+      // Ignore invalid UI prefs
+    }
+  }
+
+  return customers.length;
+}
+
+export interface DailyAutoBackupRunResult {
+  ran: boolean;
+  saved?: StoredBackupInfo;
+  prefs?: BackupPrefs;
+  outcome?: 'dir-replaced' | 'dir-saved' | 'android-replaced' | 'downloaded' | 'vault-only';
+  message?: string;
+  error?: string;
+}
+
+let activeDailyAutoBackupPromise: Promise<DailyAutoBackupRunResult> | null = null;
+
+/**
+ * Runs a passwordless automatic daily backup when enabled and due (or when forced manually).
+ * Deduplicates concurrent callers so App unlock + BackupSettings never double-run.
+ */
+export function runDailyAutoBackupIfDue(options?: {
+  force?: boolean;
+  interactiveSave?: boolean;
+  dirHandle?: FileSystemDirectoryHandle | null;
+}): Promise<DailyAutoBackupRunResult> {
+  if (activeDailyAutoBackupPromise) {
+    return activeDailyAutoBackupPromise;
+  }
+
+  const task = (async (): Promise<DailyAutoBackupRunResult> => {
+    const prefs = loadBackupPrefs();
+    const force = Boolean(options?.force);
+    const interactiveSave = Boolean(options?.interactiveSave);
+
+    if (!force && (!prefs.dailyEnabled || !isDailyBackupDue(prefs))) {
+      return { ran: false, prefs };
+    }
+
+    try {
+      const saved = await createDailyAutoBackup();
+      let outcome: DailyAutoBackupRunResult['outcome'] = 'vault-only';
+      let message = `Daily auto-backup updated in local vault (${saved.fileName}) without password.`;
+
+      const effectiveHandle =
+        options?.dirHandle !== undefined
+          ? options.dirHandle
+          : await getBackupDirHandle().catch(() => undefined);
+
+      if (effectiveHandle) {
+        try {
+          const writeResult = await writeOrReplaceInDirectory(
+            effectiveHandle,
+            saved.blob,
+            'zip',
+            interactiveSave
+          );
+          const cleanupNote =
+            writeResult.removedDuplicates > 0
+              ? ` (${writeResult.removedDuplicates} old duplicate removed)`
+              : '';
+          outcome = writeResult.replacedExisting ? 'dir-replaced' : 'dir-saved';
+          message = writeResult.replacedExisting
+            ? `Daily auto-backup replaced "${writeResult.fileName}" in "${effectiveHandle.name}" & vault${cleanupNote}.`
+            : `Daily auto-backup saved to "${effectiveHandle.name}" & vault (${writeResult.fileName})${cleanupNote}.`;
+        } catch {
+          if (
+            shouldTriggerDownloadOnAutoBackup({
+              hasAndroidBridge: hasAndroidBackupFolderBridge(),
+              interactiveSave,
+            })
+          ) {
+            const dlOutcome = await triggerBackupReplaceDownload(saved.blob, saved.fileName);
+            outcome = dlOutcome;
+            message =
+              dlOutcome === 'android-replaced'
+                ? `Daily auto-backup replaced "${saved.fileName}" in Downloads/Customer Manager & vault.`
+                : `Daily auto-backup saved to vault & downloaded "${saved.fileName}".`;
+          }
+        }
+      } else if (
+        shouldTriggerDownloadOnAutoBackup({
+          hasAndroidBridge: hasAndroidBackupFolderBridge(),
+          interactiveSave,
+        })
+      ) {
+        const dlOutcome = await triggerBackupReplaceDownload(saved.blob, saved.fileName);
+        outcome = dlOutcome;
+        message =
+          dlOutcome === 'android-replaced'
+            ? `Daily auto-backup replaced "${saved.fileName}" in Downloads/Customer Manager & vault.`
+            : `Daily auto-backup saved to vault & downloaded "${saved.fileName}".`;
+      }
+
+      const nextPrefs: BackupPrefs = { ...loadBackupPrefs(), lastDailyRunAt: saved.createdAt };
+      saveBackupPrefs(nextPrefs);
+
+      return { ran: true, saved, prefs: nextPrefs, outcome, message };
+    } catch (err) {
+      return {
+        ran: false,
+        prefs: loadBackupPrefs(),
+        error: err instanceof Error ? err.message : 'Automatic daily backup failed.',
+      };
+    }
+  })();
+
+  activeDailyAutoBackupPromise = task.finally(() => {
+    activeDailyAutoBackupPromise = null;
+  });
+
+  return activeDailyAutoBackupPromise;
 }
 
 interface AndroidBackupFolderBridge {

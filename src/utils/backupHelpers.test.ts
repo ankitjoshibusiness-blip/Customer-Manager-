@@ -4,8 +4,11 @@ import {
   CANONICAL_ENCRYPTED_BACKUP_FILE,
   CANONICAL_ZIP_BACKUP_FILE,
   getCanonicalBackupFileName,
+  isAutoBackupZipFileName,
   isDailyBackupDue,
+  isEncryptedBackupFileName,
   isLegacyDuplicateBackupFile,
+  shouldTriggerDownloadOnAutoBackup,
 } from './backupHelpers';
 
 test('getCanonicalBackupFileName returns fixed stable filenames so backups overwrite previous files', () => {
@@ -41,3 +44,28 @@ test('isLegacyDuplicateBackupFile identifies numbered/dated duplicates without m
   assert.equal(isLegacyDuplicateBackupFile('CustomerManager_AllData (2).zip', 'zip'), true);
   assert.equal(isLegacyDuplicateBackupFile('Other.zip', 'zip'), false);
 });
+
+test('backup filename helpers distinguish unencrypted daily ZIP from encrypted .cmbak archives', () => {
+  assert.equal(isAutoBackupZipFileName('CustomerManager_AllData.zip'), true);
+  assert.equal(isAutoBackupZipFileName('Daily.ZIP '), true);
+  assert.equal(isAutoBackupZipFileName('CustomerManager_Backup.cmbak'), false);
+
+  assert.equal(isEncryptedBackupFileName('CustomerManager_Backup.cmbak'), true);
+  assert.equal(isEncryptedBackupFileName('CustomerManager_AllData.zip'), false);
+});
+
+test('shouldTriggerDownloadOnAutoBackup avoids unsolicited web downloads in background', () => {
+  assert.equal(
+    shouldTriggerDownloadOnAutoBackup({ hasAndroidBridge: false, interactiveSave: false }),
+    false
+  );
+  assert.equal(
+    shouldTriggerDownloadOnAutoBackup({ hasAndroidBridge: true, interactiveSave: false }),
+    true
+  );
+  assert.equal(
+    shouldTriggerDownloadOnAutoBackup({ hasAndroidBridge: false, interactiveSave: true }),
+    true
+  );
+});
+

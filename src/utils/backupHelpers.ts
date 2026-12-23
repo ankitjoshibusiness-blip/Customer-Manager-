@@ -55,3 +55,25 @@ export function isLegacyDuplicateBackupFile(fileName: string, kind: BackupFileKi
     trimmed
   );
 }
+
+export function isAutoBackupZipFileName(fileName: string): boolean {
+  return fileName.trim().toLowerCase().endsWith('.zip');
+}
+
+export function isEncryptedBackupFileName(fileName: string): boolean {
+  return fileName.trim().toLowerCase().endsWith('.cmbak');
+}
+
+/**
+ * Decides whether a daily auto-backup run should invoke download/bridge save.
+ * On Android APK with SAF bridge, silent in-place overwrite is safe in the background.
+ * On web browsers without a directory handle, background runs stay inside IndexedDB vault
+ * to avoid unsolicited browser download prompts; explicit user clicks always save/download.
+ */
+export function shouldTriggerDownloadOnAutoBackup(params: {
+  hasAndroidBridge: boolean;
+  interactiveSave: boolean;
+}): boolean {
+  return params.interactiveSave || params.hasAndroidBridge;
+}
+

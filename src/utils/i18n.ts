@@ -92,7 +92,7 @@ const en = {
   'backup.passwordPlaceholder': 'Backup password (8+ characters)',
   'backup.locationsTitle': 'Backup locations',
   'backup.localVault': 'Local browser vault',
-  'backup.localVaultDesc': 'Single rolling encrypted copy in IndexedDB (overwrites old copy)',
+  'backup.localVaultDesc': 'Single rolling copy in IndexedDB (overwrites old copy)',
   'backup.folderTitle': 'Cloud / Device folder',
   'backup.folderDefault': 'Choose a folder to overwrite the same backup file in-place',
   'backup.chooseFolder': 'Choose folder',
@@ -101,7 +101,7 @@ const en = {
     'Replace mode active: daily and manual backups overwrite the old backup file instead of creating duplicates.',
   'backup.dailyTitle': 'Automatic daily backup',
   'backup.dailyDesc':
-    'Automatically replaces the previous backup file once every day when backup password is active.',
+    'Runs automatically once every day without a password and replaces the previous auto-backup file.',
   'backup.runDailyNow': 'Run daily backup now',
   'backup.lastDailyRun': 'Last daily backup',
   'backup.latestTitle': 'Latest backup',
@@ -297,7 +297,7 @@ const gu: Record<TranslationKey, string> = {
     'રિપ્લેસ મોડ ચાલુ છે: ડેઇલી અને મેન્યુઅલ બેકઅપ જૂની ફાઇલ પર રિરાઇટ થાય છે (ડુપ્લિકેટ ફાઇલ બનતી નથી).',
   'backup.dailyTitle': 'ઓટોમેટિક ડેઇલી બેકઅપ',
   'backup.dailyDesc':
-    'બેકઅપ પાસવર્ડ સેટ હોય ત્યારે દરરોજ જૂની બેકઅપ ફાઇલને આપોઆપ રિપ્લેસ કરે છે.',
+    'પાસવર્ડ વગર દરરોજ આપોઆપ ચાલુ રહે છે અને જૂની ઓટો-બેકઅપ ફાઇલને રિપ્લેસ કરે છે.',
   'backup.runDailyNow': 'હમણાં ડેઇલી બેકઅપ લો',
   'backup.lastDailyRun': 'છેલ્લો ડેઇલી બેકઅપ',
   'backup.latestTitle': 'તાજેતરનો બેકઅપ',
@@ -491,7 +491,7 @@ const hi: Record<TranslationKey, string> = {
     'रिप्लेस मोड सक्रिय: दैनिक और मैन्युअल बैकअप पुरानी फ़ाइल पर ओवरराइट होते हैं (डुप्लिकेट फ़ाइल नहीं बनती)।',
   'backup.dailyTitle': 'ऑटोमैटिक दैनिक बैकअप',
   'backup.dailyDesc':
-    'बैकअप पासवर्ड सेट होने पर रोज़ाना पुरानी बैकअप फ़ाइल को अपने आप बदल देता है।',
+    'बिना पासवर्ड के रोज़ाना अपने आप चलता है और पुरानी ऑटो-बैकअप फ़ाइल को बदल देता है।',
   'backup.runDailyNow': 'दैनिक बैकअप अभी लें',
   'backup.lastDailyRun': 'पिछला दैनिक बैकअप',
   'backup.latestTitle': 'नवीनतम बैकअप',
@@ -685,7 +685,7 @@ const mr: Record<TranslationKey, string> = {
     'रिप्लेस मोड सुरू आहे: दैनिक आणि मॅन्युअल बॅकअप जुन्या फाईलवर ओव्हरराइट होतात (डुप्लिकेट तयार होत नाही).',
   'backup.dailyTitle': 'ऑटोमॅटिक दैनिक बॅकअप',
   'backup.dailyDesc':
-    'बॅकअप पासवर्ड सेट असताना दररोज जुनी बॅकअप फाईल आपोआप बदलली जाते.',
+    'पासवर्डशिवाय दररोज आपोआप सुरू राहतो आणि जुनी ऑटो-बॅकअप फाईल बदलतो.',
   'backup.runDailyNow': 'दैनिक बॅकअप आत्ता घ्या',
   'backup.lastDailyRun': 'शेवटचा दैनिक बॅकअप',
   'backup.latestTitle': 'नवीनतम बॅकअप',

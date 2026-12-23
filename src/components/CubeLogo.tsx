@@ -69,10 +69,12 @@ export const CubeLogo: React.FC<CubeLogoProps> = ({
   );
 };
 
+export const APP_TAGLINE = 'Smart Loan Workspace · Docs & EMI';
+
 /**
- * Animated CUBE brand emblem for the cold-launch splash screen.
- * Uses the exact same SVG coordinates and gradients as CubeLogo so the launch
- * mark transitions seamlessly into the app icon and header mark.
+ * Animated CUBE brand emblem displayed directly on the Login / Security Gate screen.
+ * Uses the exact same SVG coordinates and gradients as CubeLogo so the mark
+ * transitions seamlessly into the app icon and header mark.
  */
 export const AnimatedCubeLogo: React.FC<{
   size?: number;

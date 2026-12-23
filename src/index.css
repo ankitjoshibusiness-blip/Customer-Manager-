@@ -272,66 +272,102 @@
   }
 }
 
-@keyframes splashProgressFill {
-  from {
-    transform: scaleX(0);
+@keyframes fpRipple {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.78);
   }
-  to {
-    transform: scaleX(1);
+  100% {
+    opacity: 0;
+    transform: scale(1.68);
+  }
+}
+
+@keyframes fpScanLine {
+  0%, 100% {
+    transform: translate3d(0, -18px, 0);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(0, 18px, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes fpSuccessPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
 .animate-cube-container {
-  animation: cubeContainerIn 560ms var(--ease-snappy) backwards;
+  animation: cubeContainerIn 420ms var(--ease-snappy) backwards;
 }
 
 .animate-cube-face-left {
-  animation: cubeFaceLeftIn 680ms var(--ease-snappy) 420ms backwards;
+  animation: cubeFaceLeftIn 460ms var(--ease-snappy) 180ms backwards;
 }
 
 .animate-cube-face-right {
-  animation: cubeFaceRightIn 680ms var(--ease-snappy) 680ms backwards;
+  animation: cubeFaceRightIn 460ms var(--ease-snappy) 320ms backwards;
 }
 
 .animate-cube-face-top {
-  animation: cubeFaceTopIn 720ms var(--ease-snappy) 960ms backwards;
+  animation: cubeFaceTopIn 500ms var(--ease-snappy) 460ms backwards;
 }
 
 .animate-cube-stroke-inner {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: cubeStrokeDraw 560ms cubic-bezier(0.22, 1, 0.36, 1) 1560ms forwards;
+  animation: cubeStrokeDraw 420ms cubic-bezier(0.22, 1, 0.36, 1) 820ms forwards;
 }
 
 .animate-cube-stroke-outer {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: cubeStrokeDraw 640ms cubic-bezier(0.22, 1, 0.36, 1) 1720ms forwards;
+  animation: cubeStrokeDraw 480ms cubic-bezier(0.22, 1, 0.36, 1) 940ms forwards;
 }
 
 .animate-cube-settle {
-  animation: cubeSettlePulse 480ms cubic-bezier(0.22, 1, 0.36, 1) 2160ms both;
+  animation: cubeSettlePulse 420ms cubic-bezier(0.22, 1, 0.36, 1) 1280ms both;
 }
 
 .animate-cube-sheen {
   opacity: 0;
-  animation: cubeSheenSweep 760ms cubic-bezier(0.22, 1, 0.36, 1) 2220ms forwards;
+  animation: cubeSheenSweep 680ms cubic-bezier(0.22, 1, 0.36, 1) 1340ms forwards;
 }
 
 .animate-splash-title {
-  animation: splashTextIn 520ms var(--ease-snappy) 2280ms backwards;
+  animation: splashTextIn 380ms var(--ease-snappy) 260ms backwards;
 }
 
 .animate-splash-tagline {
-  animation: splashTextIn 520ms var(--ease-snappy) 2560ms backwards;
+  animation: splashTextIn 420ms var(--ease-snappy) 420ms backwards;
 }
 
-.animate-splash-bar-wrap {
-  animation: splashTextIn 360ms var(--ease-snappy) 360ms backwards;
+.animate-fp-ripple-1 {
+  animation: fpRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
-.animate-splash-progress {
-  animation: splashProgressFill 3200ms cubic-bezier(0.22, 1, 0.36, 1) 360ms backwards;
+.animate-fp-ripple-2 {
+  animation: fpRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) 0.55s infinite;
+}
+
+.animate-fp-scan-line {
+  animation: fpScanLine 1.4s ease-in-out infinite;
+}
+
+.animate-fp-success-pop {
+  animation: fpSuccessPop 340ms var(--ease-snappy) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -354,8 +390,10 @@
   .animate-cube-sheen,
   .animate-splash-title,
   .animate-splash-tagline,
-  .animate-splash-bar-wrap,
-  .animate-splash-progress {
+  .animate-fp-ripple-1,
+  .animate-fp-ripple-2,
+  .animate-fp-scan-line,
+  .animate-fp-success-pop {
     animation: none !important;
   }
 

@@ -22,7 +22,11 @@ import {
   seedDemoCustomerIfNeeded,
   upsertCustomer,
 } from './services/db';
-import { exportAllDataAsZip, triggerBackupReplaceDownload } from './services/backup';
+import {
+  exportAllDataAsZip,
+  runDailyAutoBackupIfDue,
+  triggerBackupReplaceDownload,
+} from './services/backup';
 import { appendSecurityLog, loadSecurityPrefs } from './services/security';
 import {
   DEFAULT_STATUS_FILTER,
@@ -42,7 +46,6 @@ import {
 import { useMobileKeyboardOpen } from './utils/useMobileKeyboardOpen';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { SecurityGate, SecuritySettingsScreen } from './components/SecurityGate';
-import { SplashScreen } from './components/SplashScreen';
 import { CubeLogo } from './components/CubeLogo';
 import { EmiCalculator } from './components/EmiCalculator';
 import { BackupSettings } from './components/BackupSettings';
@@ -71,7 +74,6 @@ const STATUS_FILTER_OPTIONS: CustomerStatusFilter[] = STATUS_FILTER_TABS;
 
 function AppContent() {
   const { language, setLanguage, t } = useLanguage();
-  const [splashDone, setSplashDone] = useState(false);
   const [securityPassed, setSecurityPassed] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,7 +96,6 @@ function AppContent() {
   const mobileKeyboardOpen = useMobileKeyboardOpen();
 
   const lastActivityRef = useRef<number>(Date.now());
-  const handleSplashComplete = useCallback(() => setSplashDone(true), []);
   const handleSecurityUnlocked = useCallback(() => setSecurityPassed(true), []);
 
   const loadCustomers = useCallback(async () => {
@@ -176,6 +177,20 @@ function AppContent() {
       window.removeEventListener('keydown', markActivity);
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(interval);
+    };
+  }, [securityPassed]);
+
+  // Run passwordless automatic daily backup silently once unlocked (and check periodically while open)
+  useEffect(() => {
+    if (!securityPassed) return;
+    const runCheck = () => {
+      void runDailyAutoBackupIfDue();
+    };
+    const initialTimer = window.setTimeout(runCheck, 1500);
+    const periodicTimer = window.setInterval(runCheck, 30 * 60_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(periodicTimer);
     };
   }, [securityPassed]);
 
@@ -976,16 +991,8 @@ function AppContent() {
         onConfirmReject={handleConfirmRejectStatus}
       />
 
-      {/* Security Gate Overlay (keeps customer data obscured beneath splash screen while deferring biometric prompt) */}
-      {!securityPassed && (
-        <SecurityGate
-          deferAutoBiometric={!splashDone}
-          onUnlocked={handleSecurityUnlocked}
-        />
-      )}
-
-      {/* Minimal 2-second cold-launch splash screen */}
-      {!splashDone && <SplashScreen onComplete={handleSplashComplete} />}
+      {/* Security Gate Overlay with animated logo & tagline */}
+      {!securityPassed && <SecurityGate onUnlocked={handleSecurityUnlocked} />}
     </div>
   );
 }

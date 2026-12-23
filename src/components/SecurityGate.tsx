@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Fingerprint, History, Lock, RefreshCw, Shield, Unlock } from 'lucide-react';
-import { CubeLogo } from './CubeLogo';
+import { Check, Fingerprint, History, Lock, RefreshCw, Shield, Unlock, X } from 'lucide-react';
+import { APP_TAGLINE, AnimatedCubeLogo, CubeLogo } from './CubeLogo';
 import {
   checkBiometricSupport,
   enrollFingerprint,
@@ -182,13 +182,11 @@ export const PatternDots: React.FC<PatternDotsProps> = ({ value, onChange }) => 
 
 interface SecurityGateProps {
   onUnlocked: () => void;
-  deferAutoBiometric?: boolean;
 }
 
-export const SecurityGate: React.FC<SecurityGateProps> = ({
-  onUnlocked,
-  deferAutoBiometric = false,
-}) => {
+type FingerprintPopupState = 'ready' | 'scanning' | 'success' | 'error';
+
+export const SecurityGate: React.FC<SecurityGateProps> = ({ onUnlocked }) => {
   const [prefs, setPrefs] = useState<SecurityPrefs>(() => loadSecurityPrefs());
   const [setupMode, setSetupMode] = useState<boolean>(() => !loadSecurityPrefs().configured);
   const [revealCode, setRevealCode] = useState<string | null>(null);
@@ -206,12 +204,24 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
   const [unlockView, setUnlockView] = useState<UnlockScreenView>(() =>
     resolveInitialUnlockView(loadSecurityPrefs())
   );
+  const [fpPopupOpen, setFpPopupOpen] = useState(false);
+  const [fpPopupState, setFpPopupState] = useState<FingerprintPopupState>('ready');
+  const [fpPopupError, setFpPopupError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const autoPromptTriggeredRef = useRef(false);
+  const fpAttemptRef = useRef(0);
+  const fpSuccessTimerRef = useRef<number | null>(null);
   const onUnlockedRef = useRef(onUnlocked);
   useEffect(() => {
     onUnlockedRef.current = onUnlocked;
   }, [onUnlocked]);
+  useEffect(() => {
+    return () => {
+      if (fpSuccessTimerRef.current !== null) {
+        window.clearTimeout(fpSuccessTimerRef.current);
+      }
+    };
+  }, []);
   const hasFingerprint = isFingerprintUnlockConfigured(prefs);
 
   useEffect(() => {
@@ -224,7 +234,23 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     };
   }, []);
 
+  const closeFingerprintPopup = useCallback(() => {
+    fpAttemptRef.current += 1;
+    if (fpSuccessTimerRef.current !== null) {
+      window.clearTimeout(fpSuccessTimerRef.current);
+      fpSuccessTimerRef.current = null;
+    }
+    setFpPopupOpen(false);
+    setFpPopupState('ready');
+    setFpPopupError('');
+    setBiometricBusy(false);
+  }, []);
+
   useBackHandler(BACK_PRIORITY.SECURITY_GATE, () => {
+    if (fpPopupOpen) {
+      closeFingerprintPopup();
+      return true;
+    }
     if (showRecovery) {
       setShowRecovery(false);
       setRecoveryInput('');
@@ -252,19 +278,30 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     const now = Date.now();
     if (now < latest.lockUntil) {
       const secs = Math.ceil((latest.lockUntil - now) / 1000);
+      closeFingerprintPopup();
       setUnlockView('credential');
       setError(`Too many failed attempts. Try again in ${secs}s.`);
       return;
     }
     if (!isFingerprintUnlockConfigured(latest)) {
+      closeFingerprintPopup();
       setUnlockView('credential');
       setError('Fingerprint unlock is not enabled.');
       return;
     }
+
+    const attemptId = fpAttemptRef.current + 1;
+    fpAttemptRef.current = attemptId;
     setBiometricBusy(true);
     setError('');
+    setFpPopupError('');
+    setFpPopupOpen(true);
+    setFpPopupState('scanning');
+
     try {
       const result = await verifyFingerprint(latest.biometricCredentialId, latest.biometricMode);
+      if (fpAttemptRef.current !== attemptId) return;
+
       if (result.ok) {
         const next: SecurityPrefs = {
           ...latest,
@@ -274,8 +311,17 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
         saveSecurityPrefs(next);
         appendSecurityLog('Unlocked with fingerprint');
         setError('');
-        onUnlockedRef.current();
+        setFpPopupError('');
+        setFpPopupState('success');
+        if (fpSuccessTimerRef.current !== null) {
+          window.clearTimeout(fpSuccessTimerRef.current);
+        }
+        fpSuccessTimerRef.current = window.setTimeout(() => {
+          setFpPopupOpen(false);
+          onUnlockedRef.current();
+        }, 420);
       } else if (shouldFallbackToCredentialAfterBiometricFailure(result)) {
+        closeFingerprintPopup();
         setUnlockView('credential');
         setError(
           isExplicitCredentialFallbackError(result)
@@ -283,12 +329,17 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
             : result.error || 'Use your PIN or Pattern to unlock.'
         );
       } else {
-        setError(result.error || 'Fingerprint verification failed. Try again or use PIN / Pattern.');
+        const msg =
+          result.error || 'Fingerprint verification failed. Try again or use PIN / Pattern.';
+        setFpPopupState('error');
+        setFpPopupError(msg);
       }
     } finally {
-      setBiometricBusy(false);
+      if (fpAttemptRef.current === attemptId) {
+        setBiometricBusy(false);
+      }
     }
-  }, []);
+  }, [closeFingerprintPopup]);
 
   const handleSetupBiometricEnroll = async () => {
     setBiometricBusy(true);
@@ -317,7 +368,6 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
   };
 
   useEffect(() => {
-    if (deferAutoBiometric) return;
     let timerId: number | null = null;
 
     const scheduleAutoPrompt = () => {
@@ -337,7 +387,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
         if (autoPromptTriggeredRef.current) return;
         autoPromptTriggeredRef.current = true;
         void handleBiometricUnlock();
-      }, 180);
+      }, 260);
     };
 
     scheduleAutoPrompt();
@@ -354,7 +404,6 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [
-    deferAutoBiometric,
     setupMode,
     showRecovery,
     unlockView,
@@ -495,22 +544,37 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
   const remainingLockSeconds = prefs.lockUntil > nowMs ? Math.ceil((prefs.lockUntil - nowMs) / 1000) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#F7F8FA] overflow-y-auto flex items-center justify-center p-6">
-      <div className="w-full max-w-[420px] bg-white rounded-2xl border border-[#E4E7EC] p-7">
-        <div className="flex flex-col items-center text-center gap-2 mb-6">
-          <CubeLogo
-            alt="CUBE logo"
-            roundedClass="rounded-2xl"
-            className="w-16 h-16 ring-1 ring-[#0F766E]/20 shadow-sm mb-1"
-          />
-          <p className="text-[11px] font-bold tracking-widest text-[#0F766E] uppercase">CUBE</p>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
-            {setupMode ? 'Set up app security' : 'CUBE is locked'}
+    <div
+      data-testid="security-gate-screen"
+      className="fixed inset-0 z-50 bg-[#F7F8FA] overflow-y-auto flex items-center justify-center p-4 sm:p-6"
+    >
+      {/* Subtle ambient radial brand glow behind login card */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(15,118,110,0.11)_0%,rgba(247,248,250,0)_58%)]"
+      />
+
+      <div className="relative z-10 w-full max-w-[400px] bg-white rounded-[26px] border border-[#E4E7EC] shadow-[0_24px_60px_-24px_rgba(15,23,42,0.14)] px-6 py-7 sm:p-7">
+        {/* Redesigned Brand Header with Animated Logo & Tagline */}
+        <div className="flex flex-col items-center text-center mb-5 pb-5 border-b border-[#F2F4F7]">
+          <AnimatedCubeLogo size={74} className="mb-3.5" />
+          <p className="font-display text-[22px] font-extrabold tracking-[0.16em] text-[#0F172A] leading-none animate-splash-title">
+            CUBE
+          </p>
+          <p
+            data-testid="login-tagline"
+            className="mt-1.5 text-[12px] font-semibold tracking-[0.02em] text-[#0F766E] animate-splash-tagline"
+          >
+            {APP_TAGLINE}
+          </p>
+
+          <h1 className="mt-4 text-[17px] font-bold tracking-tight text-[#0F172A]">
+            {setupMode ? 'Set up app security' : 'Welcome back'}
           </h1>
-          <p className="text-sm text-[#667085]">
+          <p className="mt-1 text-xs text-[#667085] leading-relaxed max-w-[290px]">
             {setupMode
-              ? 'Choose a PIN or Pattern. A private recovery code will be generated.'
-              : 'Verify your identity to access your records.'}
+              ? 'Choose a PIN or Pattern to protect your customer records.'
+              : 'Unlock your workspace to continue.'}
           </p>
         </div>
 
@@ -863,6 +927,152 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
 
         {error && <p className="mt-4 text-xs font-medium text-[#B91C1C] text-center">{error}</p>}
       </div>
+
+      {/* Custom Branded Fingerprint Verification Popup */}
+      {fpPopupOpen && (
+        <div
+          data-testid="fingerprint-custom-popup"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fp-popup-title"
+          className="fixed inset-0 z-[70] bg-slate-950/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-4 animate-modal-backdrop"
+          onClick={closeFingerprintPopup}
+        >
+          <div
+            className="relative w-full max-w-[360px] rounded-[28px] bg-white border border-[#E4E7EC] shadow-[0_28px_70px_-18px_rgba(15,23,42,0.34)] p-6 text-center animate-modal-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Close fingerprint popup"
+              onClick={closeFingerprintPopup}
+              className="absolute right-4 top-4 w-8 h-8 rounded-full flex items-center justify-center text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0F172A] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center justify-center gap-2 mb-5">
+              <CubeLogo size={24} roundedClass="rounded-lg" alt="CUBE" />
+              <span className="font-display text-xs font-extrabold tracking-[0.14em] text-[#0F172A]">
+                CUBE
+              </span>
+            </div>
+
+            {/* Animated Sonar Ripple Fingerprint Scanner */}
+            <div className="relative mx-auto w-28 h-28 flex items-center justify-center mb-5">
+              {fpPopupState === 'scanning' && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-2 rounded-full border-2 border-[#0F766E]/45 animate-fp-ripple-1"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-2 rounded-full border-2 border-[#2DD4BF]/55 animate-fp-ripple-2"
+                  />
+                </>
+              )}
+
+              <div
+                className={`relative w-[84px] h-[84px] rounded-full border-2 flex items-center justify-center overflow-hidden transition-colors duration-200 ${
+                  fpPopupState === 'success'
+                    ? 'bg-[#ECFDF5] border-[#10B981] text-[#059669]'
+                    : fpPopupState === 'error'
+                      ? 'bg-[#FEF2F2] border-[#EF4444] text-[#DC2626]'
+                      : fpPopupState === 'scanning'
+                        ? 'bg-[#F0FDFA] border-[#0F766E] text-[#0F766E]'
+                        : 'bg-[#F0FDFA] border-[#CCFBF1] text-[#0F766E]'
+                }`}
+              >
+                {fpPopupState === 'success' ? (
+                  <Check className="w-10 h-10 animate-fp-success-pop" strokeWidth={3} />
+                ) : (
+                  <>
+                    <Fingerprint
+                      className={`w-11 h-11 transition-transform ${
+                        fpPopupState === 'scanning' ? 'scale-105' : ''
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    {fpPopupState === 'scanning' && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-3 h-[2.5px] rounded-full bg-[#0F766E] shadow-[0_0_10px_rgba(15,118,110,0.75)] animate-fp-scan-line"
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <h2
+              id="fp-popup-title"
+              className="text-lg font-bold tracking-tight text-[#0F172A]"
+            >
+              {fpPopupState === 'success'
+                ? 'Unlocked'
+                : fpPopupState === 'error'
+                  ? 'Fingerprint not recognized'
+                  : fpPopupState === 'scanning'
+                    ? 'Scanning fingerprint…'
+                    : 'Verify fingerprint'}
+            </h2>
+            <p
+              className={`mt-1.5 text-xs leading-relaxed ${
+                fpPopupState === 'error' ? 'text-[#B91C1C] font-medium' : 'text-[#667085]'
+              }`}
+            >
+              {fpPopupState === 'success'
+                ? 'Opening your CUBE workspace…'
+                : fpPopupState === 'error'
+                  ? fpPopupError || 'Please try again or use your PIN / Pattern.'
+                  : 'Touch your device fingerprint sensor to verify your identity.'}
+            </p>
+
+            <div className="mt-6 space-y-2.5">
+              {fpPopupState === 'error' && (
+                <button
+                  type="button"
+                  data-testid="fp-popup-retry-btn"
+                  disabled={biometricBusy}
+                  onClick={() => void handleBiometricUnlock()}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Try Again
+                </button>
+              )}
+
+              {fpPopupState !== 'success' && (
+                <button
+                  type="button"
+                  data-testid="fp-popup-use-pin-btn"
+                  onClick={() => {
+                    closeFingerprintPopup();
+                    setUnlockView('credential');
+                    setError('');
+                  }}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[#E4E7EC] bg-[#F8FAFC] hover:bg-[#F2F4F7] text-[#0F172A] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Lock className="w-4 h-4 text-[#475467]" />
+                  {method === 'PIN' ? 'Use PIN instead' : 'Use Pattern instead'}
+                </button>
+              )}
+
+              {fpPopupState !== 'success' && (
+                <button
+                  type="button"
+                  data-testid="fp-popup-cancel-btn"
+                  onClick={closeFingerprintPopup}
+                  className="w-full py-2 text-xs font-semibold text-[#667085] hover:text-[#0F172A] transition-colors"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
